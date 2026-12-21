@@ -1,290 +1,358 @@
 import * as THREE from "three";
 
-const GRAVITY = 7.4;
-
-/**
- * Hand-painted concentric watercolor ripple shader on y = 0.022.
- */
-function createRippleMesh(x, z, maxRadius, duration, seed) {
-  const geo = new THREE.PlaneGeometry(2, 2, 1, 1);
-  geo.rotateX(-Math.PI / 2);
-
-  const uniforms = {
-    uProgress: { value: 0 },
-    uSeed: { value: seed },
-  };
-
-  const mat = new THREE.ShaderMaterial({
-    uniforms,
-    transparent: true,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      void main() {
-        vUv = uv * 2.0 - 1.0;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform float uProgress;
-      uniform float uSeed;
-      varying vec2 vUv;
-
-      void main() {
-        float p = clamp(uProgress, 0.0, 1.0);
-        float angle = atan(vUv.y, vUv.x);
-
-        // Organic hand-painted wobble
-        float wobble = sin(angle * 5.0 + uSeed) * 0.024
-                     + sin(angle * 9.0 - uSeed * 1.7) * 0.013
-                     + cos(angle * 3.0 + uSeed * 0.6) * 0.018;
-        float r = length(vUv) + wobble;
-
-        // Three concentric watercolor rings staggered gently in time
-        float r1 = mix(0.08, 0.94, pow(p, 0.72));
-        float r2 = mix(0.03, 0.72, pow(max(p - 0.07, 0.0) / 0.93, 0.74));
-        float r3 = mix(0.01, 0.48, pow(max(p - 0.16, 0.0) / 0.84, 0.76));
-
-        float w1 = mix(0.064, 0.024, p);
-        float w2 = mix(0.050, 0.020, p);
-        float w3 = mix(0.040, 0.016, p);
-
-        float ring1 = smoothstep(w1, 0.0, abs(r - r1));
-        float ring2 = smoothstep(w2, 0.0, abs(r - r2)) * smoothstep(0.05, 0.14, p) * 0.86;
-        float ring3 = smoothstep(w3, 0.0, abs(r - r3)) * smoothstep(0.14, 0.25, p) * 0.64;
-
-        // Soft turquoise watercolor outer halo around primary ring
-        float halo = smoothstep(w1 * 2.6, 0.0, abs(r - (r1 - 0.018))) * 0.42;
-
-        // Brushstroke-like angular modulation
-        float brush = 0.80 + 0.20 * sin(angle * 7.0 + uSeed * 2.1 + p * 2.0);
-
-        float fade = smoothstep(0.0, 0.05, p) * pow(1.0 - p, 1.18);
-        float intensity = max(ring1, max(ring2, ring3)) * brush;
-
-        vec3 ivory = vec3(1.0, 0.995, 0.95);
-        vec3 aqua = vec3(0.45, 0.88, 0.84);
-        vec3 col = mix(aqua, ivory, smoothstep(0.12, 0.72, intensity));
-
-        float alpha = clamp((intensity * 0.94 + halo * 0.55) * fade, 0.0, 0.95);
-        if (alpha < 0.008) discard;
-
-        gl_FragColor = vec4(col, alpha);
-      }
-    `,
-  });
-
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.set(x, 0.024, z);
-  mesh.scale.setScalar(maxRadius);
-  mesh.renderOrder = 4;
-
-  return {
-    mesh,
-    uniforms,
-    age: 0,
-    duration,
-    dispose() {
-      geo.dispose();
-      mat.dispose();
-    },
-  };
-}
-
-export class StoneSkippingSystem {
-  constructor(scene, { onBounce, onThrow } = {}) {
+export class SkippingSystem {
+  constructor(scene, callbacks = {}) {
     this.scene = scene;
-    this.onBounce = onBounce || (() => {});
-    this.onThrow = onThrow || (() => {});
+    this.cb = callbacks;
 
-    this.stones = [];
+    this.group = new THREE.Group();
+    this.scene.add(this.group);
+
+    this.activeStone = null;
     this.ripples = [];
     this.droplets = [];
 
-    // Smooth flat river pebble (slightly larger & warmer-lit so it reads crisply mid-air)
-    this.pebbleGeo = new THREE.SphereGeometry(0.054, 14, 10);
-    this.pebbleGeo.scale(1.18, 0.42, 0.94);
-    this.pebbleMat = new THREE.MeshStandardMaterial({
-      color: 0x5c5b56,
-      roughness: 0.88,
-      metalness: 0.0,
-      emissive: 0x262420,
-      emissiveIntensity: 0.35,
-    });
+    this._buildAimVisuals();
+    this._buildPebbleTemplate();
+  }
 
-    // Droplet geometry & material
-    this.dropGeo = new THREE.SphereGeometry(0.017, 6, 6);
-    this.dropMat = new THREE.MeshBasicMaterial({
-      color: 0xf9fdfc,
+  _buildPebbleTemplate() {
+    this.pebbleGeo = new THREE.SphereGeometry(0.11, 14, 10);
+    this.pebbleGeo.scale(1.18, 0.34, 0.96);
+    this.pebbleMat = new THREE.MeshStandardMaterial({
+      color: 0x5c6870,
+      roughness: 0.72,
+      metalness: 0.08,
+    });
+  }
+
+  createHandPebble() {
+    const mesh = new THREE.Mesh(this.pebbleGeo, this.pebbleMat);
+    mesh.castShadow = true;
+    mesh.scale.setScalar(0.72);
+    return mesh;
+  }
+
+  _buildAimVisuals() {
+    this.aimGroup = new THREE.Group();
+    this.aimGroup.visible = false;
+    this.group.add(this.aimGroup);
+
+    // 18 dotted arc spheres
+    this.aimDots = [];
+    const dotGeo = new THREE.SphereGeometry(0.065, 8, 8);
+    for (let i = 0; i < 18; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xfff8e4,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+      });
+      const dot = new THREE.Mesh(dotGeo, mat);
+      this.aimGroup.add(dot);
+      this.aimDots.push(dot);
+    }
+
+    // First-bounce landing ring on water
+    const ringGeo = new THREE.RingGeometry(0.32, 0.46, 32);
+    ringGeo.rotateX(-Math.PI / 2);
+    this.aimRingMat = new THREE.MeshBasicMaterial({
+      color: 0xfff6d8,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.85,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.aimRing = new THREE.Mesh(ringGeo, this.aimRingMat);
+    this.aimRing.position.y = 0.035;
+    this.aimGroup.add(this.aimRing);
+
+    // Subtle direction guide line on water extending past first bounce
+    const guideGeo = new THREE.PlaneGeometry(0.14, 10.0);
+    guideGeo.rotateX(-Math.PI / 2);
+    guideGeo.translate(0, 0.025, 5.0);
+    this.aimGuideMat = new THREE.MeshBasicMaterial({
+      color: 0xfff8e8,
+      transparent: true,
+      opacity: 0.28,
       depthWrite: false,
     });
+    this.aimGuide = new THREE.Mesh(guideGeo, this.aimGuideMat);
+    this.aimGroup.add(this.aimGuide);
   }
 
-  /**
-   * Launch a flat river pebble from startPos toward targetPos on y = 0.
-   */
-  launchStone(startPos, targetPos, opts = {}) {
-    const dir = new THREE.Vector3(targetPos.x - startPos.x, 0, targetPos.z - startPos.z);
-    let dist = dir.length();
-    if (dist < 0.35) {
-      dir.set(-0.92, 0, 0.38).normalize();
-      dist = 2.4;
-    } else {
-      dir.normalize();
+  updateAimPreview(visible, origin, aimYaw, power, isSweet, elapsed) {
+    this.aimGroup.visible = visible;
+    if (!visible) return;
+
+    const dirX = Math.sin(aimYaw);
+    const dirZ = Math.cos(aimYaw);
+    const horizSpeed = 13.5 + power * 14.5;
+    const vy0 = 1.15 + power * 0.55;
+    const gravity = 15.2;
+
+    // Solve time until y = 0.02
+    const y0 = Math.max(0.55, origin.y);
+    const disc = vy0 * vy0 + 2 * gravity * (y0 - 0.02);
+    const tHit = (vy0 + Math.sqrt(Math.max(0.01, disc))) / gravity;
+
+    const dotCol = isSweet ? 0x57f0b8 : 0xfff6da;
+    for (let i = 0; i < this.aimDots.length; i++) {
+      const f = (i + 1) / (this.aimDots.length + 1);
+      const t = f * tHit;
+      const x = origin.x + dirX * horizSpeed * t;
+      const z = origin.z + dirZ * horizSpeed * t;
+      const y = Math.max(0.04, y0 + vy0 * t - 0.5 * gravity * t * t);
+      const dot = this.aimDots[i];
+      dot.position.set(x, y, z);
+      dot.material.color.setHex(dotCol);
+      dot.material.opacity = (1 - f * 0.35) * 0.88;
+      dot.scale.setScalar(0.85 + Math.sin(elapsed * 6 - i * 0.45) * 0.16);
     }
 
-    const power = opts.power ?? THREE.MathUtils.clamp(dist / 3.2, 0.45, 1.15);
-    const maxSkips = opts.maxSkips ?? Math.round(THREE.MathUtils.lerp(3, 8, THREE.MathUtils.clamp((power - 0.42) / 0.72, 0, 1)));
+    const hitX = origin.x + dirX * horizSpeed * tHit;
+    const hitZ = origin.z + dirZ * horizSpeed * tHit;
+    this.aimRing.position.set(hitX, 0.035, hitZ);
+    this.aimRingMat.color.setHex(dotCol);
+    const pulse = 1.0 + Math.sin(elapsed * 7.0) * 0.14;
+    this.aimRing.scale.setScalar(isSweet ? pulse * 1.18 : pulse);
 
-    const speedH = opts.speedH ?? THREE.MathUtils.lerp(2.0, 3.25, THREE.MathUtils.clamp(power, 0, 1.15));
-    const vx = dir.x * speedH;
-    const vz = dir.z * speedH;
-    // Low flat skimming release like a real stone skip
-    const vy = opts.vy ?? 0.22;
+    this.aimGuide.position.set(hitX, 0.025, hitZ);
+    this.aimGuide.rotation.y = aimYaw;
+    this.aimGuideMat.color.setHex(dotCol);
+    this.aimGuideMat.opacity = isSweet ? 0.36 : 0.22;
+  }
+
+  launchStone(origin, aimYaw, power) {
+    if (this.activeStone) {
+      this.group.remove(this.activeStone.mesh);
+      this.activeStone = null;
+    }
+
+    const isSweet = power >= 0.68 && power <= 0.86;
+    const dirX = Math.sin(aimYaw);
+    const dirZ = Math.cos(aimYaw);
+
+    const speed = 14.0 + power * 15.0 + (isSweet ? 2.6 : 0);
+    const vy = 1.0 + power * 0.5;
+
+    // Determine spin stability (sweet spot -> 8-12+ skips; normal -> 3-6; weak/over -> 1-4)
+    let maxSkips;
+    if (isSweet) {
+      maxSkips = 8 + Math.floor(Math.random() * 5); // 8..12
+    } else if (power < 0.28) {
+      maxSkips = 1 + Math.floor(Math.random() * 2); // 1..2
+    } else if (power > 0.92) {
+      maxSkips = 2 + Math.floor(Math.random() * 3); // 2..4 (overcharged nose-dive)
+    } else {
+      maxSkips = 4 + Math.floor(Math.random() * 3); // 4..6
+    }
 
     const mesh = new THREE.Mesh(this.pebbleGeo, this.pebbleMat);
-    mesh.position.copy(startPos);
-    mesh.renderOrder = 6;
-    this.scene.add(mesh);
+    mesh.castShadow = true;
+    mesh.position.copy(origin);
+    this.group.add(mesh);
 
-    const stone = {
+    this.activeStone = {
       mesh,
-      pos: startPos.clone(),
-      vel: new THREE.Vector3(vx, vy, vz),
-      bounces: 0,
+      startOrigin: origin.clone(),
+      pos: origin.clone(),
+      prevPos: origin.clone(),
+      vel: new THREE.Vector3(dirX * speed, vy, dirZ * speed),
+      skips: 0,
       maxSkips,
-      spin: 20 + Math.random() * 8,
+      isSweet,
+      power,
+      gravity: 15.2,
       sinking: false,
-      sinkAge: 0,
+      sinkTimer: 0,
+      spin: isSweet ? 28 : 18,
+      curveBias: (Math.random() - 0.5) * 0.35,
     };
-
-    this.stones.push(stone);
-    this.onThrow(dir);
-    return stone;
   }
 
-  /**
-   * Deterministic photogenic 6-skip throw across the bright center turquoise water
-   * between the pier tip and the mossy shallow stones.
-   */
-  triggerDemoSkip(handPos) {
-    for (const s of this.stones) {
-      this.scene.remove(s.mesh);
+  _spawnRipple(x, z, scaleBoost = 1.0, isFinal = false) {
+    const rings = isFinal ? 3 : 2;
+    for (let i = 0; i < rings; i++) {
+      const geo = new THREE.RingGeometry(0.20, 0.36, 36);
+      geo.rotateX(-Math.PI / 2);
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.92 - i * 0.16,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, 0.03 + i * 0.004, z);
+      this.group.add(mesh);
+      this.ripples.push({
+        mesh,
+        age: -i * 0.11,
+        maxAge: isFinal ? 1.55 : 1.15,
+        maxScale: (isFinal ? 5.6 : 4.2) * scaleBoost,
+      });
     }
-    this.stones.length = 0;
 
-    // Aim across the open turquoise water (center-front, above the bottom HUD badge)
-    const target = new THREE.Vector3(-1.1, 0, -2.15);
-    return this.launchStone(handPos, target, {
-      maxSkips: 6,
-      speedH: 2.35,
-      vy: 0.16,
+    // Watercolor foam burst disc
+    const foamGeo = new THREE.CircleGeometry(0.24 * scaleBoost, 16);
+    foamGeo.rotateX(-Math.PI / 2);
+    const foamMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+    });
+    const foam = new THREE.Mesh(foamGeo, foamMat);
+    foam.position.set(x, 0.032, z);
+    this.group.add(foam);
+    this.ripples.push({
+      mesh: foam,
+      age: 0,
+      maxAge: 0.48,
+      maxScale: 2.3 * scaleBoost,
     });
   }
 
-  spawnRipple(x, z, strength = 1.0) {
-    const maxRadius = THREE.MathUtils.lerp(0.42, 0.84, THREE.MathUtils.clamp(strength, 0.25, 1.0));
-    const duration = THREE.MathUtils.lerp(2.0, 2.8, THREE.MathUtils.clamp(strength, 0.25, 1.0));
-    const ripple = createRippleMesh(x, z, maxRadius, duration, Math.random() * 30);
-    this.scene.add(ripple.mesh);
-    this.ripples.push(ripple);
-  }
-
-  spawnSplash(x, z, strength = 1.0) {
-    const count = Math.round(7 + strength * 6);
+  _spawnDroplets(x, z, count = 13, boost = 1.0) {
+    const geo = new THREE.SphereGeometry(0.048, 6, 6);
     for (let i = 0; i < count; i++) {
-      const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.5;
-      const spd = (0.35 + Math.random() * 0.6) * strength;
-      const mesh = new THREE.Mesh(this.dropGeo, this.dropMat);
-      mesh.position.set(x, 0.03, z);
-      const s = 0.7 + Math.random() * 0.85 * strength;
-      mesh.scale.setScalar(s);
-      mesh.renderOrder = 6;
-      this.scene.add(mesh);
-
+      const mat = new THREE.MeshBasicMaterial({
+        color: i % 3 === 0 ? 0xe4fbfa : 0xffffff,
+        transparent: true,
+        opacity: 0.9,
+      });
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, 0.06, z);
+      const a = Math.random() * Math.PI * 2;
+      const spd = (0.9 + Math.random() * 2.2) * boost;
+      this.group.add(m);
       this.droplets.push({
-        mesh,
-        vel: new THREE.Vector3(
-          Math.cos(angle) * spd,
-          (1.05 + Math.random() * 0.85) * Math.sqrt(strength),
-          Math.sin(angle) * spd
-        ),
+        mesh: m,
+        vx: Math.cos(a) * spd,
+        vy: (2.2 + Math.random() * 2.6) * boost,
+        vz: Math.sin(a) * spd,
         age: 0,
-        maxAge: 0.52 + Math.random() * 0.22,
+        maxAge: 0.55 + Math.random() * 0.25,
       });
     }
   }
 
   update(dt) {
-    const step = Math.min(dt, 0.05);
+    if (this.activeStone) {
+      const s = this.activeStone;
+      s.prevPos.copy(s.pos);
 
-    for (let i = this.stones.length - 1; i >= 0; i--) {
-      const s = this.stones[i];
-      if (s.sinking) {
-        s.sinkAge += step;
-        s.pos.y -= step * 0.35;
+      if (!s.sinking) {
+        s.vel.y -= s.gravity * dt;
+        // Gentle air drag & spin curve
+        s.vel.x += s.curveBias * dt;
+        s.pos.addScaledVector(s.vel, dt);
         s.mesh.position.copy(s.pos);
-        s.mesh.scale.setScalar(Math.max(0.01, 1 - s.sinkAge * 2.5));
-        if (s.sinkAge >= 0.4) {
-          this.scene.remove(s.mesh);
-          this.stones.splice(i, 1);
+        s.mesh.rotation.y += s.spin * dt;
+        s.mesh.rotation.z = Math.sin(s.pos.z * 0.5) * 0.14;
+
+        // Check pass through target rings mid-flight
+        if (this.cb.onStoneMove) {
+          this.cb.onStoneMove(s.pos, s.prevPos, false);
         }
-        continue;
-      }
 
-      s.vel.y -= GRAVITY * step;
-      s.pos.addScaledVector(s.vel, step);
-      s.mesh.position.copy(s.pos);
-      s.mesh.rotation.y += s.spin * step;
-      s.mesh.rotation.z = Math.sin(s.bounces * 1.4) * 0.14;
+        // Water impact check
+        if (s.pos.y <= 0.03 && s.vel.y < 0) {
+          s.pos.y = 0.03;
+          const horizSpd = Math.hypot(s.vel.x, s.vel.z);
 
-      if (s.pos.y <= 0.022 && s.vel.y < 0) {
-        s.pos.y = 0.022;
-        s.bounces += 1;
+          if (s.skips < s.maxSkips && horizSpd > 3.8) {
+            s.skips += 1;
+            const decay = s.isSweet ? 0.905 : 0.84;
+            s.vel.x *= decay;
+            s.vel.z *= decay;
+            s.vel.y = Math.max(2.15, Math.min(4.8, horizSpd * 0.215));
 
-        const strength = Math.max(0.36, 1.0 - (s.bounces - 1) * 0.11);
-        this.spawnRipple(s.pos.x, s.pos.z, strength);
-        this.spawnSplash(s.pos.x, s.pos.z, strength);
+            const scaleBoost = Math.max(0.65, 1.15 - s.skips * 0.06);
+            this._spawnRipple(s.pos.x, s.pos.z, scaleBoost, false);
+            this._spawnDroplets(s.pos.x, s.pos.z, 13, scaleBoost);
 
-        const isFinal = s.bounces >= s.maxSkips || s.vel.lengthSq() < 0.25;
-        this.onBounce(s.bounces, s.pos.clone(), isFinal);
+            const dist = Math.hypot(
+              s.pos.x - s.startOrigin.x,
+              s.pos.z - s.startOrigin.z
+            );
+            if (this.cb.onBounce) {
+              this.cb.onBounce({
+                skips: s.skips,
+                pos: s.pos.clone(),
+                prevPos: s.prevPos.clone(),
+                dist,
+                isSweet: s.isSweet,
+              });
+            }
+          } else {
+            // Final splash & sink
+            s.sinking = true;
+            s.sinkTimer = 0;
+            this._spawnRipple(s.pos.x, s.pos.z, 1.15, true);
+            this._spawnDroplets(s.pos.x, s.pos.z, 16, 1.05);
 
-        if (isFinal) {
-          s.sinking = true;
-        } else {
-          // Crisp low skimming bounce: ~0.26-0.34s air time per skip
-          s.vel.x *= 0.85;
-          s.vel.z *= 0.85;
-          s.vel.y = THREE.MathUtils.clamp(Math.abs(s.vel.y) * 0.78, 0.92, 1.45);
+            const dist = Math.hypot(
+              s.pos.x - s.startOrigin.x,
+              s.pos.z - s.startOrigin.z
+            );
+            if (this.cb.onSink) {
+              this.cb.onSink({
+                skips: s.skips,
+                pos: s.pos.clone(),
+                dist,
+                isSweet: s.isSweet,
+              });
+            }
+          }
+        }
+      } else {
+        s.sinkTimer += dt;
+        s.pos.y -= 1.2 * dt;
+        s.mesh.position.copy(s.pos);
+        s.mesh.scale.setScalar(Math.max(0.01, 1 - s.sinkTimer * 1.4));
+        if (s.sinkTimer > 0.75) {
+          this.group.remove(s.mesh);
+          this.activeStone = null;
         }
       }
     }
 
+    // Update ripples
     for (let i = this.ripples.length - 1; i >= 0; i--) {
       const r = this.ripples[i];
-      r.age += step;
-      const p = r.age / r.duration;
-      if (p >= 1.0) {
-        this.scene.remove(r.mesh);
-        r.dispose();
+      r.age += dt;
+      if (r.age < 0) continue;
+      const t = r.age / r.maxAge;
+      if (t >= 1) {
+        this.group.remove(r.mesh);
+        r.mesh.geometry.dispose();
+        r.mesh.material.dispose();
         this.ripples.splice(i, 1);
-      } else {
-        r.uniforms.uProgress.value = p;
+        continue;
       }
+      const ease = 1 - Math.pow(1 - t, 2.2);
+      r.mesh.scale.setScalar(1 + ease * r.maxScale);
+      r.mesh.material.opacity = (1 - t) * 0.88;
     }
 
+    // Update water droplets
     for (let i = this.droplets.length - 1; i >= 0; i--) {
       const d = this.droplets[i];
-      d.age += step;
-      d.vel.y -= GRAVITY * 0.85 * step;
-      d.mesh.position.addScaledVector(d.vel, step);
-      if (d.age >= d.maxAge || d.mesh.position.y < -0.02) {
-        this.scene.remove(d.mesh);
+      d.age += dt;
+      const t = d.age / d.maxAge;
+      if (t >= 1 || d.mesh.position.y < -0.1) {
+        this.group.remove(d.mesh);
+        d.mesh.material.dispose();
         this.droplets.splice(i, 1);
+        continue;
       }
+      d.vy -= 11.5 * dt;
+      d.mesh.position.x += d.vx * dt;
+      d.mesh.position.y += d.vy * dt;
+      d.mesh.position.z += d.vz * dt;
+      d.mesh.material.opacity = (1 - t) * 0.9;
     }
   }
 }

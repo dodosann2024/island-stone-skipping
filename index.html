@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>海岛打水漂</title>
   <link rel="icon" href="data:," />
   <link rel="stylesheet" href="./src/style.css" />
@@ -10,44 +10,86 @@
 <body>
   <div id="canvas-root"></div>
 
+  <div id="floating-popups" aria-hidden="true"></div>
+  <div id="throw-banner" class="throw-banner" aria-live="polite"></div>
+
   <div id="loading-veil" aria-live="polite">
-    <div class="loading-inner">
-      <div class="loading-dot"></div>
-      <span>海风轻拂中…</span>
+    <div class="loading-card">
+      <div class="loading-title">海岛打水漂</div>
+      <div class="loading-sub" id="loading-text">正在铺开夏日海岛…</div>
+      <div class="loading-track">
+        <div class="loading-fill" id="loading-fill"></div>
+      </div>
     </div>
   </div>
 
-  <header class="hud-top-left" aria-label="标题">
-    <h1 class="app-title">海岛打水漂</h1>
-    <p class="app-hint" id="hint-text">点击水面打水漂</p>
+  <header class="hud-top-left" aria-label="战绩统计">
+    <div class="stats-card">
+      <div class="stat-item">
+        <span class="stat-label">连跳</span>
+        <span class="stat-val accent" id="stat-skips">0</span>
+      </div>
+      <div class="stat-sep"></div>
+      <div class="stat-item">
+        <span class="stat-label">得分</span>
+        <span class="stat-val" id="stat-score">0</span>
+      </div>
+      <div class="stat-sep"></div>
+      <div class="stat-item">
+        <span class="stat-label">最高连跳</span>
+        <span class="stat-val gold" id="stat-best">0</span>
+      </div>
+      <div class="stat-sep"></div>
+      <div class="stat-item">
+        <span class="stat-label">最远</span>
+        <span class="stat-val" id="stat-dist">0m</span>
+      </div>
+    </div>
   </header>
 
-  <nav class="hud-top-right" aria-label="控制">
-    <button id="btn-sound" class="icon-btn" type="button" title="切换水声" aria-label="切换水声" aria-pressed="false">
-      <svg id="icon-sound-off" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M11 5L6 9H3v6h3l5 4V5z"/>
-        <line x1="21" y1="9" x2="15" y2="15"/>
-        <line x1="15" y1="9" x2="21" y2="15"/>
-      </svg>
-      <svg id="icon-sound-on" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="display:none">
+  <nav class="hud-top-right" aria-label="视角与音效">
+    <div class="cam-pills" role="group" aria-label="镜头预设">
+      <button class="pill-btn active" type="button" data-cam="aim">背后瞄准</button>
+      <button class="pill-btn" type="button" data-cam="hero">自由环岛</button>
+      <button class="pill-btn" type="button" data-cam="top">俯瞰全岛</button>
+    </div>
+    <button id="btn-sound" class="icon-btn active" type="button" title="音效开关" aria-label="音效开关" aria-pressed="true">
+      <svg id="icon-sound-on" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
         <path d="M11 5L6 9H3v6h3l5 4V5z"/>
         <path d="M15.5 8.5a5 5 0 0 1 0 7"/>
         <path d="M18.5 5.5a9 9 0 0 1 0 13"/>
       </svg>
-    </button>
-    <button id="btn-reset" class="icon-btn" type="button" title="重置视角" aria-label="重置视角">
-      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
-        <path d="M3 3v5h5"/>
+      <svg id="icon-sound-off" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="display:none">
+        <path d="M11 5L6 9H3v6h3l5 4V5z"/>
+        <line x1="21" y1="9" x2="15" y2="15"/>
+        <line x1="15" y1="9" x2="21" y2="15"/>
       </svg>
     </button>
   </nav>
 
-  <div class="hud-bottom-center" aria-live="polite">
-    <div id="skip-badge" class="skip-badge" aria-hidden="true">
-      <span id="skip-count" class="skip-count">0</span>
-      <span class="skip-label">连跳</span>
+  <div class="hud-bottom" aria-label="蓄力与抛石控制">
+    <div class="power-wrap" id="power-wrap">
+      <div class="power-meta">
+        <span class="power-label" id="power-label">力度</span>
+        <span class="power-sweet-tag">最佳区</span>
+        <span class="power-pct" id="power-pct">0%</span>
+      </div>
+      <div class="power-track">
+        <div class="power-sweet-zone"></div>
+        <div class="power-fill" id="power-fill"></div>
+        <div class="power-thumb" id="power-thumb"></div>
+      </div>
     </div>
+
+    <div class="throw-pad" id="throw-pad" role="button" tabindex="0" aria-label="按住蓄力，左右滑瞄准，松手抛石">
+      <div class="throw-pad-glow"></div>
+      <div class="throw-pad-content">
+        <span class="throw-pad-main" id="throw-pad-main">按住蓄力 · 左右滑瞄准</span>
+        <span class="throw-pad-sub" id="throw-pad-sub">松手甩出扁石</span>
+      </div>
+    </div>
+
+    <div class="desktop-hint">拖拽画面 360° 转视角 · 滚轮缩放 · 空格蓄力 · A/D 瞄准</div>
   </div>
 
   <script type="module" src="./src/main.js"></script>

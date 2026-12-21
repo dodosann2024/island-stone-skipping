@@ -1,454 +1,742 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { SparkRenderer, SplatMesh } from "@sparkjsdev/spark";
-import { createWaterShimmer, createPollenMotes } from "./water.js";
-import { StoneSkippingSystem } from "./skipping.js";
-import { WaterAudio } from "./audio.js";
+import { createSkyDome, createWatercolorOcean, createAmbientLife } from "./world.js";
+import { TargetRingManager } from "./targets.js";
+import { SkippingSystem } from "./skipping.js";
+import { GameAudio } from "./audio.js";
 
-// --- Exact Calibrated Hero Coordinates (Water Plane = Horizontal y = 0) ---
-const HERO_CAM_POS = new THREE.Vector3(0.0, 4.560, 0.0);
-const HERO_TARGET_DESKTOP = new THREE.Vector3(0.044, 0.0, -4.487);
-// Gently shift target right on narrow portrait screens so the wooden pier & boy sit beautifully in frame
-const HERO_TARGET_MOBILE = new THREE.Vector3(1.18, 0.0, -3.55);
+// --- Constants ---
+const PIER_SPOT = new THREE.Vector3(0.0, 0.46, 4.55);
+const BOY_SCALE = 1.35;
+const AIM_YAW_LIMIT = 0.66; // ~38 deg
+const SWEET_MIN = 0.68;
+const SWEET_MAX = 0.86;
+const RELEASE_TIME_IN_THROW = 0.34;
 
-// Visually fine-tuned pier tip center deck coordinates (both sandals planted squarely on wooden planks)
-const BOY_POS = new THREE.Vector3(1.56, 0.342, -2.95);
-const BOY_TARGET_HEIGHT = 0.62; // world units tall
-const BOY_BASE_YAW = -0.58; // facing diagonally toward the open turquoise shallow water
+function getCamPreset(name) {
+  const isPortrait = window.innerHeight > window.innerWidth;
+  if (name === "aim") {
+    return isPortrait
+      ? {
+          pos: new THREE.Vector3(-1.05, 2.85, 0.35),
+          target: new THREE.Vector3(0.05, 0.88, 11.8),
+        }
+      : {
+          pos: new THREE.Vector3(-1.55, 2.38, 1.32),
+          target: new THREE.Vector3(0.35, 0.92, 11.8),
+        };
+  }
+  if (name === "hero") {
+    return isPortrait
+      ? {
+          pos: new THREE.Vector3(13.2, 7.6, 14.2),
+          target: new THREE.Vector3(0.0, 1.1, 1.5),
+        }
+      : {
+          pos: new THREE.Vector3(10.6, 6.1, 11.4),
+          target: new THREE.Vector3(0.0, 1.25, 1.4),
+        };
+  }
+  return {
+    pos: new THREE.Vector3(0.0, isPortrait ? 18.0 : 14.5, isPortrait ? 14.5 : 12.2),
+    target: new THREE.Vector3(0.0, 0.5, 4.0),
+  };
+}
 
-const MAX_AZIMUTH_DELTA = THREE.MathUtils.degToRad(7);
-const MAX_POLAR_DELTA = THREE.MathUtils.degToRad(5);
-
-const container = document.getElementById("canvas-root");
+// --- DOM Elements ---
+const rootEl = document.getElementById("canvas-root");
 const loadingVeil = document.getElementById("loading-veil");
-const hintText = document.getElementById("hint-text");
-const skipBadge = document.getElementById("skip-badge");
-const skipCountEl = document.getElementById("skip-count");
+const loadingText = document.getElementById("loading-text");
+const loadingFill = document.getElementById("loading-fill");
+const popupsEl = document.getElementById("floating-popups");
+const bannerEl = document.getElementById("throw-banner");
+
+const statSkipsEl = document.getElementById("stat-skips");
+const statScoreEl = document.getElementById("stat-score");
+const statBestEl = document.getElementById("stat-best");
+const statDistEl = document.getElementById("stat-dist");
+
+const powerWrap = document.getElementById("power-wrap");
+const powerFill = document.getElementById("power-fill");
+const powerThumb = document.getElementById("power-thumb");
+const powerPct = document.getElementById("power-pct");
+const throwPad = document.getElementById("throw-pad");
+const throwPadMain = document.getElementById("throw-pad-main");
+const throwPadSub = document.getElementById("throw-pad-sub");
+
 const btnSound = document.getElementById("btn-sound");
-const iconSoundOff = document.getElementById("icon-sound-off");
 const iconSoundOn = document.getElementById("icon-sound-on");
-const btnReset = document.getElementById("btn-reset");
+const iconSoundOff = document.getElementById("icon-sound-off");
+const camPillBtns = Array.from(document.querySelectorAll(".pill-btn"));
 
-function isMobilePortrait() {
-  return window.innerWidth < window.innerHeight && window.innerWidth < 700;
-}
+// --- Audio & Persistent Best ---
+const audio = new GameAudio();
+let bestSkips = Number(localStorage.getItem("island_skip_best_skips") || "0");
+let bestDist = Number(localStorage.getItem("island_skip_best_dist") || "0");
+let totalScore = 0;
+let currentSkips = 0;
+statBestEl.textContent = String(bestSkips);
+statDistEl.textContent = bestDist > 0 ? `${Math.round(bestDist)}m` : "0m";
 
-function getHeroTarget() {
-  return isMobilePortrait() ? HERO_TARGET_MOBILE.clone() : HERO_TARGET_DESKTOP.clone();
-}
-
-// --- Scene & Renderer ---
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xdce8e4);
-
-const camera = new THREE.PerspectiveCamera(
-  40.5,
-  window.innerWidth / window.innerHeight,
-  0.08,
-  120
-);
-camera.position.copy(HERO_CAM_POS);
-
+// --- Three.js Scene Setup ---
 const renderer = new THREE.WebGLRenderer({
-  antialias: false,
+  antialias: true,
   powerPreference: "high-performance",
 });
-renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-container.appendChild(renderer.domElement);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.06;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+rootEl.appendChild(renderer.domElement);
 
-// SparkRenderer added before SplatMesh
-const spark = new SparkRenderer({ renderer });
-scene.add(spark);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xbce4ec);
+scene.fog = new THREE.FogExp2(0xdaf0f0, 0.0046);
 
-// --- Warm Watercolor Sunlight & Bounce Lighting (for GLB boy & pebbles) ---
-const sunLight = new THREE.DirectionalLight(0xfff2d2, 1.62);
-sunLight.position.set(-4.5, 8.5, -1.5); // Upper-left matching splat shadows
-scene.add(sunLight);
+const camera = new THREE.PerspectiveCamera(
+  window.innerWidth < 680 ? 54 : 46,
+  window.innerWidth / window.innerHeight,
+  0.15,
+  400
+);
+const initAim = getCamPreset("aim");
+camera.position.copy(initAim.pos);
 
-const hemiLight = new THREE.HemisphereLight(0xf4f9f6, 0x7b9384, 1.05);
-scene.add(hemiLight);
-
-const waterBounceLight = new THREE.DirectionalLight(0x9ce2d8, 0.38);
-waterBounceLight.position.set(1.5, -1.5, -1.0);
-scene.add(waterBounceLight);
-
-// --- Tightly Clamped OrbitControls + Gentle Ambient Parallax ---
 const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.copy(initAim.target);
 controls.enableDamping = true;
 controls.dampingFactor = 0.065;
 controls.enablePan = false;
-controls.enableZoom = false;
-controls.rotateSpeed = 0.42;
+controls.minDistance = 4.2;
+controls.maxDistance = 26.0;
+controls.minPolarAngle = 0.16;
+controls.maxPolarAngle = 1.44;
+controls.rotateSpeed = 0.72;
+controls.zoomSpeed = 0.85;
+controls.update();
 
-const baseSpherical = new THREE.Spherical();
-const baseTarget = new THREE.Vector3();
+// --- Lighting (Warm Ghibli Afternoon Sunlight) ---
+const sunDir = new THREE.Vector3(14, 19, 10).normalize();
+const sunLight = new THREE.DirectionalLight(0xfff4df, 2.05);
+sunLight.position.copy(sunDir).multiplyScalar(28);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.set(2048, 2048);
+sunLight.shadow.camera.near = 4;
+sunLight.shadow.camera.far = 65;
+sunLight.shadow.camera.left = -12;
+sunLight.shadow.camera.right = 12;
+sunLight.shadow.camera.top = 12;
+sunLight.shadow.camera.bottom = -12;
+sunLight.shadow.bias = -0.0005;
+sunLight.shadow.normalBias = 0.025;
+scene.add(sunLight);
 
-function applyHeroFraming(resetCamera = true) {
-  baseTarget.copy(getHeroTarget());
-  controls.target.copy(baseTarget);
-  if (resetCamera) {
-    camera.position.copy(HERO_CAM_POS);
+const hemiLight = new THREE.HemisphereLight(0xbce8ff, 0x5cc5bc, 0.95);
+scene.add(hemiLight);
+
+const ambientLight = new THREE.AmbientLight(0xfff7ea, 0.35);
+scene.add(ambientLight);
+
+// --- World, Ocean, Ambient Life, Targets, Skipping ---
+const sky = createSkyDome(sunDir);
+scene.add(sky.mesh);
+
+const ocean = createWatercolorOcean(sunDir);
+scene.add(ocean.mesh);
+
+const ambientLife = createAmbientLife(scene);
+const targetRings = new TargetRingManager(scene);
+
+// --- Game & Character State ---
+let boyRoot = null;
+let handRBone = null;
+let handPebble = null;
+let mixer = null;
+const actions = {};
+let activeAction = null;
+
+let gameState = "idle"; // idle | charging | throwing | watching | celebrating
+let aimYaw = 0.0;
+let chargeTime = 0.0;
+let chargePower = 0.0;
+let pendingThrow = null; // { power, aimYaw, released, timer }
+let hitRingThisThrow = false;
+
+// --- Camera Glide & Stone Follow-Cam State ---
+let activePreset = "aim";
+let camGlide = null; // { fromPos, fromTarget, toPos, toTarget, elapsed, duration }
+let followStoneActive = false;
+let userInterruptedFollow = false;
+let returnPresetTimer = -1;
+
+controls.addEventListener("start", () => {
+  // User grabbed the canvas -> immediately respect manual 360° orbit!
+  camGlide = null;
+  if (followStoneActive) {
+    followStoneActive = false;
+    userInterruptedFollow = true;
   }
-  const offset = HERO_CAM_POS.clone().sub(baseTarget);
-  baseSpherical.setFromVector3(offset);
-
-  controls.minAzimuthAngle = baseSpherical.theta - MAX_AZIMUTH_DELTA;
-  controls.maxAzimuthAngle = baseSpherical.theta + MAX_AZIMUTH_DELTA;
-  controls.minPolarAngle = Math.max(0.25, baseSpherical.phi - MAX_POLAR_DELTA);
-  controls.maxPolarAngle = Math.min(Math.PI / 2 - 0.12, baseSpherical.phi + MAX_POLAR_DELTA);
-  controls.minDistance = baseSpherical.radius;
-  controls.maxDistance = baseSpherical.radius;
-  controls.update();
-}
-applyHeroFraming(true);
-
-const parallaxTarget = { x: 0, y: 0 };
-const parallaxCurrent = { x: 0, y: 0 };
-let isDragging = false;
-let pointerDownPos = { x: 0, y: 0 };
-
-// --- Gaussian Splat Island ---
-let splatLoaded = false;
-let boyLoaded = false;
-let splatRendered = false;
-
-const splat = new SplatMesh({
-  url: "./splats/island.spz",
-  onLoad: () => {
-    splatLoaded = true;
-  },
+  returnPresetTimer = -1;
 });
-// Exact calibrated splat transform
-splat.quaternion.set(0.922292, 0.008967, 0.0, 0.386389);
-splat.position.set(0.0, 4.5595, 0.0);
-scene.add(splat);
 
-// --- Soft Radial Contact Shadow Texture ---
-function createContactShadow() {
-  const size = 128;
-  const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext("2d");
+function setCameraPreset(name, instant = false) {
+  if (name !== "aim" && name !== "hero" && name !== "top") return;
+  activePreset = name;
+  camPillBtns.forEach((b) => b.classList.toggle("active", b.dataset.cam === name));
+  followStoneActive = false;
+  returnPresetTimer = -1;
 
-  const grad = ctx.createRadialGradient(size / 2, size / 2, 4, size / 2, size / 2, size / 2);
-  grad.addColorStop(0.0, "rgba(42, 36, 24, 0.60)");
-  grad.addColorStop(0.45, "rgba(42, 36, 24, 0.32)");
-  grad.addColorStop(0.78, "rgba(42, 36, 24, 0.08)");
-  grad.addColorStop(1.0, "rgba(42, 36, 24, 0.0)");
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  const geo = new THREE.PlaneGeometry(0.40, 0.40);
-  geo.rotateX(-Math.PI / 2);
-  const mat = new THREE.MeshBasicMaterial({
-    map: tex,
-    transparent: true,
-    depthWrite: false,
-    opacity: 0.9,
-  });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.set(BOY_POS.x, BOY_POS.y + 0.004, BOY_POS.z);
-  mesh.renderOrder = 3;
-  return mesh;
-}
-
-const contactShadow = createContactShadow();
-scene.add(contactShadow);
-
-// --- Straw-Hat Boy (straw_hat_boy.glb) ---
-const boyRoot = new THREE.Group();
-boyRoot.position.copy(BOY_POS);
-boyRoot.rotation.y = BOY_BASE_YAW;
-scene.add(boyRoot);
-
-const boyAnimGroup = new THREE.Group();
-boyRoot.add(boyAnimGroup);
-
-let throwAnim = {
-  active: false,
-  age: 0,
-  duration: 0.62,
-  targetYaw: BOY_BASE_YAW,
-};
-
-const gltfLoader = new GLTFLoader();
-gltfLoader.load(
-  "./models/straw_hat_boy.glb",
-  (gltf) => {
-    const model = gltf.scene;
-
-    const rawBox = new THREE.Box3().setFromObject(model);
-    const rawSize = new THREE.Vector3();
-    const rawCenter = new THREE.Vector3();
-    rawBox.getSize(rawSize);
-    rawBox.getCenter(rawCenter);
-
-    const scale = BOY_TARGET_HEIGHT / Math.max(rawSize.y, 0.001);
-    model.scale.setScalar(scale);
-    model.position.set(
-      -rawCenter.x * scale,
-      -rawBox.min.y * scale,
-      -rawCenter.z * scale
-    );
-
-    // Watercolor blending: matte sunlit Ghibli paint finish
-    model.traverse((child) => {
-      if (child.isMesh && child.material) {
-        const mats = Array.isArray(child.material) ? child.material : [child.material];
-        for (const m of mats) {
-          if ("roughness" in m) m.roughness = 0.92;
-          if ("metalness" in m) m.metalness = 0.0;
-          if ("envMapIntensity" in m) m.envMapIntensity = 0.18;
-          if (m.color) {
-            m.color.multiply(new THREE.Color(0xfff7ec));
-          }
-          if (m.emissive) {
-            m.emissive.setHex(0x2d2419);
-            m.emissiveIntensity = 0.24;
-          }
-          m.needsUpdate = true;
-        }
-      }
-    });
-
-    boyAnimGroup.add(model);
-    boyLoaded = true;
-    window.__boyInfo = {
-      rawSize: rawSize.toArray(),
-      scale,
-      worldPos: BOY_POS.toArray(),
+  const p = getCamPreset(name);
+  if (instant) {
+    camGlide = null;
+    camera.position.copy(p.pos);
+    controls.target.copy(p.target);
+    controls.update();
+  } else {
+    camGlide = {
+      fromPos: camera.position.clone(),
+      fromTarget: controls.target.clone(),
+      toPos: p.pos.clone(),
+      toTarget: p.target.clone(),
+      elapsed: 0,
+      duration: 0.72,
     };
-    checkReady();
-  },
-  undefined,
-  (err) => {
-    console.error("Failed to load straw_hat_boy.glb:", err);
   }
-);
-
-function getBoyHandWorldPos() {
-  const localHand = new THREE.Vector3(-0.15, BOY_TARGET_HEIGHT * 0.46, 0.16);
-  boyRoot.updateMatrixWorld(true);
-  return localHand.applyMatrix4(boyRoot.matrixWorld);
 }
 
-// --- Ultra-Subtle Water Shimmer & Sunlit Pollen ---
-const waterShimmer = createWaterShimmer();
-scene.add(waterShimmer.mesh);
-
-const pollenMotes = createPollenMotes(44);
-scene.add(pollenMotes.points);
-
-// --- Audio & Interactive Stone-Skipping ---
-const audio = new WaterAudio();
-let badgeTimer = null;
-let hasThrownOnce = false;
-
-function showSkipCount(count) {
-  skipCountEl.textContent = String(count);
-  skipBadge.classList.add("visible");
-  skipBadge.setAttribute("aria-hidden", "false");
-  if (badgeTimer) clearTimeout(badgeTimer);
-  badgeTimer = setTimeout(() => {
-    skipBadge.classList.remove("visible");
-    skipBadge.setAttribute("aria-hidden", "true");
-  }, 3200);
-}
-
-const skipping = new StoneSkippingSystem(scene, {
-  onThrow(dir) {
-    if (!hasThrownOnce) {
-      hasThrownOnce = true;
-      hintText.classList.add("faded");
-    }
-    const yaw = Math.atan2(dir.x, dir.z);
-    throwAnim.active = true;
-    throwAnim.age = 0;
-    throwAnim.targetYaw = yaw;
-  },
-  onBounce(count, _pos, isFinal) {
-    showSkipCount(count);
-    audio.playSkipPlop(count, isFinal);
-  },
+camPillBtns.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    audio.unlock();
+    setCameraPreset(btn.dataset.cam);
+  });
 });
 
-// --- Pointer Interaction ---
-const raycaster = new THREE.Raycaster();
-const waterPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-const pointerNdc = new THREE.Vector2();
-const hitPoint = new THREE.Vector3();
-
-renderer.domElement.addEventListener("pointerdown", (e) => {
-  isDragging = true;
-  pointerDownPos.x = e.clientX;
-  pointerDownPos.y = e.clientY;
-});
-
-window.addEventListener("pointermove", (e) => {
-  const nx = (e.clientX / window.innerWidth) * 2 - 1;
-  const ny = (e.clientY / window.innerHeight) * 2 - 1;
-  parallaxTarget.x = THREE.MathUtils.clamp(nx, -1, 1);
-  parallaxTarget.y = THREE.MathUtils.clamp(ny, -1, 1);
-});
-
-renderer.domElement.addEventListener("pointerup", (e) => {
-  const dx = e.clientX - pointerDownPos.x;
-  const dy = e.clientY - pointerDownPos.y;
-  isDragging = false;
-
-  if (dx * dx + dy * dy < 81) {
-    pointerNdc.x = (e.clientX / window.innerWidth) * 2 - 1;
-    pointerNdc.y = -(e.clientY / window.innerHeight) * 2 + 1;
-    raycaster.setFromCamera(pointerNdc, camera);
-    if (raycaster.ray.intersectPlane(waterPlane, hitPoint)) {
-      hitPoint.x = THREE.MathUtils.clamp(hitPoint.x, -4.2, 4.2);
-      hitPoint.z = THREE.MathUtils.clamp(hitPoint.z, -7.2, -0.6);
-      const handPos = getBoyHandWorldPos();
-      skipping.launchStone(handPos, hitPoint);
-    }
-  }
-});
-
-// --- UI Buttons ---
 btnSound.addEventListener("click", () => {
   const on = audio.toggle();
   btnSound.setAttribute("aria-pressed", String(on));
-  iconSoundOn.style.display = on ? "block" : "none";
-  iconSoundOff.style.display = on ? "none" : "block";
+  iconSoundOn.style.display = on ? "" : "none";
+  iconSoundOff.style.display = on ? "none" : "";
 });
 
-btnReset.addEventListener("click", () => {
-  parallaxTarget.x = 0;
-  parallaxTarget.y = 0;
-  applyHeroFraming(true);
+// --- UI Helpers ---
+let bannerTimer = null;
+function showBanner(text) {
+  bannerEl.textContent = text;
+  bannerEl.classList.add("show");
+  clearTimeout(bannerTimer);
+  bannerTimer = setTimeout(() => {
+    bannerEl.classList.remove("show");
+  }, 1900);
+}
+
+function spawnWorldPopup(worldPos, text, kind = "") {
+  const v = worldPos.clone().project(camera);
+  if (v.z > 1) return;
+  const x = (v.x * 0.5 + 0.5) * window.innerWidth;
+  const y = (-v.y * 0.5 + 0.5) * window.innerHeight;
+  const el = document.createElement("div");
+  el.className = "bounce-popup" + (kind ? " " + kind : "");
+  el.textContent = text;
+  el.style.left = `${x}px`;
+  el.style.top = `${y}px`;
+  popupsEl.appendChild(el);
+  setTimeout(() => el.remove(), 980);
+}
+
+function updatePowerUI(power, isCharging) {
+  const pct = Math.round(power * 100);
+  const isSweet = isCharging && power >= SWEET_MIN && power <= SWEET_MAX;
+  powerFill.style.width = `${pct}%`;
+  powerThumb.style.left = `${pct}%`;
+  powerPct.textContent = `${pct}%`;
+
+  powerWrap.classList.toggle("charging", isCharging);
+  powerWrap.classList.toggle("sweet", isSweet);
+  throwPad.classList.toggle("charging", isCharging);
+  throwPad.classList.toggle("sweet", isSweet);
+
+  if (isCharging) {
+    throwPadMain.textContent = isSweet ? "最佳力度！松手甩石" : "左右滑瞄准 · 松手抛石";
+    throwPadSub.textContent = `偏角 ${Math.round(THREE.MathUtils.radToDeg(aimYaw))}°`;
+  } else if (gameState === "throwing" || gameState === "watching") {
+    throwPadMain.textContent = "扁石飞跃中…";
+    throwPadSub.textContent = "拖拽画面可自由切视角";
+  } else {
+    throwPadMain.textContent = "按住蓄力 · 左右滑瞄准";
+    throwPadSub.textContent = "松手甩出扁石";
+  }
+  throwPad.classList.toggle("disabled", gameState === "throwing" || gameState === "watching");
+}
+
+// --- Skipping System ---
+const skipping = new SkippingSystem(scene, {
+  onStoneMove(pos, prevPos) {
+    const hit = targetRings.checkStonePass(pos, prevPos, false);
+    if (hit) {
+      hitRingThisThrow = true;
+      totalScore += hit.points;
+      statScoreEl.textContent = String(totalScore);
+      audio.playRingHit();
+      spawnWorldPopup(hit.worldPos, `穿环 +${hit.points}!`, "ring");
+      showBanner(`命中浮环！+${hit.points} 分`);
+    }
+  },
+  onBounce({ skips, pos, prevPos, dist, isSweet }) {
+    currentSkips = skips;
+    statSkipsEl.textContent = String(skips);
+
+    const pts = isSweet ? 15 : 10;
+    totalScore += pts;
+    statScoreEl.textContent = String(totalScore);
+
+    if (skips > bestSkips) {
+      bestSkips = skips;
+      statBestEl.textContent = String(bestSkips);
+      localStorage.setItem("island_skip_best_skips", String(bestSkips));
+    }
+    if (dist > bestDist) {
+      bestDist = dist;
+      statDistEl.textContent = `${Math.round(bestDist)}m`;
+      localStorage.setItem("island_skip_best_dist", String(Math.round(bestDist)));
+    }
+
+    audio.playSkipPlop(skips, false);
+    const label = skips === 1 && isSweet ? "完美! +1" : `+${skips}`;
+    spawnWorldPopup(pos.clone().setY(0.45), label, isSweet && skips >= 5 ? "perfect" : "");
+
+    const hit = targetRings.checkStonePass(pos, prevPos, true);
+    if (hit) {
+      hitRingThisThrow = true;
+      totalScore += hit.points;
+      statScoreEl.textContent = String(totalScore);
+      audio.playRingHit();
+      spawnWorldPopup(hit.worldPos, `穿环 +${hit.points}!`, "ring");
+      showBanner(`命中浮环！+${hit.points} 分`);
+    }
+  },
+  onSink({ skips, dist }) {
+    audio.playSkipPlop(skips + 1, true);
+    if (dist > bestDist) {
+      bestDist = dist;
+      statDistEl.textContent = `${Math.round(bestDist)}m`;
+      localStorage.setItem("island_skip_best_dist", String(Math.round(bestDist)));
+    }
+
+    if (skips >= 5 || hitRingThisThrow) {
+      playClip("Celebrate", 0.15, THREE.LoopOnce, false);
+      audio.playCelebrate();
+      showBanner(`${skips} 连跳 · ${Math.round(dist)} 米！漂亮！`);
+      gameState = "celebrating";
+    } else {
+      if (skips > 0) {
+        showBanner(`${skips} 连跳 · ${Math.round(dist)} 米`);
+      } else {
+        showBanner("落水啦，再试一次！");
+      }
+      playClip("Idle", 0.25, THREE.LoopRepeat, false);
+      if (handPebble) handPebble.visible = true;
+      gameState = "idle";
+      updatePowerUI(0, false);
+    }
+
+    followStoneActive = false;
+    if (!userInterruptedFollow) {
+      returnPresetTimer = 1.2;
+    }
+  },
 });
 
-// --- Resize ---
+// --- Animation Helper ---
+function playClip(name, fadeDuration = 0.18, loopMode = THREE.LoopRepeat, clamp = false) {
+  const next = actions[name];
+  if (!next) return;
+  next.reset();
+  next.setLoop(loopMode, loopMode === THREE.LoopRepeat ? Infinity : 1);
+  next.clampWhenFinished = clamp;
+  next.enabled = true;
+  if (activeAction && activeAction !== next) {
+    next.crossFadeFrom(activeAction, fadeDuration, false);
+  }
+  next.play();
+  activeAction = next;
+}
+
+// --- Charge & Throw State Machine ---
+function startCharging() {
+  if (gameState !== "idle" && gameState !== "celebrating") return;
+  audio.unlock();
+  gameState = "charging";
+  chargeTime = 0;
+  chargePower = 0.05;
+  currentSkips = 0;
+  hitRingThisThrow = false;
+  statSkipsEl.textContent = "0";
+  returnPresetTimer = -1;
+
+  if (handPebble) handPebble.visible = true;
+  playClip("Charge", 0.18, THREE.LoopOnce, true);
+  updatePowerUI(chargePower, true);
+}
+
+function releaseThrow() {
+  if (gameState !== "charging") return;
+  const finalPower = Math.max(0.12, chargePower);
+  const finalYaw = aimYaw;
+  const isSweet = finalPower >= SWEET_MIN && finalPower <= SWEET_MAX;
+
+  gameState = "throwing";
+  pendingThrow = {
+    power: finalPower,
+    aimYaw: finalYaw,
+    released: false,
+    timer: 0,
+  };
+
+  audio.playThrowWhoosh(isSweet);
+  if (isSweet) showBanner("最佳力度出手！");
+  playClip("Throw", 0.08, THREE.LoopOnce, true);
+  updatePowerUI(finalPower, false);
+}
+
+// --- Throw Pad Pointer Events (Zero-Conflict with OrbitControls) ---
+let padPointerId = null;
+let padStartX = 0;
+let padStartYaw = 0;
+
+throwPad.addEventListener("pointerdown", (e) => {
+  e.stopPropagation();
+  if (gameState !== "idle" && gameState !== "celebrating") return;
+  padPointerId = e.pointerId;
+  padStartX = e.clientX;
+  padStartYaw = aimYaw;
+  try {
+    throwPad.setPointerCapture(e.pointerId);
+  } catch {}
+  startCharging();
+});
+
+throwPad.addEventListener("pointermove", (e) => {
+  if (padPointerId !== e.pointerId || gameState !== "charging") return;
+  e.stopPropagation();
+  const dx = e.clientX - padStartX;
+  // Dragging right aims right (-yaw in Three.js +Z forward where +X is left when looking +Z? Wait:
+  // In Three.js looking toward +Z from behind (z=1.3 -> z=11.8), screen-right is -X, screen-left is +X!
+  // Let's verify: forward = (0,0,1), up = (0,1,0), right = forward × up = (-1, 0, 0)!
+  // So dragging right should decrease aimYaw (move toward -X), dragging left increases aimYaw (+X)!
+  aimYaw = THREE.MathUtils.clamp(padStartYaw - dx * 0.0055, -AIM_YAW_LIMIT, AIM_YAW_LIMIT);
+});
+
+function handlePadEnd(e) {
+  if (padPointerId !== e.pointerId) return;
+  e.stopPropagation();
+  padPointerId = null;
+  if (gameState === "charging") {
+    releaseThrow();
+  }
+}
+
+throwPad.addEventListener("pointerup", handlePadEnd);
+throwPad.addEventListener("pointercancel", handlePadEnd);
+
+// --- Desktop Keyboard Support (Space to charge/throw, A/D or ArrowLeft/Right to aim) ---
+const keysDown = new Set();
+window.addEventListener("keydown", (e) => {
+  if (e.code === "Space" && !e.repeat) {
+    e.preventDefault();
+    startCharging();
+  }
+  keysDown.add(e.code);
+});
+
+window.addEventListener("keyup", (e) => {
+  keysDown.delete(e.code);
+  if (e.code === "Space") {
+    e.preventDefault();
+    releaseThrow();
+  }
+});
+
+// --- Load 360° Island & Rigged Straw-Hat Boy ---
+const loader = new GLTFLoader();
+let islandLoaded = 0;
+let boyLoaded = 0;
+
+function updateLoadProgress() {
+  const pct = Math.min(99, Math.round((islandLoaded * 0.35 + boyLoaded * 0.65) * 100));
+  loadingFill.style.width = `${Math.max(8, pct)}%`;
+  loadingText.textContent = pct < 50 ? `正在铺开夏日海岛… ${pct}%` : `正在请出草帽少年… ${pct}%`;
+}
+
+function loadGLB(url, onProgress) {
+  return new Promise((resolve, reject) => {
+    loader.load(
+      url,
+      (gltf) => resolve(gltf),
+      (evt) => {
+        if (evt.total > 0) onProgress(evt.loaded / evt.total);
+      },
+      (err) => reject(err)
+    );
+  });
+}
+
+async function initAssets() {
+  try {
+    const [islandGltf, boyGltf] = await Promise.all([
+      loadGLB("./models/island_360.glb", (p) => {
+        islandLoaded = p;
+        updateLoadProgress();
+      }),
+      loadGLB("./models/straw_hat_boy_rigged.glb", (p) => {
+        boyLoaded = p;
+        updateLoadProgress();
+      }),
+    ]);
+
+    // 1. Place 360° watercolor island
+    const island = islandGltf.scene;
+    island.position.set(0, 0, 0);
+    island.scale.setScalar(1.0);
+    island.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+        if (obj.material) {
+          obj.material.roughness = Math.max(0.82, obj.material.roughness ?? 0.88);
+          obj.material.metalness = 0.0;
+        }
+      }
+    });
+    scene.add(island);
+
+    // 2. Place rigged straw-hat boy squarely on pier tip (0.0, 0.46, 4.55)
+    boyRoot = new THREE.Group();
+    const boyScene = boyGltf.scene;
+    boyScene.scale.setScalar(BOY_SCALE);
+    boyScene.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+        obj.frustumCulled = false;
+        if (obj.material) {
+          obj.material.roughness = Math.max(0.75, obj.material.roughness ?? 0.82);
+          obj.material.metalness = 0.0;
+        }
+      }
+      if (obj.isBone && obj.name === "Hand.R") {
+        handRBone = obj;
+      }
+    });
+    boyRoot.add(boyScene);
+    boyRoot.position.set(PIER_SPOT.x, PIER_SPOT.y, PIER_SPOT.z);
+    scene.add(boyRoot);
+
+    // Exact Box3 grounding so feet rest solidly on y = 0.46
+    boyRoot.updateMatrixWorld(true);
+    const boyBox = new THREE.Box3().setFromObject(boyScene);
+    const footOffset = PIER_SPOT.y - boyBox.min.y;
+    boyScene.position.y += footOffset;
+
+    // Attach flat skipping pebble to Hand.R bone
+    if (handRBone) {
+      handPebble = skipping.createHandPebble();
+      handPebble.position.set(0.0, 0.04, 0.02);
+      handRBone.add(handPebble);
+    }
+
+    // 3. Setup AnimationMixer with all 4 clips
+    mixer = new THREE.AnimationMixer(boyScene);
+    boyGltf.animations.forEach((clip) => {
+      actions[clip.name] = mixer.clipAction(clip);
+    });
+    mixer.addEventListener("finished", (e) => {
+      if (e.action === actions.Celebrate) {
+        playClip("Idle", 0.25, THREE.LoopRepeat, false);
+        if (handPebble) handPebble.visible = true;
+        gameState = "idle";
+        updatePowerUI(0, false);
+      }
+    });
+    playClip("Idle", 0.01, THREE.LoopRepeat, false);
+
+    loadingFill.style.width = "100%";
+    loadingText.textContent = "准备就绪！";
+    setTimeout(() => loadingVeil.classList.add("hidden"), 220);
+  } catch (err) {
+    console.error("Failed to load 3D assets:", err);
+    loadingText.textContent = "模型加载失败，请刷新重试";
+  }
+}
+
+initAssets();
+
+// --- Resize Handling ---
 window.addEventListener("resize", () => {
+  camera.fov = window.innerWidth < 680 ? 54 : 46;
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
-  applyHeroFraming(false);
 });
 
-// --- Ready Detection (pixel-verified so splat sort is genuinely painted) ---
-function checkReady() {
-  if (splatLoaded && boyLoaded && splatRendered && !window.__islandReady) {
-    window.__islandReady = true;
-    loadingVeil.classList.add("hidden");
+// --- Main Loop ---
+const clock = new THREE.Clock();
+const tmpHandPos = new THREE.Vector3();
+const tmpCamGoal = new THREE.Vector3();
+const tmpTargetGoal = new THREE.Vector3();
+
+function getReleaseOrigin() {
+  if (handRBone) {
+    handRBone.getWorldPosition(tmpHandPos);
+    return tmpHandPos.clone();
   }
+  return new THREE.Vector3(
+    PIER_SPOT.x - Math.cos(aimYaw) * 0.35,
+    PIER_SPOT.y + 0.85,
+    PIER_SPOT.z + Math.sin(aimYaw) * 0.35 + 0.35
+  );
 }
 
-let simTime = 0;
-let paused = false;
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const elapsed = clock.elapsedTime;
 
-function stepFrame(dt) {
-  simTime += dt;
+  sky.update(elapsed);
+  ocean.update(elapsed);
+  ambientLife.update(elapsed);
+  targetRings.update(dt, elapsed);
 
-  if (!isDragging) {
-    parallaxCurrent.x = THREE.MathUtils.lerp(parallaxCurrent.x, parallaxTarget.x, 0.04);
-    parallaxCurrent.y = THREE.MathUtils.lerp(parallaxCurrent.y, parallaxTarget.y, 0.04);
-    controls.target.set(
-      baseTarget.x + parallaxCurrent.x * 0.08,
-      baseTarget.y - parallaxCurrent.y * 0.04,
-      baseTarget.z
-    );
+  if (mixer) mixer.update(dt);
+
+  // Keyboard aiming while idle or charging
+  if (keysDown.has("KeyA") || keysDown.has("ArrowLeft")) {
+    aimYaw = THREE.MathUtils.clamp(aimYaw + 1.35 * dt, -AIM_YAW_LIMIT, AIM_YAW_LIMIT);
+  }
+  if (keysDown.has("KeyD") || keysDown.has("ArrowRight")) {
+    aimYaw = THREE.MathUtils.clamp(aimYaw - 1.35 * dt, -AIM_YAW_LIMIT, AIM_YAW_LIMIT);
+  }
+
+  // Smoothly rotate boy toward aimYaw
+  if (boyRoot) {
+    boyRoot.rotation.y = THREE.MathUtils.lerp(boyRoot.rotation.y, aimYaw, Math.min(1, dt * 10));
+  }
+
+  // Charging gauge progression (~1.1s to full, then gentle oscillation)
+  if (gameState === "charging") {
+    chargeTime += dt;
+    if (chargeTime <= 1.1) {
+      chargePower = THREE.MathUtils.clamp(chargeTime / 1.1, 0.05, 1.0);
+    } else {
+      const osc = Math.cos((chargeTime - 1.1) * 3.2);
+      chargePower = 0.68 + osc * 0.32;
+    }
+    const isSweet = chargePower >= SWEET_MIN && chargePower <= SWEET_MAX;
+    updatePowerUI(chargePower, true);
+    skipping.updateAimPreview(true, getReleaseOrigin(), aimYaw, chargePower, isSweet, elapsed);
+  } else {
+    skipping.updateAimPreview(false, PIER_SPOT, aimYaw, 0, false, elapsed);
+  }
+
+  // Throw release timing synchronized with Throw clip (~0.34s into 0.80s clip)
+  if (gameState === "throwing" && pendingThrow) {
+    pendingThrow.timer += dt;
+    if (!pendingThrow.released && pendingThrow.timer >= RELEASE_TIME_IN_THROW) {
+      pendingThrow.released = true;
+      if (handPebble) handPebble.visible = false;
+      const origin = getReleaseOrigin();
+      skipping.launchStone(origin, pendingThrow.aimYaw, pendingThrow.power);
+      gameState = "watching";
+      followStoneActive = true;
+      userInterruptedFollow = false;
+    }
+  }
+
+  skipping.update(dt);
+
+  // Dynamic Stone Follow-Cam
+  if (followStoneActive && skipping.activeStone && !skipping.activeStone.sinking) {
+    const sp = skipping.activeStone.pos;
+    const sv = skipping.activeStone.vel;
+    const flatDir = new THREE.Vector3(sv.x, 0, sv.z);
+    if (flatDir.lengthSq() > 0.01) flatDir.normalize();
+    else flatDir.set(0, 0, 1);
+
+    // Low dramatic follow angle behind & slightly beside the skipping stone
+    const side = new THREE.Vector3(-flatDir.z, 0, flatDir.x);
+    tmpCamGoal
+      .copy(sp)
+      .addScaledVector(flatDir, -5.2)
+      .addScaledVector(side, 2.2);
+    tmpCamGoal.y = Math.max(1.35, sp.y + 1.45);
+
+    tmpTargetGoal.copy(sp).addScaledVector(flatDir, 3.0);
+    tmpTargetGoal.y = 0.25;
+
+    camera.position.lerp(tmpCamGoal, Math.min(1, dt * 4.2));
+    controls.target.lerp(tmpTargetGoal, Math.min(1, dt * 5.8));
+  }
+
+  // Auto-return to active preset 1.2s after stone sinks
+  if (returnPresetTimer > 0) {
+    returnPresetTimer -= dt;
+    if (returnPresetTimer <= 0) {
+      setCameraPreset(activePreset, false);
+    }
+  }
+
+  // Smooth preset camera glide
+  if (camGlide) {
+    camGlide.elapsed += dt;
+    const t = Math.min(1, camGlide.elapsed / camGlide.duration);
+    const ease = 1 - Math.pow(1 - t, 3);
+    camera.position.lerpVectors(camGlide.fromPos, camGlide.toPos, ease);
+    controls.target.lerpVectors(camGlide.fromTarget, camGlide.toTarget, ease);
+    if (t >= 1) camGlide = null;
   }
 
   controls.update();
-
-  const breathe = 1.0 + Math.sin(simTime * 2.1) * 0.011;
-  boyAnimGroup.scale.set(1.0, breathe, 1.0);
-  boyAnimGroup.rotation.z = Math.sin(simTime * 1.35) * 0.016;
-
-  if (throwAnim.active) {
-    throwAnim.age += dt;
-    const t = Math.min(throwAnim.age / throwAnim.duration, 1.0);
-    const swing = Math.sin(t * Math.PI);
-    const windup = t < 0.25 ? -Math.sin((t / 0.25) * Math.PI) * 0.12 : 0;
-    boyAnimGroup.rotation.x = swing * 0.16 + windup;
-    boyAnimGroup.rotation.y = Math.sin(t * Math.PI * 1.2) * 0.24;
-    boyRoot.rotation.y = THREE.MathUtils.lerp(boyRoot.rotation.y, throwAnim.targetYaw, 0.12);
-    if (t >= 1.0) {
-      throwAnim.active = false;
-      boyAnimGroup.rotation.x = 0;
-      boyAnimGroup.rotation.y = 0;
-    }
-  } else {
-    boyAnimGroup.rotation.x = THREE.MathUtils.lerp(boyAnimGroup.rotation.x, 0, 0.08);
-    boyAnimGroup.rotation.y = THREE.MathUtils.lerp(boyAnimGroup.rotation.y, 0, 0.08);
-    boyRoot.rotation.y = THREE.MathUtils.lerp(boyRoot.rotation.y, BOY_BASE_YAW, 0.025);
-  }
-
-  waterShimmer.update(simTime);
-  pollenMotes.update(simTime);
-  skipping.update(dt);
+  renderer.render(scene, camera);
 }
 
-const clock = new THREE.Clock();
-const gl = renderer.getContext();
-const px = new Uint8Array(4);
-let nonBgFrames = 0;
+animate();
 
-function animate() {
-  if (paused) return;
-  const dt = Math.min(clock.getDelta(), 0.05);
-  stepFrame(dt);
-  renderer.render(scene, camera);
-
-  // Verify the Gaussian Splat has completed its first async sort & actually drawn non-bg pixels
-  if (splatLoaded && !splatRendered) {
-    const cx = Math.floor(renderer.domElement.width * 0.5);
-    const cy = Math.floor(renderer.domElement.height * 0.5);
-    gl.readPixels(cx, cy, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-    const diff = Math.abs(px[0] - 220) + Math.abs(px[1] - 232) + Math.abs(px[2] - 228);
-    if (diff > 22) {
-      nonBgFrames++;
-      if (nonBgFrames >= 2) {
-        splatRendered = true;
-        checkReady();
-      }
-    }
-  }
-}
-
-renderer.setAnimationLoop(animate);
-
-window.__triggerDemoSkip = () => {
-  const handPos = getBoyHandWorldPos();
-  return skipping.triggerDemoSkip(handPos);
-};
-
-window.__setPaused = (p) => {
-  paused = !!p;
-  if (paused) {
-    renderer.setAnimationLoop(null);
-  } else {
-    clock.getDelta();
-    renderer.setAnimationLoop(animate);
-  }
-};
-
-window.__stepSim = (seconds) => {
-  const steps = Math.max(1, Math.round(seconds / (1 / 60)));
-  const dt = seconds / steps;
-  for (let i = 0; i < steps; i++) {
-    stepFrame(dt);
-  }
-  renderer.render(scene, camera);
-};
-
-window.__sceneDebug = {
-  scene,
-  camera,
-  controls,
-  boyRoot,
-  contactShadow,
-  skipping,
+// --- Debug / Verification Hook ---
+window.__GAME__ = {
+  isReady: () => Boolean(boyRoot && mixer && loadingVeil.classList.contains("hidden")),
+  setPreset: (name, instant = true) => setCameraPreset(name, instant),
+  orbitTo: (pos, target) => {
+    camGlide = null;
+    followStoneActive = false;
+    camera.position.set(pos[0], pos[1], pos[2]);
+    controls.target.set(target[0], target[1], target[2]);
+    controls.update();
+  },
+  setAimCharge: (yaw, power) => {
+    aimYaw = yaw;
+    if (boyRoot) boyRoot.rotation.y = yaw;
+    startCharging();
+    chargeTime = power * 1.1;
+    chargePower = power;
+    updatePowerUI(chargePower, true);
+    if (mixer) mixer.update(0.45);
+  },
+  triggerSweetThrow: (yaw = 0.16) => {
+    aimYaw = yaw;
+    if (boyRoot) boyRoot.rotation.y = yaw;
+    startCharging();
+    chargePower = 0.78;
+    releaseThrow();
+  },
+  getState: () => ({
+    gameState,
+    skips: currentSkips,
+    score: totalScore,
+    bestSkips,
+    hasStone: Boolean(skipping.activeStone),
+    camPos: camera.position.toArray(),
+  }),
 };
