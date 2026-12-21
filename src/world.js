@@ -75,6 +75,7 @@ export function enhanceGhibliMaterial(material, { sunDir, isFoliage = false, isC
         "#include <common>",
         /* glsl */ `
         #include <common>
+        uniform float uGhibliTime;
         uniform vec3 uGhibliSunDir;
         uniform float uIsFoliage;
         uniform float uIsCharacter;
@@ -101,24 +102,43 @@ export function enhanceGhibliMaterial(material, { sunDir, isFoliage = false, isC
         /* glsl */ `
         // Soft painterly Ghibli watercolor color-temperature shift
         vec3 wn = normalize(vGhibliWorldNormal);
+        vec3 vDirG = normalize(cameraPosition - vGhibliWorldPos);
         float ndl = dot(wn, uGhibliSunDir);
-        float sunWrap = smoothstep(-0.35, 0.85, ndl);
+        float sunWrap = smoothstep(-0.42, 0.86, ndl);
 
-        vec3 warmSunTint = vec3(1.06, 1.02, 0.92);       // warm sunlit golden-cream (#fff6df feel)
-        vec3 coolShadowTint = vec3(0.76, 0.89, 0.96);    // cool coastal teal-lavender shadow (#5f8096 feel)
+        vec3 warmSunTint = vec3(1.07, 1.02, 0.91);       // warm sunlit golden-cream (#fff6df)
+        vec3 coolShadowTint = vec3(0.78, 0.88, 0.96);    // cool coastal lavender-teal shadow
         vec3 tempShift = mix(coolShadowTint, warmSunTint, sunWrap);
 
+        // Soft dappled sunlight & tree-canopy light variation across stones & pier
+        float dapple = 0.0;
+        if (uIsFoliage < 0.5 && uIsCharacter < 0.5) {
+          vec2 dp = vGhibliWorldPos.xz * 0.85 + vec2(sin(uGhibliTime * 0.55) * 0.14, cos(uGhibliTime * 0.42) * 0.12);
+          float d1 = ghibliNoise(dp * 1.45);
+          float d2 = ghibliNoise(dp * 3.1 + vec2(4.2, 1.9));
+          float canopyProx = 1.0 - smoothstep(1.2, 4.6, length(vGhibliWorldPos.xz - vec2(2.3, -0.45)));
+          float sunFacing = smoothstep(0.0, 0.7, wn.y);
+          // Warm sunlit pools + gentle leaf-dapple shadow under the coastal bonsai tree
+          dapple = ((d1 * 0.62 + d2 * 0.38) - 0.5) * (0.14 + 0.18 * canopyProx) * sunFacing;
+        }
+
         // Lift overly dark shadows slightly so watercolor washes stay airy & luminous
-        float liftAmt = uIsFoliage > 0.5 ? 0.14 : (uIsCharacter > 0.5 ? 0.07 : 0.09);
-        vec3 shadowBounce = vec3(0.36, 0.50, 0.56) * (1.0 - sunWrap) * liftAmt;
+        float liftAmt = uIsFoliage > 0.5 ? 0.15 : (uIsCharacter > 0.5 ? 0.07 : 0.10);
+        vec3 shadowBounce = vec3(0.38, 0.50, 0.57) * (1.0 - sunWrap) * liftAmt;
+
+        // Gentle warm/cool watercolor rim softness (softens 3D silhouettes into paper)
+        float rim = pow(1.0 - max(dot(wn, vDirG), 0.0), 2.4);
+        vec3 rimTint = mix(vec3(0.84, 0.92, 0.96), vec3(1.0, 0.95, 0.83), sunWrap);
 
         // Subtle sunlit translucency glow on Ghibli foliage canopy tops
         if (uIsFoliage > 0.5) {
           float canopyTop = smoothstep(0.15, 0.85, wn.y) * sunWrap;
-          gl_FragColor.rgb = gl_FragColor.rgb * mix(vec3(0.90, 0.96, 0.96), vec3(1.12, 1.10, 0.90), canopyTop);
+          gl_FragColor.rgb = gl_FragColor.rgb * mix(vec3(0.90, 0.96, 0.96), vec3(1.13, 1.11, 0.90), canopyTop);
           gl_FragColor.rgb += vec3(0.07, 0.09, 0.03) * canopyTop;
         } else {
-          gl_FragColor.rgb = gl_FragColor.rgb * mix(vec3(1.0), tempShift, uIsCharacter > 0.5 ? 0.42 : 0.65);
+          gl_FragColor.rgb = gl_FragColor.rgb * mix(vec3(1.0), tempShift, uIsCharacter > 0.5 ? 0.42 : 0.68);
+          gl_FragColor.rgb *= (1.0 + dapple);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, rimTint * 0.92, rim * (uIsCharacter > 0.5 ? 0.10 : 0.18));
         }
         gl_FragColor.rgb += shadowBounce;
 
@@ -293,27 +313,18 @@ export function createWatercolorOcean(sunDir) {
         return v;
       }
 
-      // Painterly cellular caustic web for crystal-clear Ghibli shallows
-      float causticNet(vec2 p, float t) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        float minDist = 1.0;
-        float secondDist = 1.0;
-        for (int y = -1; y <= 1; y++) {
-          for (int x = -1; x <= 1; x++) {
-            vec2 nb = vec2(float(x), float(y));
-            float h = hash(i + nb);
-            vec2 pt = nb + 0.5 + 0.36 * sin(t * 1.15 + 6.2831 * vec2(h, fract(h * 17.3)));
-            float d = length(pt - f);
-            if (d < minDist) {
-              secondDist = minDist;
-              minDist = d;
-            } else if (d < secondDist) {
-              secondDist = d;
-            }
-          }
-        }
-        return smoothstep(0.14, 0.015, secondDist - minDist);
+      // Soft, organic multi-octave flowing watercolor caustics & light ripples (zero Voronoi wire grid!)
+      float organicCaustic(vec2 p, float t) {
+        vec2 warp = vec2(
+          fbm(p * 0.68 + vec2(t * 0.18, -t * 0.13)),
+          fbm(p * 0.74 + vec2(-t * 0.14, t * 0.19) + vec2(5.2, 1.3))
+        );
+        vec2 q = p + (warp - 0.5) * 1.65;
+        float r1 = 1.0 - abs(sin(q.x * 1.75 + q.y * 1.15 + t * 0.95 + warp.x * 2.4));
+        float r2 = 1.0 - abs(sin(q.x * 1.10 - q.y * 1.85 - t * 0.82 + warp.y * 2.6));
+        float softBand = pow(clamp(r1 * 0.55 + r2 * 0.55, 0.0, 1.0), 3.4);
+        float shimmer = fbm(q * 1.85 + vec2(t * 0.24, t * 0.16));
+        return softBand * smoothstep(0.32, 0.78, shimmer);
       }
 
       void main() {
@@ -326,27 +337,31 @@ export function createWatercolorOcean(sunDir) {
         vec2 pierRel = abs(p - vec2(0.0, 3.15)) - vec2(0.82, 1.92);
         float pierDist = length(max(pierRel, 0.0)) + min(max(pierRel.x, pierRel.y), 0.0);
 
-        vec2 uv1 = p * 0.34 + vec2(t * 0.15, -t * 0.10);
-        vec2 uv2 = p * 0.58 + vec2(-t * 0.12, t * 0.16);
+        vec2 uv1 = p * 0.28 + vec2(t * 0.13, -t * 0.09);
+        vec2 uv2 = p * 0.52 + vec2(-t * 0.10, t * 0.14);
         float w1 = fbm(uv1);
         float w2 = fbm(uv2);
-        float softCaustic = smoothstep(0.55, 0.80, w1 * 0.55 + w2 * 0.55);
+        float softWave = smoothstep(0.50, 0.82, w1 * 0.54 + w2 * 0.54);
 
-        // Delicate turquoise caustic web near the reef (matches concept_option1.jpg!)
-        float shallowMask = 1.0 - smoothstep(4.0, 15.0, rIsland);
-        float web = causticNet(p * 1.55 + vec2(w1 * 0.95, w2 * 0.95), t * 0.85) * shallowMask;
+        // Organic dappled sunlit caustics ONLY over the shallow cobblestone reef (r < 9.5)
+        float shallowMask = 1.0 - smoothstep(3.8, 9.5, rIsland);
+        float web = organicCaustic(p * 1.05, t * 0.85) * shallowMask;
 
-        vec3 shallowCol = vec3(0.46, 0.86, 0.79);
-        vec3 midCol     = vec3(0.21, 0.69, 0.76);
-        vec3 deepCol    = vec3(0.14, 0.49, 0.68);
+        // Luminous painted turquoise-to-cerulean watercolor palette
+        vec3 shallowCol = vec3(0.45, 0.86, 0.78);
+        vec3 midCol     = vec3(0.20, 0.69, 0.76);
+        vec3 deepCol    = vec3(0.14, 0.48, 0.69);
 
-        float shallowT = smoothstep(3.8, 12.0, rIsland);
-        float deepT    = smoothstep(12.0, 52.0, rIsland);
+        float shallowT = smoothstep(3.6, 11.5, rIsland);
+        float deepT    = smoothstep(11.5, 52.0, rIsland);
         vec3 col = mix(shallowCol, midCol, shallowT);
         col = mix(col, deepCol, deepT);
 
-        col += vec3(0.22, 0.30, 0.27) * softCaustic * (0.30 + 0.60 * shallowMask);
-        col += vec3(0.32, 0.38, 0.32) * web * 0.28;
+        // Subtle painterly open-water brush bands + delicate reef caustics
+        float openRipple = smoothstep(0.56, 0.84, fbm(p * vec2(0.22, 0.46) + vec2(t * 0.08, -t * 0.05)));
+        col += vec3(0.14, 0.23, 0.22) * softWave * (0.25 + 0.50 * shallowMask);
+        col += vec3(0.11, 0.18, 0.20) * openRipple * (1.0 - shallowMask) * 0.42;
+        col += vec3(0.38, 0.44, 0.36) * web * 0.38;
 
         // Animated watercolor shoreline foam ring around island & pier pilings
         float shoreWave = sin(rIsland * 4.5 - t * 2.1 + w1 * 4.2);
@@ -432,9 +447,107 @@ export function createAmbientLife(scene) {
     tail.position.set(0, 0, -0.32);
     g.add(tail);
 
+    // Soft underwater shadow beneath each swimming koi fish
+    const shadCanvas = document.createElement("canvas");
+    shadCanvas.width = 64;
+    shadCanvas.height = 64;
+    const sctx = shadCanvas.getContext("2d");
+    const sg = sctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+    sg.addColorStop(0.0, "rgba(18, 68, 82, 0.36)");
+    sg.addColorStop(0.55, "rgba(22, 82, 96, 0.16)");
+    sg.addColorStop(1.0, "rgba(22, 82, 96, 0.0)");
+    sctx.fillStyle = sg;
+    sctx.fillRect(0, 0, 64, 64);
+    const shadTex = new THREE.CanvasTexture(shadCanvas);
+    const shadGeo = new THREE.PlaneGeometry(0.32, 0.72);
+    shadGeo.rotateX(-Math.PI / 2);
+    const shadMat = new THREE.MeshBasicMaterial({
+      map: shadTex,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
+    const shadow = new THREE.Mesh(shadGeo, shadMat);
+    shadow.position.set(-0.12, -0.15, -0.08);
+    g.add(shadow);
+
     koiGroup.add(g);
     return { spec, group: g, tail };
   });
+
+  // --- Distant Pastel Watercolor Island Silhouettes on the Far Horizon (r ~ 138..155) ---
+  const distantGroup = new THREE.Group();
+  const distantSpecs = [
+    { angle: -0.58, dist: 144, rx: 22, ry: 7.5, rz: 12, col: 0x9fc6cf },
+    { angle:  0.46, dist: 152, rx: 28, ry: 9.2, rz: 15, col: 0xa6ccd2 },
+    { angle:  2.28, dist: 148, rx: 24, ry: 8.0, rz: 13, col: 0xa3c9d1 },
+  ];
+  for (const ds of distantSpecs) {
+    const ig = new THREE.Group();
+    const x = Math.sin(ds.angle) * ds.dist;
+    const z = Math.cos(ds.angle) * ds.dist;
+    ig.position.set(x, -0.6, z);
+    ig.rotation.y = ds.angle + 0.4;
+
+    const islMat = new THREE.MeshBasicMaterial({
+      color: ds.col,
+      transparent: true,
+      opacity: 0.52,
+      depthWrite: false,
+      fog: true,
+    });
+
+    // Main gently-sloped Ghibli island ridge + secondary coastal peak
+    const g1 = new THREE.SphereGeometry(1.0, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.52);
+    g1.scale(ds.rx, ds.ry, ds.rz);
+    ig.add(new THREE.Mesh(g1, islMat));
+
+    const g2 = new THREE.SphereGeometry(1.0, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.52);
+    g2.scale(ds.rx * 0.56, ds.ry * 0.62, ds.rz * 0.65);
+    const m2 = new THREE.Mesh(g2, islMat);
+    m2.position.set(ds.rx * 0.52, 0, ds.rz * 0.12);
+    ig.add(m2);
+
+    distantGroup.add(ig);
+  }
+  scene.add(distantGroup);
+
+  // --- Gentle Drifting Pale-Cream Blossom Petals Catching the Summer Sea Breeze ---
+  const petalCount = 26;
+  const petalGeo = new THREE.PlaneGeometry(0.11, 0.065);
+  const petalCanvas = document.createElement("canvas");
+  petalCanvas.width = 32;
+  petalCanvas.height = 32;
+  const pctx = petalCanvas.getContext("2d");
+  pctx.fillStyle = "rgba(255, 250, 232, 0.94)";
+  pctx.beginPath();
+  pctx.ellipse(16, 16, 13, 8, 0.15, 0, Math.PI * 2);
+  pctx.fill();
+  const petalTex = new THREE.CanvasTexture(petalCanvas);
+  petalTex.colorSpace = THREE.SRGBColorSpace;
+  const petalMat = new THREE.MeshBasicMaterial({
+    map: petalTex,
+    transparent: true,
+    opacity: 0.84,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const petals = [];
+  for (let i = 0; i < petalCount; i++) {
+    const pm = new THREE.Mesh(petalGeo, petalMat);
+    const base = {
+      x: 2.3 + (Math.random() - 0.5) * 7.5,
+      y: 0.6 + Math.random() * 4.0,
+      z: 0.2 + (Math.random() - 0.5) * 7.0,
+      speed: 0.28 + Math.random() * 0.35,
+      phase: Math.random() * Math.PI * 2,
+      spin: 1.2 + Math.random() * 2.2,
+    };
+    pm.position.set(base.x, base.y, base.z);
+    pm.renderOrder = 3;
+    scene.add(pm);
+    petals.push({ mesh: pm, base });
+  }
 
   const moteCount = 34;
   const motePos = new Float32Array(moteCount * 3);
@@ -509,6 +622,22 @@ export function createAmbientLife(scene) {
         );
       }
       posAttr.needsUpdate = true;
+
+      for (const p of petals) {
+        const b = p.base;
+        const cycle = (elapsed * b.speed + b.phase) % 6.0;
+        const f = cycle / 6.0;
+        p.mesh.position.set(
+          b.x - f * 3.6 + Math.sin(elapsed * 1.4 + b.phase) * 0.45,
+          Math.max(0.18, b.y - f * 2.4 + Math.cos(elapsed * 1.9 + b.phase) * 0.16),
+          b.z + f * 2.8 + Math.cos(elapsed * 1.2 + b.phase) * 0.40
+        );
+        p.mesh.rotation.set(
+          elapsed * b.spin * 0.6 + b.phase,
+          elapsed * b.spin * 0.9,
+          Math.sin(elapsed * 2.2 + b.phase) * 0.8
+        );
+      }
     },
   };
 }

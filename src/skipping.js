@@ -10,60 +10,123 @@ function createSprayFanTexture() {
   const ctx = c.getContext("2d");
   ctx.clearRect(0, 0, 256, 256);
 
-  // Base translucent aqua-white splash sheet fanning upward from bottom-center (128, 246)
   const cx = 128;
-  const by = 246;
+  const by = 248;
 
-  // Soft misty core wash
-  const baseGrad = ctx.createRadialGradient(cx, by - 36, 8, cx, by - 88, 128);
-  baseGrad.addColorStop(0.0, "rgba(255, 255, 255, 0.88)");
-  baseGrad.addColorStop(0.32, "rgba(224, 248, 250, 0.56)");
-  baseGrad.addColorStop(0.68, "rgba(182, 232, 238, 0.20)");
-  baseGrad.addColorStop(1.0, "rgba(182, 232, 238, 0.0)");
-  ctx.fillStyle = baseGrad;
+  // 1. Soft translucent aqua-turquoise curved water sheet (organic scoop silhouette, ZERO spiky needles!)
+  const sheetGrad = ctx.createRadialGradient(cx, by - 28, 14, cx, by - 96, 134);
+  sheetGrad.addColorStop(0.0, "rgba(248, 254, 255, 0.90)");
+  sheetGrad.addColorStop(0.28, "rgba(202, 244, 248, 0.68)");
+  sheetGrad.addColorStop(0.62, "rgba(136, 214, 226, 0.34)");
+  sheetGrad.addColorStop(0.88, "rgba(110, 198, 216, 0.10)");
+  sheetGrad.addColorStop(1.0, "rgba(110, 198, 216, 0.0)");
+
+  ctx.fillStyle = sheetGrad;
   ctx.beginPath();
-  ctx.moveTo(cx - 26, by);
-  ctx.quadraticCurveTo(cx - 110, by - 135, cx, by - 228);
-  ctx.quadraticCurveTo(cx + 110, by - 135, cx + 26, by);
+  ctx.moveTo(cx - 44, by);
+  ctx.bezierCurveTo(cx - 108, by - 44, cx - 122, by - 134, cx - 64, by - 178);
+  ctx.bezierCurveTo(cx - 26, by - 206, cx + 26, by - 206, cx + 64, by - 178);
+  ctx.bezierCurveTo(cx + 122, by - 134, cx + 108, by - 44, cx + 44, by);
   ctx.closePath();
   ctx.fill();
 
-  // 34 wispy radial water-spray filaments & feathery foam streaks
-  for (let i = 0; i < 34; i++) {
-    const t = (i / 33) * 2 - 1; // -1..1
-    const spread = t * 0.92 + (Math.random() - 0.5) * 0.14;
-    const len = (118 + Math.random() * 105) * (1.0 - Math.abs(t) * 0.34);
-    const sx = cx + t * 24;
-    const sy = by - 4;
-    const ex = sx + Math.sin(spread) * len;
-    const ey = sy - Math.cos(spread) * len;
-    const mx = (sx + ex) * 0.5 + (Math.random() - 0.5) * 14;
-    const my = (sy + ey) * 0.5 - 12;
-
-    const lg = ctx.createLinearGradient(sx, sy, ex, ey);
-    lg.addColorStop(0.0, "rgba(255, 255, 255, 0.85)");
-    lg.addColorStop(0.45, "rgba(235, 252, 255, 0.55)");
-    lg.addColorStop(0.85, "rgba(255, 255, 255, 0.26)");
+  // 2. Curved liquid crest arcs (graceful overlapping wave ribbons, Ghibli liquid look)
+  const ribbonSpecs = [
+    { x0: cx - 32, y0: by - 4, cx1: cx - 86, cy1: by - 96, cx2: cx - 36, cy2: by - 166, x1: cx + 10, y1: by - 172, w: 24 },
+    { x0: cx + 32, y0: by - 4, cx1: cx + 86, cy1: by - 96, cx2: cx + 36, cy2: by - 166, x1: cx - 10, y1: by - 172, w: 24 },
+    { x0: cx - 14, y0: by - 2, cx1: cx - 54, cy1: by - 88, cx2: cx - 96, cy2: by - 122, x1: cx - 108, y1: by - 108, w: 16 },
+    { x0: cx + 14, y0: by - 2, cx1: cx + 54, cy1: by - 88, cx2: cx + 96, cy2: by - 122, x1: cx + 108, y1: by - 108, w: 16 },
+  ];
+  for (const rb of ribbonSpecs) {
+    const lg = ctx.createLinearGradient(rb.x0, rb.y0, rb.x1, rb.y1);
+    lg.addColorStop(0.0, "rgba(255, 255, 255, 0.72)");
+    lg.addColorStop(0.55, "rgba(228, 250, 254, 0.48)");
     lg.addColorStop(1.0, "rgba(255, 255, 255, 0.0)");
-
     ctx.strokeStyle = lg;
-    ctx.lineWidth = 2.0 + Math.random() * 5.2;
+    ctx.lineWidth = rb.w;
     ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.moveTo(sx, sy);
-    ctx.quadraticCurveTo(mx, my, ex, ey);
+    ctx.moveTo(rb.x0, rb.y0);
+    ctx.bezierCurveTo(rb.cx1, rb.cy1, rb.cx2, rb.cy2, rb.x1, rb.y1);
     ctx.stroke();
-
-    // Fine beaded droplets flying off filament tips
-    if (Math.random() < 0.72) {
-      const r = 1.6 + Math.random() * 3.2;
-      ctx.fillStyle = "rgba(255, 255, 255, 0.75)";
-      ctx.beginPath();
-      ctx.ellipse(ex + (Math.random() - 0.5) * 8, ey - Math.random() * 10, r * 0.75, r * 1.35, spread, 0, Math.PI * 2);
-      ctx.fill();
-    }
   }
 
+  // 3. Soft scalloped white foaming crown puffs along the curved crest
+  for (let i = 0; i < 18; i++) {
+    const u = (i / 17) * 2 - 1; // -1..1
+    const ang = u * 1.15;
+    const rad = 115 + Math.cos(u * 1.4) * 52 + (Math.random() - 0.5) * 18;
+    const px = cx + Math.sin(ang) * rad * 0.88;
+    const py = by - Math.cos(ang) * rad * 0.92;
+    const pr = 14 + (1 - Math.abs(u) * 0.5) * 16 + Math.random() * 8;
+    const pg = ctx.createRadialGradient(px, py, 2, px, py, pr);
+    pg.addColorStop(0.0, "rgba(255, 255, 255, 0.82)");
+    pg.addColorStop(0.52, "rgba(240, 252, 255, 0.42)");
+    pg.addColorStop(1.0, "rgba(240, 252, 255, 0.0)");
+    ctx.fillStyle = pg;
+    ctx.beginPath();
+    ctx.arc(px, py, pr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 4. Delicate rounded glistening droplets floating softly above the foaming rim
+  for (let i = 0; i < 24; i++) {
+    const u = (Math.random() - 0.5) * 2.1;
+    const rad = 135 + Math.random() * 75;
+    const dx = cx + Math.sin(u * 0.95) * rad * 0.85;
+    const dy = by - Math.cos(u * 0.95) * rad * 0.92;
+    if (dy < 16 || dy > by - 40 || dx < 14 || dx > 242) continue;
+    const dr = 2.0 + Math.random() * 4.2;
+    const dg = ctx.createRadialGradient(dx - dr * 0.25, dy - dr * 0.25, 0.4, dx, dy, dr);
+    dg.addColorStop(0.0, "rgba(255, 255, 255, 0.95)");
+    dg.addColorStop(0.65, "rgba(220, 248, 254, 0.65)");
+    dg.addColorStop(1.0, "rgba(220, 248, 254, 0.0)");
+    ctx.fillStyle = dg;
+    ctx.beginPath();
+    ctx.arc(dx, dy, dr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createImpactTroughTexture() {
+  const c = document.createElement("canvas");
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext("2d");
+  const g = ctx.createRadialGradient(64, 64, 8, 64, 64, 60);
+  g.addColorStop(0.0, "rgba(20, 92, 114, 0.50)");
+  g.addColorStop(0.45, "rgba(28, 116, 138, 0.32)");
+  g.addColorStop(0.78, "rgba(48, 148, 166, 0.12)");
+  g.addColorStop(1.0, "rgba(48, 148, 166, 0.0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createWakeRibbonTexture() {
+  const c = document.createElement("canvas");
+  c.width = 64;
+  c.height = 256;
+  const ctx = c.getContext("2d");
+  const g = ctx.createLinearGradient(32, 0, 32, 256);
+  g.addColorStop(0.0, "rgba(255, 255, 255, 0.0)");
+  g.addColorStop(0.18, "rgba(245, 253, 255, 0.62)");
+  g.addColorStop(0.55, "rgba(218, 248, 252, 0.34)");
+  g.addColorStop(1.0, "rgba(200, 242, 248, 0.0)");
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(32, 6);
+  ctx.quadraticCurveTo(54, 90, 44, 250);
+  ctx.lineTo(20, 250);
+  ctx.quadraticCurveTo(10, 90, 32, 6);
+  ctx.closePath();
+  ctx.fill();
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -72,33 +135,85 @@ function createSprayFanTexture() {
 function createWaterStreakTexture() {
   const c = document.createElement("canvas");
   c.width = 64;
-  c.height = 128;
+  c.height = 64;
   const ctx = c.getContext("2d");
-  ctx.clearRect(0, 0, 64, 128);
+  ctx.clearRect(0, 0, 64, 64);
 
-  // Elongated glistening teardrop / water streak oriented along +Y (top = leading head)
-  const g = ctx.createLinearGradient(32, 10, 32, 124);
-  g.addColorStop(0.0, "rgba(255, 255, 255, 0.95)");
-  g.addColorStop(0.24, "rgba(235, 252, 255, 0.86)");
-  g.addColorStop(0.65, "rgba(195, 240, 246, 0.42)");
-  g.addColorStop(1.0, "rgba(180, 232, 240, 0.0)");
-
+  // Soft glistening rounded water droplet bead (zero spiky needle slivers!)
+  const g = ctx.createRadialGradient(30, 26, 2, 32, 32, 26);
+  g.addColorStop(0.0, "rgba(255, 255, 255, 0.96)");
+  g.addColorStop(0.45, "rgba(228, 250, 255, 0.80)");
+  g.addColorStop(0.78, "rgba(182, 236, 246, 0.34)");
+  g.addColorStop(1.0, "rgba(182, 236, 246, 0.0)");
   ctx.fillStyle = g;
   ctx.beginPath();
-  ctx.moveTo(32, 8);
-  ctx.bezierCurveTo(46, 16, 44, 52, 35, 122);
-  ctx.lineTo(29, 122);
-  ctx.bezierCurveTo(20, 52, 18, 16, 32, 8);
-  ctx.closePath();
+  ctx.ellipse(32, 32, 18, 24, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Bright sunlit specular glint at droplet head
-  const spec = ctx.createRadialGradient(30, 24, 1, 32, 26, 10);
-  spec.addColorStop(0, "rgba(255, 255, 255, 1.0)");
-  spec.addColorStop(1, "rgba(255, 255, 255, 0.0)");
-  ctx.fillStyle = spec;
+  // Crisp sunlit specular dot
+  ctx.fillStyle = "rgba(255, 255, 255, 0.98)";
   ctx.beginPath();
-  ctx.arc(32, 26, 10, 0, Math.PI * 2);
+  ctx.arc(28, 23, 5.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createWindWhipTexture() {
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 128;
+  const ctx = c.getContext("2d");
+  ctx.clearRect(0, 0, 256, 128);
+
+  // Crisp translucent watercolor wind-whip crescent arc
+  const grad = ctx.createLinearGradient(16, 64, 240, 64);
+  grad.addColorStop(0.0, "rgba(255, 252, 236, 0.0)");
+  grad.addColorStop(0.32, "rgba(240, 254, 250, 0.58)");
+  grad.addColorStop(0.74, "rgba(255, 250, 220, 0.86)");
+  grad.addColorStop(1.0, "rgba(255, 255, 255, 0.0)");
+
+  ctx.strokeStyle = grad;
+  ctx.lineWidth = 18;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(18, 96);
+  ctx.quadraticCurveTo(132, 16, 238, 68);
+  ctx.stroke();
+
+  ctx.lineWidth = 7;
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.72)";
+  ctx.beginPath();
+  ctx.moveTo(42, 102);
+  ctx.quadraticCurveTo(142, 34, 232, 74);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createSparkleTexture() {
+  const c = document.createElement("canvas");
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext("2d");
+  const g = ctx.createRadialGradient(32, 32, 1, 32, 32, 28);
+  g.addColorStop(0.0, "rgba(255, 255, 242, 1.0)");
+  g.addColorStop(0.35, "rgba(255, 240, 178, 0.75)");
+  g.addColorStop(1.0, "rgba(255, 235, 160, 0.0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+
+  // Subtle 4-point sunlit star glint
+  ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+  ctx.beginPath();
+  ctx.moveTo(32, 6); ctx.lineTo(35, 29); ctx.lineTo(58, 32);
+  ctx.lineTo(35, 35); ctx.lineTo(32, 58); ctx.lineTo(29, 35);
+  ctx.lineTo(6, 32); ctx.lineTo(29, 29);
+  ctx.closePath();
   ctx.fill();
 
   const tex = new THREE.CanvasTexture(c);
@@ -212,11 +327,19 @@ export class SkippingSystem {
     this.streaks = [];
     this.mists = [];
     this.plungeColumns = [];
+    this.wakeRibbons = [];
+    this.windWhips = [];
+    this.sparkles = [];
+    this.sparkleCooldown = 0;
     this.wakeCooldown = 0;
 
     // Pre-generate shared fluid canvas textures & geometries
     this.texSprayFan = createSprayFanTexture();
+    this.texImpactTrough = createImpactTroughTexture();
+    this.texWakeRibbon = createWakeRibbonTexture();
     this.texStreak = createWaterStreakTexture();
+    this.texWindWhip = createWindWhipTexture();
+    this.texSparkle = createSparkleTexture();
     this.texMist = createMistTexture();
     this.texRipple = createSpecularRippleTexture();
     this.texFoamCore = createFoamCoreTexture();
@@ -228,8 +351,8 @@ export class SkippingSystem {
     this.fanGeo.translate(0, 0.48, 0); // pivot at water surface!
 
     // Crossed double-plane streak geometry so water streaks look crisp from any camera angle
-    const p1 = new THREE.PlaneGeometry(0.11, 0.34);
-    const p2 = new THREE.PlaneGeometry(0.11, 0.34);
+    const p1 = new THREE.PlaneGeometry(0.14, 0.19);
+    const p2 = new THREE.PlaneGeometry(0.14, 0.19);
     p2.rotateY(Math.PI * 0.5);
     this.streakGeo = this._mergeSimpleGeos([p1, p2]);
 
@@ -297,41 +420,61 @@ export class SkippingSystem {
     this.group.add(this.aimGroup);
 
     this.aimDots = [];
-    const dotGeo = new THREE.SphereGeometry(0.065, 8, 8);
+    const dotGeo = new THREE.SphereGeometry(0.075, 10, 10);
+    const haloGeo = new THREE.PlaneGeometry(0.42, 0.42);
+    haloGeo.rotateX(-Math.PI / 2);
+
     for (let i = 0; i < 18; i++) {
       const mat = new THREE.MeshBasicMaterial({
-        color: 0xfff8e4,
+        color: 0xffeeb0,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.92,
         depthWrite: false,
       });
       const dot = new THREE.Mesh(dotGeo, mat);
-      dot.renderOrder = 4;
+      dot.renderOrder = 5;
       this.aimGroup.add(dot);
       this.aimDots.push(dot);
     }
 
-    const ringGeo = new THREE.RingGeometry(0.32, 0.46, 32);
+    // Outer luminous landing ring
+    const ringGeo = new THREE.RingGeometry(0.36, 0.54, 36);
     ringGeo.rotateX(-Math.PI / 2);
     this.aimRingMat = new THREE.MeshBasicMaterial({
-      color: 0xfff6d8,
+      color: 0xffe9a6,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.92,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
     this.aimRing = new THREE.Mesh(ringGeo, this.aimRingMat);
     this.aimRing.position.y = 0.04;
-    this.aimRing.renderOrder = 4;
+    this.aimRing.renderOrder = 5;
     this.aimGroup.add(this.aimRing);
 
-    const guideGeo = new THREE.PlaneGeometry(0.14, 10.0);
-    guideGeo.rotateX(-Math.PI / 2);
-    guideGeo.translate(0, 0.025, 5.0);
-    this.aimGuideMat = new THREE.MeshBasicMaterial({
-      color: 0xfff8e8,
+    // Inner pulsing sweet-spot bullseye ring
+    const innerRingGeo = new THREE.RingGeometry(0.12, 0.24, 28);
+    innerRingGeo.rotateX(-Math.PI / 2);
+    this.aimInnerMat = new THREE.MeshBasicMaterial({
+      color: 0xfff8dc,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.85,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.aimInnerRing = new THREE.Mesh(innerRingGeo, this.aimInnerMat);
+    this.aimInnerRing.position.y = 0.045;
+    this.aimInnerRing.renderOrder = 5;
+    this.aimGroup.add(this.aimInnerRing);
+
+    // Soft water-surface aim glow strip
+    const guideGeo = new THREE.PlaneGeometry(0.20, 11.5);
+    guideGeo.rotateX(-Math.PI / 2);
+    guideGeo.translate(0, 0.025, 5.75);
+    this.aimGuideMat = new THREE.MeshBasicMaterial({
+      color: 0xfff2c6,
+      transparent: true,
+      opacity: 0.30,
       depthWrite: false,
     });
     this.aimGuide = new THREE.Mesh(guideGeo, this.aimGuideMat);
@@ -353,31 +496,100 @@ export class SkippingSystem {
     const disc = vy0 * vy0 + 2 * gravity * (y0 - 0.02);
     const tHit = (vy0 + Math.sqrt(Math.max(0.01, disc))) / gravity;
 
-    const dotCol = isSweet ? 0x57f0b8 : 0xfff6da;
+    // Cream-gold normal -> radiant emerald-gold glow in sweet spot!
+    const dotCol = isSweet ? 0x62f5c4 : 0xffeeb0;
+    const innerCol = isSweet ? 0xffe57f : 0xfff8dc;
     for (let i = 0; i < this.aimDots.length; i++) {
       const f = (i + 1) / (this.aimDots.length + 1);
       const t = f * tHit;
       const x = origin.x + dirX * horizSpeed * t;
       const z = origin.z + dirZ * horizSpeed * t;
-      const y = Math.max(0.04, y0 + vy0 * t - 0.5 * gravity * t * t);
+      const y = Math.max(0.05, y0 + vy0 * t - 0.5 * gravity * t * t);
       const dot = this.aimDots[i];
       dot.position.set(x, y, z);
-      dot.material.color.setHex(dotCol);
-      dot.material.opacity = (1 - f * 0.35) * 0.88;
-      dot.scale.setScalar(0.85 + Math.sin(elapsed * 6 - i * 0.45) * 0.16);
+      dot.material.color.setHex(i % 3 === 0 && isSweet ? 0xffe885 : dotCol);
+      dot.material.opacity = (1 - f * 0.25) * (isSweet ? 0.96 : 0.88);
+      const wave = 0.90 + Math.sin(elapsed * 7.5 - i * 0.45) * 0.18;
+      dot.scale.setScalar((isSweet ? 1.16 : 0.95) * wave);
     }
 
     const hitX = origin.x + dirX * horizSpeed * tHit;
     const hitZ = origin.z + dirZ * horizSpeed * tHit;
-    this.aimRing.position.set(hitX, 0.035, hitZ);
+    this.aimRing.position.set(hitX, 0.04, hitZ);
     this.aimRingMat.color.setHex(dotCol);
-    const pulse = 1.0 + Math.sin(elapsed * 7.0) * 0.14;
-    this.aimRing.scale.setScalar(isSweet ? pulse * 1.18 : pulse);
+    this.aimRingMat.opacity = isSweet ? 0.96 : 0.82;
+    const pulse = 1.0 + Math.sin(elapsed * 8.0) * 0.16;
+    this.aimRing.scale.setScalar(isSweet ? pulse * 1.24 : pulse);
+
+    this.aimInnerRing.position.set(hitX, 0.046, hitZ);
+    this.aimInnerMat.color.setHex(innerCol);
+    this.aimInnerRing.scale.setScalar(isSweet ? (1.1 + Math.cos(elapsed * 8.0) * 0.18) : 0.85);
 
     this.aimGuide.position.set(hitX, 0.025, hitZ);
     this.aimGuide.rotation.y = aimYaw;
     this.aimGuideMat.color.setHex(dotCol);
-    this.aimGuideMat.opacity = isSweet ? 0.36 : 0.22;
+    this.aimGuideMat.opacity = isSweet ? 0.42 : 0.24;
+  }
+
+  _spawnWindWhip(origin, aimYaw, isSweet) {
+    const geo = new THREE.PlaneGeometry(1.75, 0.72);
+    const mat = new THREE.MeshBasicMaterial({
+      map: this.texWindWhip,
+      color: isSweet ? 0xfff3c4 : 0xeafcf8,
+      transparent: true,
+      opacity: isSweet ? 0.90 : 0.72,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(
+      origin.x + Math.sin(aimYaw) * 0.55,
+      Math.max(0.75, origin.y + 0.06),
+      origin.z + Math.cos(aimYaw) * 0.55
+    );
+    mesh.rotation.order = "YXZ";
+    mesh.rotation.y = aimYaw - 0.35;
+    mesh.rotation.x = 0.25;
+    mesh.scale.set(0.45, 0.45, 1);
+    mesh.renderOrder = 6;
+    this.group.add(mesh);
+    this.windWhips.push({
+      mesh,
+      dirX: Math.sin(aimYaw),
+      dirZ: Math.cos(aimYaw),
+      age: 0,
+      maxAge: 0.30,
+      baseOp: isSweet ? 0.90 : 0.72,
+    });
+  }
+
+  _spawnSparkle(pos, isSweet) {
+    if (this.sparkles.length > 36) return;
+    const mat = new THREE.MeshBasicMaterial({
+      map: this.texSparkle,
+      color: isSweet ? 0xffe994 : 0xe8fff8,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const mesh = new THREE.Mesh(this.mistGeo, mat);
+    mesh.position.set(
+      pos.x + (Math.random() - 0.5) * 0.14,
+      pos.y + (Math.random() - 0.5) * 0.10,
+      pos.z + (Math.random() - 0.5) * 0.14
+    );
+    const sz = 0.18 + Math.random() * 0.16;
+    mesh.scale.setScalar(sz);
+    mesh.renderOrder = 6;
+    this.group.add(mesh);
+    this.sparkles.push({
+      mesh,
+      vy: 0.25 + Math.random() * 0.35,
+      baseSize: sz,
+      age: 0,
+      maxAge: 0.36 + Math.random() * 0.16,
+    });
   }
 
   launchStone(origin, aimYaw, power) {
@@ -409,6 +621,10 @@ export class SkippingSystem {
     mesh.position.copy(origin);
     this.group.add(mesh);
 
+    if (isSweet || power >= 0.65) {
+      this._spawnWindWhip(origin, aimYaw, isSweet);
+    }
+
     this.activeStone = {
       mesh,
       startOrigin: origin.clone(),
@@ -430,10 +646,31 @@ export class SkippingSystem {
   // --- Layer 1: Directional Forward-Tilted Spray Sheet / Crown ---
   _spawnSprayFans(x, z, dirX, dirZ, speedRatio) {
     const travelYaw = Math.atan2(dirX, dirZ);
+    // Subtle dark-turquoise impact trough under the bright sunlit foam crest
+    const troughMat = new THREE.MeshBasicMaterial({
+      map: this.texImpactTrough,
+      transparent: true,
+      opacity: 0.68,
+      depthWrite: false,
+    });
+    const trough = new THREE.Mesh(this.rippleGeo, troughMat);
+    trough.position.set(x, 0.018, z);
+    trough.scale.setScalar(0.55);
+    trough.renderOrder = 1;
+    this.group.add(trough);
+    this.ripples.push({
+      mesh: trough,
+      age: 0,
+      maxAge: 0.72,
+      startScale: 0.50,
+      maxScale: 1.65 * Math.max(0.75, speedRatio),
+      baseOp: 0.68,
+    });
+
     const fanSpecs = [
-      { yawOff: 0, tilt: 0.44, w: 1.55 * speedRatio, h: 1.45 * speedRatio, op: 0.88 },
-      { yawOff: 0.68, tilt: 0.54, w: 1.22 * speedRatio, h: 1.15 * speedRatio, op: 0.72 },
-      { yawOff: -0.68, tilt: 0.54, w: 1.22 * speedRatio, h: 1.15 * speedRatio, op: 0.72 },
+      { yawOff: 0, tilt: 0.46, w: 1.65 * speedRatio, h: 1.32 * speedRatio, op: 0.88 },
+      { yawOff: 0.74, tilt: 0.58, w: 1.28 * speedRatio, h: 1.02 * speedRatio, op: 0.74 },
+      { yawOff: -0.74, tilt: 0.58, w: 1.28 * speedRatio, h: 1.02 * speedRatio, op: 0.74 },
     ];
     for (const fs of fanSpecs) {
       const mat = new THREE.MeshBasicMaterial({
@@ -602,6 +839,28 @@ export class SkippingSystem {
     });
   }
 
+  _spawnWakeRibbon(x, z, dirX, dirZ) {
+    if (this.wakeRibbons.length > 28) return;
+    const mat = new THREE.MeshBasicMaterial({
+      map: this.texWakeRibbon,
+      transparent: true,
+      opacity: 0.58,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(this.rippleGeo, mat);
+    mesh.position.set(x - dirX * 0.35, 0.024, z - dirZ * 0.35);
+    mesh.rotation.y = Math.atan2(dirX, dirZ);
+    mesh.scale.set(0.32, 1, 1.35);
+    mesh.renderOrder = 2;
+    this.group.add(mesh);
+    this.wakeRibbons.push({
+      mesh,
+      age: 0,
+      maxAge: 0.62,
+      baseOp: 0.58,
+    });
+  }
+
   _spawnMicroRipple(x, z) {
     if (this.ripples.length > 52) return;
     const mat = new THREE.MeshBasicMaterial({
@@ -661,11 +920,26 @@ export class SkippingSystem {
         s.mesh.rotation.y += s.spin * dt;
         s.mesh.rotation.z = Math.sin(s.pos.z * 0.5) * 0.14;
 
-        // Subtle skimming wake when stone flies very low over water
+        // Subtle sunlit sparkle trail behind spinning pebble for the first 2 skips
+        if ((s.isSweet || s.power >= 0.68) && s.skips <= 2) {
+          this.sparkleCooldown -= dt;
+          if (this.sparkleCooldown <= 0) {
+            this.sparkleCooldown = 0.028;
+            this._spawnSparkle(s.pos, s.isSweet);
+          }
+        }
+
+        // Graceful skimming wake ribbon & micro-ripple when stone flies low over water
         this.wakeCooldown -= dt;
-        if (s.pos.y < 0.24 && this.wakeCooldown <= 0 && s.skips > 0) {
-          this.wakeCooldown = 0.045;
-          this._spawnMicroRipple(s.pos.x, s.pos.z);
+        if (s.pos.y < 0.34 && this.wakeCooldown <= 0 && s.skips > 0) {
+          this.wakeCooldown = 0.042;
+          const hSpd = Math.hypot(s.vel.x, s.vel.z);
+          if (hSpd > 1.0) {
+            this._spawnWakeRibbon(s.pos.x, s.pos.z, s.vel.x / hSpd, s.vel.z / hSpd);
+          }
+          if (s.pos.y < 0.20) {
+            this._spawnMicroRipple(s.pos.x, s.pos.z);
+          }
         }
 
         if (this.cb.onStoneMove) {
@@ -796,7 +1070,7 @@ export class SkippingSystem {
         tmpVelDir.set(d.vx / spd, d.vy / spd, d.vz / spd);
         d.mesh.quaternion.setFromUnitVectors(UP_VEC, tmpVelDir);
       }
-      const stretch = THREE.MathUtils.clamp(0.65 + spd * 0.18, 0.7, 2.6);
+      const stretch = THREE.MathUtils.clamp(0.75 + spd * 0.05, 0.78, 1.18);
       const shrink = 1 - t * 0.35;
       d.mesh.scale.set(d.size * shrink * 0.78, d.size * stretch * shrink, d.size * shrink * 0.78);
       d.mesh.material.opacity = (1 - t * t) * 0.92;
@@ -841,6 +1115,58 @@ export class SkippingSystem {
       const ease = 1 - Math.pow(1 - t, 2.3);
       r.mesh.scale.setScalar(r.startScale + ease * r.maxScale);
       r.mesh.material.opacity = r.baseOp * Math.pow(1 - t, 1.45);
+    }
+
+    // Update skimming wake ribbons
+    for (let i = this.wakeRibbons.length - 1; i >= 0; i--) {
+      const w = this.wakeRibbons[i];
+      w.age += dt;
+      const t = w.age / w.maxAge;
+      if (t >= 1) {
+        this.group.remove(w.mesh);
+        w.mesh.material.dispose();
+        this.wakeRibbons.splice(i, 1);
+        continue;
+      }
+      w.mesh.scale.set(0.32 + t * 0.68, 1, 1.35 + t * 0.65);
+      w.mesh.material.opacity = w.baseOp * Math.pow(1 - t, 1.4);
+    }
+
+    // Update watercolor wind-whip arcs
+    for (let i = this.windWhips.length - 1; i >= 0; i--) {
+      const w = this.windWhips[i];
+      w.age += dt;
+      const t = w.age / w.maxAge;
+      if (t >= 1) {
+        this.group.remove(w.mesh);
+        w.mesh.geometry.dispose();
+        w.mesh.material.dispose();
+        this.windWhips.splice(i, 1);
+        continue;
+      }
+      const ease = 1 - Math.pow(1 - t, 2.5);
+      w.mesh.scale.set(0.45 + ease * 1.15, 0.45 + ease * 0.72, 1);
+      w.mesh.position.x += w.dirX * dt * 2.8;
+      w.mesh.position.z += w.dirZ * dt * 2.8;
+      w.mesh.rotation.y += dt * 1.6;
+      w.mesh.material.opacity = w.baseOp * (1 - t * t);
+    }
+
+    // Update sunlit sparkle trail
+    for (let i = this.sparkles.length - 1; i >= 0; i--) {
+      const sp = this.sparkles[i];
+      sp.age += dt;
+      const t = sp.age / sp.maxAge;
+      if (t >= 1) {
+        this.group.remove(sp.mesh);
+        sp.mesh.material.dispose();
+        this.sparkles.splice(i, 1);
+        continue;
+      }
+      sp.mesh.position.y += sp.vy * dt;
+      if (camera) sp.mesh.quaternion.copy(camera.quaternion);
+      sp.mesh.scale.setScalar(sp.baseSize * (1 - t * 0.75));
+      sp.mesh.material.opacity = (1 - t) * 0.92;
     }
 
     // Update final sink vertical plunge columns
