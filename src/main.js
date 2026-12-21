@@ -5,6 +5,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import {
   createSkyDome,
   createWatercolorOcean,
+  loadWatercolorSeaTexture,
   createAmbientLife,
   enhanceGhibliMaterial,
 } from "./world.js";
@@ -13,7 +14,7 @@ import { TargetRingManager } from "./targets.js";
 import { GameAudio } from "./audio.js";
 
 // --- Exact Pier Standing Coordinates from island_360_meta.json ---
-const PIER_SPOT = new THREE.Vector3(0.0, 0.46, 4.55);
+const PIER_SPOT = new THREE.Vector3(0.0, 0.467, 4.65);
 const BOY_SCALE = 1.35;
 const AIM_YAW_LIMIT = 0.66; // ~38 deg
 const SWEET_MIN = 0.68;
@@ -29,8 +30,8 @@ function getCamPreset(name) {
   }
   if (name === "hero") {
     return isPortrait
-      ? { pos: new THREE.Vector3(-9.2, 7.6, 12.2), target: new THREE.Vector3(0.0, 0.95, 1.1) }
-      : { pos: new THREE.Vector3(-7.6, 6.2, 10.6), target: new THREE.Vector3(0.15, 0.95, 1.0) };
+      ? { pos: new THREE.Vector3(-9.6, 8.2, 12.6), target: new THREE.Vector3(0.1, 0.95, -0.4) }
+      : { pos: new THREE.Vector3(-8.4, 6.6, 10.8), target: new THREE.Vector3(0.15, 0.95, -0.5) };
   }
   return isPortrait
     ? { pos: new THREE.Vector3(-2.0, 17.5, 13.0), target: new THREE.Vector3(0.0, 0.4, 1.5) }
@@ -114,7 +115,7 @@ controls.update();
 
 // --- Warm Ghibli Summer Lighting ---
 const sunDir = new THREE.Vector3(14, 19, 10).normalize();
-const sunLight = new THREE.DirectionalLight(0xfff4df, 1.95);
+const sunLight = new THREE.DirectionalLight(0xfff5e2, 2.05);
 sunLight.position.copy(sunDir).multiplyScalar(28);
 sunLight.castShadow = true;
 sunLight.shadow.mapSize.set(2048, 2048);
@@ -128,17 +129,18 @@ sunLight.shadow.camera.bottom = -sc;
 sunLight.shadow.bias = -0.0005;
 scene.add(sunLight);
 
-const hemiLight = new THREE.HemisphereLight(0xc2ebff, 0x62c2b6, 1.02);
+const hemiLight = new THREE.HemisphereLight(0xd4f2ff, 0x7ad0c2, 1.22);
 scene.add(hemiLight);
 
-const ambientLight = new THREE.AmbientLight(0xfff7ea, 0.36);
+const ambientLight = new THREE.AmbientLight(0xfff8ec, 0.54);
 scene.add(ambientLight);
 
 // --- Sky, Ocean, Ambient Life, Targets ---
-const sky = createSkyDome(sunDir);
+const seaTex = loadWatercolorSeaTexture(Math.min(8, renderer.capabilities.getMaxAnisotropy()));
+const sky = createSkyDome(sunDir, seaTex);
 scene.add(sky.mesh);
 
-const ocean = createWatercolorOcean(sunDir);
+const ocean = createWatercolorOcean(sunDir, seaTex);
 scene.add(ocean.mesh);
 
 const ambientLife = createAmbientLife(scene);
@@ -654,7 +656,15 @@ async function initAssets() {
         obj.receiveShadow = true;
         if (obj.material) {
           const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-          mats.forEach((m) => enhanceGhibliMaterial(m, { sunDir, isFoliage }));
+          mats.forEach((mat) => {
+            if (mat.normalMap && mat.normalScale) {
+              mat.normalScale.set(0.55, 0.55);
+            }
+            if (mat.map) {
+              mat.map.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+            }
+            enhanceGhibliMaterial(mat, { sunDir, isFoliage, isPaintedIsland: !isFoliage });
+          });
         }
       }
     });
@@ -728,12 +738,276 @@ async function initAssets() {
 
 initAssets();
 
+
+// ---------------------------------------------------------------------------
+// Full-screen Studio Ghibli watercolor post-processing
+// One scene WebGLRenderTarget (linear HDR-ish, with DepthTexture) + one fullscreen pass:
+//  - hair-thin warm sepia / teal hand-inked contours from linearized depth + luminance edges
+//  - subtle cold-press cotton paper tooth unified across the whole frame
+//  - gentle warm sunlit highlight lift + midtone pigment granulation
+// The pass also applies the renderer's ACES filmic tone mapping + sRGB output encoding,
+// because rendering into a render target skips both.
+// ---------------------------------------------------------------------------
+const paperTex = new THREE.TextureLoader().load("./textures/watercolor_paper.png");
+paperTex.wrapS = THREE.RepeatWrapping;
+paperTex.wrapT = THREE.RepeatWrapping;
+paperTex.colorSpace = THREE.NoColorSpace;
+paperTex.minFilter = THREE.LinearMipmapLinearFilter;
+paperTex.magFilter = THREE.LinearFilter;
+
+const postDepthTexture = new THREE.DepthTexture(1, 1);
+postDepthTexture.type = THREE.UnsignedIntType;
+postDepthTexture.minFilter = THREE.NearestFilter;
+postDepthTexture.magFilter = THREE.NearestFilter;
+
+// Display-referred copy of the fully tone-mapped + sRGB-encoded frame (see renderWatercolorFrame)
+function makeScreenCopyTexture(w, h) {
+  const tex = new THREE.FramebufferTexture(w, h);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  return tex;
+}
+let screenCopyTexture = makeScreenCopyTexture(1, 1);
+
+const postTarget = new THREE.WebGLRenderTarget(1, 1, {
+  type: THREE.HalfFloatType,
+  depthBuffer: true,
+  depthTexture: postDepthTexture,
+  samples: 4, // MSAA color; depth is blitted to the depth texture on resolve
+  minFilter: THREE.LinearFilter,
+  magFilter: THREE.LinearFilter,
+});
+postTarget.texture.colorSpace = THREE.LinearSRGBColorSpace;
+
+const postMaterial = new THREE.ShaderMaterial({
+  depthTest: false,
+  depthWrite: false,
+  uniforms: {
+    tDiffuse: { value: screenCopyTexture },
+    tDepth: { value: postDepthTexture },
+    tPaper: { value: paperTex },
+    uResolution: { value: new THREE.Vector2(1, 1) },
+    uPixelRatio: { value: 1 },
+    uNear: { value: camera.near },
+    uFar: { value: camera.far },
+    uExposure: { value: renderer.toneMappingExposure },
+    uInkStrength: { value: 1.0 },
+    uPaperStrength: { value: 0.085 },
+    uPaperScale: { value: 1.0 },
+    uInvViewProj: { value: new THREE.Matrix4() },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = vec4(position.xy, 0.0, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform sampler2D tDepth;
+    uniform sampler2D tPaper;
+    uniform vec2 uResolution;
+    uniform float uPixelRatio;
+    uniform float uNear;
+    uniform float uFar;
+    uniform float uExposure;
+    uniform float uInkStrength;
+    uniform float uPaperStrength;
+    uniform float uPaperScale;
+    uniform mat4 uInvViewProj;
+    varying vec2 vUv;
+
+    float lumOf(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+
+    float linearDepth(vec2 uv) {
+      float d = texture2D(tDepth, uv).x;
+      float z = d * 2.0 - 1.0;
+      return (2.0 * uNear * uFar) / (uFar + uNear - z * (uFar - uNear));
+    }
+
+    vec3 worldPosFromDepth(vec2 uv) {
+      float d = texture2D(tDepth, uv).x;
+      vec4 ndc = vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+      vec4 wp = uInvViewProj * ndc;
+      return wp.xyz / max(wp.w, 1e-5);
+    }
+
+    // --- three.js ACES Filmic tone mapping (kept identical to the direct-render path) ---
+    vec3 postRRTAndODTFit(vec3 v) {
+      vec3 a = v * (v + 0.0245786) - 0.000090537;
+      vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
+      return a / b;
+    }
+    vec3 postACES(vec3 color) {
+      const mat3 ACESInputMat = mat3(
+        vec3(0.59719, 0.07600, 0.02840),
+        vec3(0.35458, 0.90834, 0.13383),
+        vec3(0.04823, 0.01566, 0.83777)
+      );
+      const mat3 ACESOutputMat = mat3(
+        vec3( 1.60475, -0.10208, -0.00327),
+        vec3(-0.53108,  1.10813, -0.07276),
+        vec3(-0.07367, -0.00605,  1.07602)
+      );
+      color *= uExposure / 0.6;
+      color = ACESInputMat * color;
+      color = postRRTAndODTFit(color);
+      color = ACESOutputMat * color;
+      return clamp(color, 0.0, 1.0);
+    }
+    vec3 linearToSRGB(vec3 c) {
+      return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
+    }
+    vec3 sRGBToLinear(vec3 c) {
+      return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
+    }
+
+    void main() {
+      vec2 texel = 1.0 / uResolution;
+      // ~1 CSS pixel wide sampling step => hair-thin lines on retina and non-retina alike
+      vec2 px = texel * max(1.0, uPixelRatio);
+
+      vec3 col = texture2D(tDiffuse, vUv).rgb;
+
+      // ---------------- Depth contours (Roberts cross on linearized depth) ----------------
+      float dC  = linearDepth(vUv);
+      float dR  = linearDepth(vUv + vec2(px.x, 0.0));
+      float dL  = linearDepth(vUv - vec2(px.x, 0.0));
+      float dU  = linearDepth(vUv + vec2(0.0, px.y));
+      float dD  = linearDepth(vUv - vec2(0.0, px.y));
+      float dRU = linearDepth(vUv + px);
+      float dLD = linearDepth(vUv - px);
+      float dRD = linearDepth(vUv + vec2(px.x, -px.y));
+      float dLU = linearDepth(vUv + vec2(-px.x, px.y));
+
+      // relative depth differences: a step is an edge only if it is large vs. distance
+      float g1 = abs(dRU - dLD) / max(dC, 0.001);
+      float g2 = abs(dRD - dLU) / max(dC, 0.001);
+      float depthGrad = sqrt(g1 * g1 + g2 * g2);
+      // grazing surfaces (water seen at a distance, slopes) change depth smoothly: threshold adapts
+      float slope = (abs(dR - dL) + abs(dU - dD)) / max(dC, 0.001);
+      float depthEdge = smoothstep(0.035 + slope * 0.9, 0.11 + slope * 1.6, depthGrad);
+
+      // ---------------- Subtle luminance edges (painted shapes, texture detail) ----------------
+      float lC  = lumOf(col);
+      float lRU = lumOf(texture2D(tDiffuse, vUv + px).rgb);
+      float lLD = lumOf(texture2D(tDiffuse, vUv - px).rgb);
+      float lRD = lumOf(texture2D(tDiffuse, vUv + vec2(px.x, -px.y)).rgb);
+      float lLU = lumOf(texture2D(tDiffuse, vUv + vec2(-px.x, px.y)).rgb);
+      float lumGrad = length(vec2(lRU - lLD, lRD - lLU)) / (lC + 0.18);
+      float lumEdge = smoothstep(0.22, 0.62, lumGrad);
+
+      // Eliminate submerged-stone depth-outline artifact at the waterline:
+      // the ocean mesh has depthWrite=false, so submerged stones (worldY <= 0) write depth
+      // next to the far sky dome. Mask depth contours cleanly above the waterline (y > 0.05).
+      vec3 wpC = worldPosFromDepth(vUv);
+      float aboveWater = smoothstep(0.03, 0.18, wpC.y);
+      depthEdge *= aboveWater;
+
+      // fade lines with distance: far ocean / horizon / sky never get noisy lines
+      float distFade = 1.0 - smoothstep(26.0, 70.0, dC);
+      float skyMask = step(dC, uFar * 0.5); // background (sky dome writes no depth => far) excluded
+      float edge = max(depthEdge, (lumEdge * 0.50 * depthEdge + lumEdge * 0.34 * (1.0 - smoothstep(18.0, 45.0, dC))) * aboveWater);
+      edge *= distFade * skyMask * uInkStrength;
+
+      // delicate, tasteful line weight
+      float inkAlpha = clamp(edge, 0.0, 1.0) * 0.34;
+
+      // warm sepia ink on warm subjects, teal ink on cool (water-side / foliage shadow) subjects
+      vec3 inkSepia = vec3(0.290, 0.239, 0.184); // #4a3d2f
+      vec3 inkTeal  = vec3(0.173, 0.314, 0.337); // #2c5056
+      float coolness = smoothstep(-0.02, 0.16, col.b - col.r * 0.92);
+      vec3 ink = mix(inkSepia, inkTeal, coolness);
+      // multiply-style ink so lines feel like pigment soaked into paper, not drawn black
+      vec3 inked = mix(col, col * mix(vec3(1.0), ink, 0.85), inkAlpha);
+      col = inked;
+
+      // ---------------- Subtle watercolor pigment bloom & warm sunny lift ----------------
+      float lum = lumOf(col);
+      // warm sunlit highlight lift
+      float hi = smoothstep(0.45, 1.3, lum);
+      col *= mix(vec3(1.0), vec3(1.035, 1.012, 0.972), hi);
+      // airy lift in the light mids (watercolor luminosity) without washing contrast
+      col = mix(col, col * 1.03 + vec3(0.006, 0.006, 0.004), smoothstep(0.12, 0.6, lum) * (1.0 - hi));
+      // gently deepen the deepest pigment pools for contrast retention
+      col *= mix(vec3(1.0), vec3(0.975, 0.985, 1.0), (1.0 - smoothstep(0.02, 0.16, lum)) * 0.8);
+
+      // tone map + encode exactly like the default renderer path
+      // tDiffuse holds the display-referred frame (ACES + sRGB already applied by the
+      // direct render), so custom ShaderMaterials (sky/sea) and lit materials match exactly.
+      vec3 srgb = col;
+
+      // ---------------- Cold-press watercolor paper grain unification ----------------
+      vec2 paperUv = gl_FragCoord.xy / (512.0 * max(1.0, uPixelRatio) * uPaperScale);
+      float paper = texture2D(tPaper, paperUv).r;          // ~0.5 centered
+      float paper2 = texture2D(tPaper, paperUv * 2.37 + vec2(0.31, 0.67)).r;
+      float tooth = (paper - 0.5) * 0.72 + (paper2 - 0.5) * 0.28;
+
+      // soft-light style modulation
+      vec3 soft = srgb + tooth * uPaperStrength * 2.0 * (srgb * (1.0 - srgb) * 1.6 + 0.08);
+      // multiply style for pigment granulation: pigment settles in paper valleys (darker mids)
+      float midtone = 4.0 * lumOf(srgb) * (1.0 - lumOf(srgb));
+      float gran = min(tooth, 0.0) * 0.55 * midtone; // only darken in the tooth valleys
+      soft *= 1.0 + gran * 0.9;
+      srgb = clamp(soft, 0.0, 1.0);
+
+      gl_FragColor = vec4(srgb, 1.0);
+    }
+  `,
+});
+
+const postScene = new THREE.Scene();
+const postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const postQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), postMaterial);
+postQuad.frustumCulled = false;
+postScene.add(postQuad);
+
+function resizePostTarget() {
+  const pr = renderer.getPixelRatio();
+  const w = Math.max(1, Math.floor(window.innerWidth * pr));
+  const h = Math.max(1, Math.floor(window.innerHeight * pr));
+  postTarget.setSize(w, h);
+  if (screenCopyTexture.image.width !== w || screenCopyTexture.image.height !== h) {
+    // FramebufferTexture storage is allocated once; recreate it so the copy matches the new size.
+    screenCopyTexture.dispose();
+    screenCopyTexture = makeScreenCopyTexture(w, h);
+    postMaterial.uniforms.tDiffuse.value = screenCopyTexture;
+  }
+  postMaterial.uniforms.uResolution.value.set(w, h);
+  postMaterial.uniforms.uPixelRatio.value = pr;
+}
+
+function renderWatercolorFrame() {
+  camera.updateMatrixWorld();
+  postMaterial.uniforms.uInvViewProj.value.multiplyMatrices(
+    camera.matrixWorld,
+    camera.projectionMatrixInverse
+  );
+  // Pass A: scene into the linear RT purely to capture a clean depth texture.
+  renderer.setRenderTarget(postTarget);
+  renderer.render(scene, camera);
+  renderer.setRenderTarget(null);
+  // Pass B: normal direct render to the canvas => exact original tone mapping + sRGB output
+  // (custom ShaderMaterials skip both, lit materials get both; identical to the pre-post look).
+  renderer.render(scene, camera);
+  // Copy the display-referred canvas pixels, then run the watercolor post pass over them.
+  renderer.copyFramebufferToTexture(screenCopyTexture);
+  renderer.render(postScene, postCamera);
+}
+
+resizePostTarget();
+
 // --- Resize Handling ---
 window.addEventListener("resize", () => {
   camera.fov = window.innerWidth < 680 ? 54 : 46;
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
+  resizePostTarget();
 });
 
 // --- Main Loop ---
@@ -870,7 +1144,7 @@ function animate() {
   }
 
   controls.update();
-  renderer.render(scene, camera);
+  renderWatercolorFrame();
 }
 
 animate();
@@ -898,7 +1172,7 @@ window.__GAME__ = {
     if (mixer) mixer.update(0.016);
     applyPowerScaledPose(clock.elapsedTime);
     boyRoot.updateMatrixWorld(true);
-    renderer.render(scene, camera);
+    renderWatercolorFrame();
   },
   triggerSweetThrow: (yaw = 0.16, power = 0.78) => {
     aimYaw = yaw;

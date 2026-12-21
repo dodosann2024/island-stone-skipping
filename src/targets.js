@@ -1,6 +1,6 @@
 import * as THREE from "three";
 
-const PIER_ORIGIN = new THREE.Vector3(0, 0, 4.55);
+const PIER_ORIGIN = new THREE.Vector3(0, 0, 4.65);
 
 // Warm Ghibli coastal palette: weathered bamboo / cedar rings with glowing Japanese paper lanterns
 const RING_TIERS = [

@@ -12,9 +12,9 @@ export const ghibliTimeUniform = { value: 0 };
  * - Subtle cold-press watercolor paper grain in screen/world space
  * - Optional gentle vertex breeze sway for foliage leaves, grass tufts & wildflowers
  */
-export function enhanceGhibliMaterial(material, { sunDir, isFoliage = false, isCharacter = false } = {}) {
+export function enhanceGhibliMaterial(material, { sunDir, isFoliage = false, isCharacter = false, isPaintedIsland = false } = {}) {
   if (!material) return material;
-  material.roughness = isCharacter ? Math.max(0.82, material.roughness ?? 0.85) : 0.94;
+  material.roughness = isCharacter ? Math.max(0.82, material.roughness ?? 0.85) : (isPaintedIsland ? 0.92 : 0.94);
   material.metalness = 0.0;
   if (isFoliage) {
     material.alphaTest = 0.42;
@@ -31,6 +31,7 @@ export function enhanceGhibliMaterial(material, { sunDir, isFoliage = false, isC
     shader.uniforms.uGhibliSunDir = { value: sunVec };
     shader.uniforms.uIsFoliage = { value: isFoliage ? 1.0 : 0.0 };
     shader.uniforms.uIsCharacter = { value: isCharacter ? 1.0 : 0.0 };
+    shader.uniforms.uIsPaintedIsland = { value: isPaintedIsland ? 1.0 : 0.0 };
 
     // Vertex shader: pass world position & world normal, plus gentle wind sway for foliage
     shader.vertexShader = shader.vertexShader
@@ -79,6 +80,7 @@ export function enhanceGhibliMaterial(material, { sunDir, isFoliage = false, isC
         uniform vec3 uGhibliSunDir;
         uniform float uIsFoliage;
         uniform float uIsCharacter;
+        uniform float uIsPaintedIsland;
         varying vec3 vGhibliWorldPos;
         varying vec3 vGhibliWorldNormal;
 
@@ -106,8 +108,8 @@ export function enhanceGhibliMaterial(material, { sunDir, isFoliage = false, isC
         float ndl = dot(wn, uGhibliSunDir);
         float sunWrap = smoothstep(-0.42, 0.86, ndl);
 
-        vec3 warmSunTint = vec3(1.07, 1.02, 0.91);       // warm sunlit golden-cream (#fff6df)
-        vec3 coolShadowTint = vec3(0.78, 0.88, 0.96);    // cool coastal lavender-teal shadow
+        vec3 warmSunTint = mix(vec3(1.07, 1.02, 0.91), vec3(1.06, 1.03, 0.96), uIsPaintedIsland);
+        vec3 coolShadowTint = mix(vec3(0.78, 0.88, 0.96), vec3(0.88, 0.93, 0.98), uIsPaintedIsland);
         vec3 tempShift = mix(coolShadowTint, warmSunTint, sunWrap);
 
         // Soft dappled sunlight & tree-canopy light variation across stones & pier
@@ -116,15 +118,18 @@ export function enhanceGhibliMaterial(material, { sunDir, isFoliage = false, isC
           vec2 dp = vGhibliWorldPos.xz * 0.85 + vec2(sin(uGhibliTime * 0.55) * 0.14, cos(uGhibliTime * 0.42) * 0.12);
           float d1 = ghibliNoise(dp * 1.45);
           float d2 = ghibliNoise(dp * 3.1 + vec2(4.2, 1.9));
-          float canopyProx = 1.0 - smoothstep(1.2, 4.6, length(vGhibliWorldPos.xz - vec2(2.3, -0.45)));
+          float canopyProx = 1.0 - smoothstep(1.2, 4.6, length(vGhibliWorldPos.xz - vec2(2.1, -1.8)));
           float sunFacing = smoothstep(0.0, 0.7, wn.y);
+          float dappleScale = uIsPaintedIsland > 0.5 ? 0.42 : 1.0;
           // Warm sunlit pools + gentle leaf-dapple shadow under the coastal bonsai tree
-          dapple = ((d1 * 0.62 + d2 * 0.38) - 0.5) * (0.14 + 0.18 * canopyProx) * sunFacing;
+          dapple = ((d1 * 0.62 + d2 * 0.38) - 0.5) * (0.14 + 0.18 * canopyProx) * sunFacing * dappleScale;
         }
 
         // Lift overly dark shadows slightly so watercolor washes stay airy & luminous
-        float liftAmt = uIsFoliage > 0.5 ? 0.15 : (uIsCharacter > 0.5 ? 0.07 : 0.10);
-        vec3 shadowBounce = vec3(0.38, 0.50, 0.57) * (1.0 - sunWrap) * liftAmt;
+        // Hand-painted Remove-Lighting island textures get a warm airy lift so brush strokes stay clear
+        float liftAmt = uIsFoliage > 0.5 ? 0.15 : (uIsPaintedIsland > 0.5 ? 0.18 : (uIsCharacter > 0.5 ? 0.07 : 0.10));
+        vec3 shadowBounceColor = mix(vec3(0.38, 0.50, 0.57), vec3(0.56, 0.62, 0.64), uIsPaintedIsland);
+        vec3 shadowBounce = shadowBounceColor * (1.0 - sunWrap) * liftAmt;
 
         // Gentle warm/cool watercolor rim softness (softens 3D silhouettes into paper)
         float rim = pow(1.0 - max(dot(wn, vDirG), 0.0), 2.4);
@@ -136,11 +141,21 @@ export function enhanceGhibliMaterial(material, { sunDir, isFoliage = false, isC
           gl_FragColor.rgb = gl_FragColor.rgb * mix(vec3(0.90, 0.96, 0.96), vec3(1.13, 1.11, 0.90), canopyTop);
           gl_FragColor.rgb += vec3(0.07, 0.09, 0.03) * canopyTop;
         } else {
-          gl_FragColor.rgb = gl_FragColor.rgb * mix(vec3(1.0), tempShift, uIsCharacter > 0.5 ? 0.42 : 0.68);
+          float tempAmt = uIsCharacter > 0.5 ? 0.42 : (uIsPaintedIsland > 0.5 ? 0.35 : 0.68);
+          float rimAmt = uIsCharacter > 0.5 ? 0.10 : (uIsPaintedIsland > 0.5 ? 0.09 : 0.18);
+          gl_FragColor.rgb = gl_FragColor.rgb * mix(vec3(1.0), tempShift, tempAmt);
           gl_FragColor.rgb *= (1.0 + dapple);
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, rimTint * 0.92, rim * (uIsCharacter > 0.5 ? 0.10 : 0.18));
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, rimTint * 0.95, rim * rimAmt);
         }
         gl_FragColor.rgb += shadowBounce;
+
+        // Soft underwater turquoise scatter for submerged shallow island stones (y < 0.02)
+        // so the submerged rock rim melts smoothly into the watercolor lagoon instead of showing a dark edge
+        if (uIsPaintedIsland > 0.5) {
+          float subDepth = smoothstep(0.03, -0.58, vGhibliWorldPos.y);
+          vec3 lagoonTint = vec3(0.46, 0.84, 0.80);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, lagoonTint, subDepth * 0.52);
+        }
 
         // Subtle Arches cold-press watercolor paper grain (blended screen + world space)
         float paperS = ghibliNoise(gl_FragCoord.xy * 0.42) * 0.55 + ghibliNoise(gl_FragCoord.xy * 1.15) * 0.45;
@@ -152,12 +167,27 @@ export function enhanceGhibliMaterial(material, { sunDir, isFoliage = false, isC
         `
       );
   };
-  material.customProgramCacheKey = () => `ghibli-wc-${isFoliage ? "fol" : isCharacter ? "char" : "iso"}`;
+  material.customProgramCacheKey = () => `ghibli-wc-${isFoliage ? "fol" : isPaintedIsland ? "painted" : isCharacter ? "char" : "iso"}`;
   material.needsUpdate = true;
   return material;
 }
 
-export function createSkyDome(sunDir) {
+/**
+ * Loads the seamless hand-painted watercolor sea wash (1024x1024, sRGB, repeating).
+ */
+export function loadWatercolorSeaTexture(anisotropy = 8) {
+  const tex = new THREE.TextureLoader().load("./textures/watercolor_sea_tile.jpg");
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = anisotropy;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
+  return tex;
+}
+
+export function createSkyDome(sunDir, seaTex = null) {
   const geo = new THREE.SphereGeometry(260, 48, 32);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -165,6 +195,8 @@ export function createSkyDome(sunDir) {
     uniforms: {
       uTime: { value: 0 },
       uSunDir: { value: sunDir.clone().normalize() },
+      uSeaTex: { value: seaTex },
+      uHasSea: { value: seaTex ? 1.0 : 0.0 },
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -176,6 +208,8 @@ export function createSkyDome(sunDir) {
     fragmentShader: /* glsl */ `
       uniform float uTime;
       uniform vec3 uSunDir;
+      uniform sampler2D uSeaTex;
+      uniform float uHasSea;
       varying vec3 vDir;
 
       float hash(vec2 p) {
@@ -217,6 +251,15 @@ export function createSkyDome(sunDir) {
         vec3 sky = mix(horizonCol, midCol, smoothstep(0.0, 0.28, h));
         sky = mix(sky, zenithCol, smoothstep(0.22, 0.88, h));
 
+        // Soft hand-painted wet-in-wet sky blooms (broad watercolor strokes)
+        if (uHasSea > 0.5 && d.y > 0.0) {
+          vec2 skyUv = d.xz / (d.y + 0.35) * 0.42 + vec2(uTime * 0.0015, 0.0);
+          vec3 wash = texture2D(uSeaTex, skyUv).rgb;
+          float washLum = dot(wash, vec3(0.299, 0.587, 0.114));
+          float skyStroke = (washLum - 0.74) * smoothstep(0.04, 0.42, d.y);
+          sky += vec3(skyStroke) * 0.16;
+        }
+
         float sunAmt = max(dot(d, uSunDir), 0.0);
         sky += vec3(1.0, 0.91, 0.72) * pow(sunAmt, 8.0) * 0.28;
         sky += vec3(1.0, 0.98, 0.90) * smoothstep(0.996, 0.9995, sunAmt) * 0.55;
@@ -236,8 +279,25 @@ export function createSkyDome(sunDir) {
           sky = mix(sky, cloudCol, cloudMask * 0.78);
         }
 
+        // Watercolor horizon mist: the sea's own painted wash is softly reflected into the
+        // sky right at the horizon so sea and sky melt together with zero hard seam.
+        vec3 mistA = vec3(0.933, 0.969, 0.961); // #eef7f5
+        vec3 mistB = vec3(0.835, 0.929, 0.941); // #d5edf0
+        vec3 mist = mix(mistA, mistB, 0.38);
+        if (uHasSea > 0.5) {
+          float az = atan(d.z, d.x);
+          vec2 hUv = vec2(az * 1.35 + uTime * 0.002, 0.31 + d.y * 0.6);
+          vec3 hWash = texture2D(uSeaTex, hUv).rgb;
+          float hLum = dot(hWash, vec3(0.299, 0.587, 0.114));
+          mist = mix(mist, hWash, 0.18);
+          mist += (hLum - 0.74) * 0.08;
+        }
+        float mistBand = 1.0 - smoothstep(0.0, 0.075, abs(d.y + 0.004));
+        sky = mix(sky, mist, mistBand * 0.86);
+
         if (d.y < 0.0) {
-          sky = mix(horizonCol, vec3(0.32, 0.68, 0.78), smoothstep(0.0, -0.25, d.y));
+          // Below the horizon (only past the ocean disc edge): continue mist into soft aqua
+          sky = mix(mist, vec3(0.55, 0.80, 0.84), smoothstep(0.0, -0.25, d.y));
         }
 
         gl_FragColor = vec4(sky, 1.0);
@@ -255,7 +315,7 @@ export function createSkyDome(sunDir) {
   };
 }
 
-export function createWatercolorOcean(sunDir) {
+export function createWatercolorOcean(sunDir, seaTex = null) {
   const geo = new THREE.CircleGeometry(240, 128);
   geo.rotateX(-Math.PI / 2);
 
@@ -265,8 +325,10 @@ export function createWatercolorOcean(sunDir) {
     uniforms: {
       uTime: { value: 0 },
       uSunDir: { value: sunDir.clone().normalize() },
-      uFogColor: { value: new THREE.Color(0xdcf1ef) },
-      uFogDensity: { value: 0.0045 },
+      uSeaTex: { value: seaTex },
+      uHasSea: { value: seaTex ? 1.0 : 0.0 },
+      uFogColor: { value: new THREE.Color(0xe4f3f2) },
+      uFogDensity: { value: 0.0042 },
     },
     vertexShader: /* glsl */ `
       uniform float uTime;
@@ -283,6 +345,8 @@ export function createWatercolorOcean(sunDir) {
     fragmentShader: /* glsl */ `
       uniform float uTime;
       uniform vec3 uSunDir;
+      uniform sampler2D uSeaTex;
+      uniform float uHasSea;
       uniform vec3 uFogColor;
       uniform float uFogDensity;
       varying vec3 vWorldPos;
@@ -327,69 +391,135 @@ export function createWatercolorOcean(sunDir) {
         return softBand * smoothstep(0.32, 0.78, shimmer);
       }
 
+      float lumOf(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+
       void main() {
         vec2 p = vWorldPos.xz;
         float t = uTime;
 
-        vec2 islandCenter = vec2(-0.15, -0.35);
-        float rIsland = length((p - islandCenter) * vec2(0.92, 1.04));
+        vec2 islandCenter = vec2(0.15, -2.05);
+        float rIsland = length((p - islandCenter) * vec2(0.95, 0.86));
 
-        vec2 pierRel = abs(p - vec2(0.0, 3.15)) - vec2(0.82, 1.92);
+        vec2 pierRel = abs(p - vec2(0.0, 2.55)) - vec2(0.88, 2.45);
         float pierDist = length(max(pierRel, 0.0)) + min(max(pierRel.x, pierRel.y), 0.0);
+
+        // ---------- Hand-painted watercolor brush sampling (two drifting, warped scales) ----------
+        // Organic domain warp so painted strokes meander like wet brushwork and tile
+        // repetition is broken up (never a visible repeating grid).
+        vec2 warpA = vec2(
+          fbm(p * 0.045 + vec2(t * 0.012, -t * 0.009)),
+          fbm(p * 0.052 + vec2(-t * 0.010, t * 0.013) + vec2(4.7, 2.3))
+        ) - 0.5;
+        vec2 warpB = vec2(
+          fbm(p * 0.11 + vec2(2.1, t * 0.02)),
+          fbm(p * 0.12 + vec2(-t * 0.017, 7.3))
+        ) - 0.5;
+
+        // Layer 1: large broad watercolor wash strokes
+        vec2 uvWash = p * 0.026 + warpA * 0.30 + vec2(t * 0.0045, -t * 0.0028);
+        // Layer 2: finer sunlit ripple strokes, slightly rotated & counter-drifting
+        mat2 rot2 = mat2(0.9553, 0.2955, -0.2955, 0.9553); // ~17 deg
+        vec2 uvFine = (rot2 * p) * vec2(0.052, 0.066) + warpB * 0.22 + warpA * 0.12 + vec2(-t * 0.0075, t * 0.0038) + vec2(0.37, 0.61);
+
+        vec3 washTex = vec3(0.58, 0.83, 0.83);
+        vec3 fineTex = vec3(0.58, 0.83, 0.83);
+        if (uHasSea > 0.5) {
+          washTex = texture2D(uSeaTex, uvWash).rgb;
+          fineTex = texture2D(uSeaTex, uvFine).rgb;
+        }
+        float washLum = lumOf(washTex);
+        float fineLum = lumOf(fineTex);
+
+        // Painted stroke signal: pigment density variations of the real brush strokes
+        float washStroke = washLum - 0.745;
+        float fineStroke = fineLum - 0.745;
+        // chroma of the painted wash (hand-painted cerulean/jade hue variation)
+        vec3 washChroma = washTex / max(washLum, 0.05);
+        vec3 fineChroma = fineTex / max(fineLum, 0.05);
 
         vec2 uv1 = p * 0.28 + vec2(t * 0.13, -t * 0.09);
         vec2 uv2 = p * 0.52 + vec2(-t * 0.10, t * 0.14);
         float w1 = fbm(uv1);
         float w2 = fbm(uv2);
-        float softWave = smoothstep(0.50, 0.82, w1 * 0.54 + w2 * 0.54);
 
         // Organic dappled sunlit caustics ONLY over the shallow cobblestone reef (r < 9.5)
         float shallowMask = 1.0 - smoothstep(3.8, 9.5, rIsland);
         float web = organicCaustic(p * 1.05, t * 0.85) * shallowMask;
 
-        // Luminous painted turquoise-to-cerulean watercolor palette
-        vec3 shallowCol = vec3(0.45, 0.86, 0.78);
-        vec3 midCol     = vec3(0.20, 0.69, 0.76);
-        vec3 deepCol    = vec3(0.14, 0.48, 0.69);
+        // ---------- Watercolor palette: jade lagoon -> cerulean-aqua -> horizon mist ----------
+        vec3 lagoonCol = vec3(0.50, 0.88, 0.80);  // shallow jade-turquoise lagoon by the shore
+        vec3 midCol    = vec3(0.27, 0.72, 0.79);  // clear cerulean-aqua mid-water
+        vec3 farCol    = vec3(0.34, 0.69, 0.80);  // soft distant blue
+        vec3 mistA     = vec3(0.933, 0.969, 0.961); // #eef7f5
+        vec3 mistB     = vec3(0.835, 0.929, 0.941); // #d5edf0
 
-        float shallowT = smoothstep(3.6, 11.5, rIsland);
-        float deepT    = smoothstep(11.5, 52.0, rIsland);
-        vec3 col = mix(shallowCol, midCol, shallowT);
-        col = mix(col, deepCol, deepT);
+        float shallowT = smoothstep(4.0, 11.0, rIsland);
+        float deepT    = smoothstep(12.0, 60.0, rIsland);
+        vec3 base = mix(lagoonCol, midCol, shallowT);
+        base = mix(base, farCol, deepT * 0.55);
 
-        // Subtle painterly open-water brush bands + delicate reef caustics
-        float openRipple = smoothstep(0.56, 0.84, fbm(p * vec2(0.22, 0.46) + vec2(t * 0.08, -t * 0.05)));
-        col += vec3(0.14, 0.23, 0.22) * softWave * (0.25 + 0.50 * shallowMask);
-        col += vec3(0.11, 0.18, 0.20) * openRipple * (1.0 - shallowMask) * 0.42;
-        col += vec3(0.38, 0.44, 0.36) * web * 0.38;
+        // Tint base by painted pigment chroma (gentle) and modulate value by strokes
+        vec3 col = base * mix(vec3(1.0), washChroma, 0.42);
+        col *= 1.0 + washStroke * 0.80;                        // broad wash light/dark pools
+        col *= mix(vec3(1.0), fineChroma, 0.26);
+        col *= 1.0 + fineStroke * 0.42;                        // finer ripple strokes
 
-        // Animated watercolor shoreline foam ring around island & pier pilings
-        float shoreWave = sin(rIsland * 4.5 - t * 2.1 + w1 * 4.2);
-        float islandFoam = smoothstep(6.0, 4.1, rIsland) * smoothstep(2.8, 4.0, rIsland);
-        islandFoam *= smoothstep(0.12, 0.72, shoreWave * 0.5 + 0.5 + (w2 - 0.5) * 0.65);
+        // Painted dry-brush highlights: palest strokes become soft cream-lit water
+        float paleStroke = smoothstep(0.07, 0.19, washStroke * 0.6 + fineStroke * 0.6);
+        col = mix(col, mix(col, vec3(0.90, 0.98, 0.96), 0.55), paleStroke * 0.55);
+
+        // Deeper pigment pools (darker strokes) get a slightly richer teal
+        float deepStroke = smoothstep(0.05, 0.17, -(washStroke * 0.65 + fineStroke * 0.55));
+        col = mix(col, col * vec3(0.80, 0.93, 1.0), deepStroke * 0.32);
+
+        // Delicate reef caustic light in the shallows, broken up by the painted strokes
+        col += vec3(0.34, 0.40, 0.32) * web * 0.30 * (0.7 + 0.6 * smoothstep(-0.1, 0.1, fineStroke));
+
+        // ---------- Painted white-cream foam rings hugging the coastline & pier pilings ----------
+        float foamNoise = fbm(p * 0.9 + vec2(t * 0.05, -t * 0.04));
+        float shoreWave = sin(rIsland * 4.5 - t * 2.1 + w1 * 4.2 + washStroke * 6.0);
+        float coastEdge = 4.55 + (foamNoise - 0.5) * 0.9 + washStroke * 1.2;
+        float islandFoam = smoothstep(coastEdge + 1.55, coastEdge + 0.15, rIsland) * smoothstep(2.8, 3.9, rIsland);
+        islandFoam *= smoothstep(0.05, 0.70, shoreWave * 0.5 + 0.5 + (w2 - 0.5) * 0.65);
+        // a second, thinner outer lace of foam
+        float laceR = coastEdge + 2.05 + sin(atan(p.y - islandCenter.y, p.x - islandCenter.x) * 7.0 + t * 0.6) * 0.25;
+        float lace = smoothstep(0.34, 0.0, abs(rIsland - laceR)) * smoothstep(0.42, 0.72, foamNoise + fineStroke);
 
         float pierFoam = (1.0 - smoothstep(0.0, 0.52, abs(pierDist))) *
                          smoothstep(0.32, 0.84, sin(pierDist * 9.0 - t * 2.6 + w2 * 3.0) * 0.5 + 0.5);
 
-        float foam = clamp(islandFoam * 0.74 + pierFoam * 0.58, 0.0, 0.86);
-        col = mix(col, vec3(0.97, 0.985, 0.96), foam);
+        float foam = clamp(islandFoam * 0.70 + lace * 0.34 + pierFoam * 0.55, 0.0, 0.84);
+        // foam gets paper-like pigment texture from the wash (not flat white)
+        vec3 foamCol = mix(vec3(0.965, 0.975, 0.945), vec3(0.86, 0.95, 0.94), smoothstep(-0.05, 0.12, -washStroke));
+        col = mix(col, foamCol, foam);
 
-        // Sunlit water sparkles
+        // ---------- Soft sunlit watercolor specular strokes (elongated horizontal painted highlights) ----------
         vec3 viewDir = normalize(cameraPosition - vWorldPos);
-        vec3 normal = normalize(vec3((w1 - 0.5) * 0.22, 1.0, (w2 - 0.5) * 0.22));
         vec3 halfVec = normalize(uSunDir + viewDir);
-        float spec = pow(max(dot(normal, halfVec), 0.0), 44.0);
-        col += vec3(1.0, 0.96, 0.86) * spec * 0.42;
+        float sunFacing = pow(max(dot(vec3(0.0, 1.0, 0.0), halfVec), 0.0), 6.0);
+        vec2 specUv = p * vec2(0.070, 0.20) + warpB * 0.18 + vec2(t * 0.010, -t * 0.004) + vec2(0.13, 0.29);
+        float specStroke = 0.0;
+        if (uHasSea > 0.5) specStroke = lumOf(texture2D(uSeaTex, specUv).rgb) - 0.745;
+        float paintedGlint = smoothstep(0.075, 0.18, specStroke) * smoothstep(0.0, 0.12, fineStroke + 0.06);
+        float sunLane = smoothstep(0.35, 0.95, dot(normalize(vec3(-viewDir.x, 0.0, -viewDir.z) + vec3(1e-4)), vec3(uSunDir.x, 0.0, uSunDir.z)));
+        col += vec3(1.0, 0.975, 0.90) * paintedGlint * (0.16 + 0.30 * sunFacing) * (0.55 + 0.45 * sunLane);
 
         float fresnel = pow(1.0 - max(dot(viewDir, vec3(0.0, 1.0, 0.0)), 0.0), 3.0);
-        col = mix(col, vec3(0.76, 0.92, 0.96), fresnel * 0.30);
+        col = mix(col, vec3(0.80, 0.93, 0.95), fresnel * 0.22);
 
-        float alpha = mix(0.54, 0.92, smoothstep(3.6, 10.5, rIsland));
-        alpha = clamp(alpha + foam * 0.28 + web * 0.12, 0.50, 0.96);
+        // Shallow lagoon stays translucent so painted reef pebbles & koi read beneath;
+        // mid-water turns opaque.
+        float alpha = mix(0.56, 0.93, smoothstep(3.6, 10.5, rIsland));
+        alpha = clamp(alpha + foam * 0.26 + web * 0.10, 0.50, 0.96);
 
+        // ---------- Horizon watercolor mist ----------
         float camDist = length(cameraPosition - vWorldPos);
         float fogFactor = 1.0 - exp(-pow(camDist * uFogDensity, 2.0));
-        col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
+        vec3 mist = mix(mistA, mistB, 0.38);
+        // keep a whisper of painted stroke in the mist so the horizon stays hand-painted
+        mist *= 1.0 + washStroke * 0.25;
+        mist = mix(uFogColor, mist, 0.7);
+        col = mix(col, mist, clamp(fogFactor, 0.0, 1.0));
         alpha = mix(alpha, 1.0, clamp(fogFactor * 1.15, 0.0, 1.0));
 
         gl_FragColor = vec4(col, alpha);
@@ -413,9 +543,9 @@ export function createAmbientLife(scene) {
   scene.add(koiGroup);
 
   const koiSpecs = [
-    { radius: 3.9, speed: 0.32, phase: 0.4, y: -0.22, color: 0xf46e32, dir: 1 },
-    { radius: 4.5, speed: 0.25, phase: 2.6, y: -0.26, color: 0xfff3de, dir: 1 },
-    { radius: 4.2, speed: 0.28, phase: 4.4, y: -0.24, color: 0xe95528, dir: -1 },
+    { radius: 5.2, speed: 0.28, phase: 0.4, y: -0.22, color: 0xf46e32, dir: 1 },
+    { radius: 5.8, speed: 0.22, phase: 2.2, y: -0.26, color: 0xfff3de, dir: 1 },
+    { radius: 5.5, speed: 0.25, phase: 4.1, y: -0.24, color: 0xe95528, dir: -1 },
   ];
 
   const koiList = koiSpecs.map((spec) => {
@@ -602,10 +732,10 @@ export function createAmbientLife(scene) {
         const { spec, group, tail } = koi;
         const a = spec.phase + elapsed * spec.speed * spec.dir;
         const x = Math.cos(a) * spec.radius;
-        const z = 1.6 + Math.sin(a) * (spec.radius * 0.78);
+        const z = 2.4 + Math.sin(a) * (spec.radius * 0.76);
         const nextA = a + 0.05 * spec.dir;
         const nx = Math.cos(nextA) * spec.radius;
-        const nz = 1.6 + Math.sin(nextA) * (spec.radius * 0.78);
+        const nz = 2.4 + Math.sin(nextA) * (spec.radius * 0.76);
         group.position.set(x, spec.y + Math.sin(elapsed * 2.0 + spec.phase) * 0.02, z);
         group.lookAt(nx, spec.y, nz);
         tail.rotation.y = Math.sin(elapsed * 7.5 + spec.phase) * 0.38;
