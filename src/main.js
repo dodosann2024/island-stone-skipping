@@ -1,12 +1,18 @@
+import "./style.css";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { createSkyDome, createWatercolorOcean, createAmbientLife } from "./world.js";
-import { TargetRingManager } from "./targets.js";
+import {
+  createSkyDome,
+  createWatercolorOcean,
+  createAmbientLife,
+  enhanceGhibliMaterial,
+} from "./world.js";
 import { SkippingSystem } from "./skipping.js";
+import { TargetRingManager } from "./targets.js";
 import { GameAudio } from "./audio.js";
 
-// --- Constants ---
+// --- Exact Pier Standing Coordinates from island_360_meta.json ---
 const PIER_SPOT = new THREE.Vector3(0.0, 0.46, 4.55);
 const BOY_SCALE = 1.35;
 const AIM_YAW_LIMIT = 0.66; // ~38 deg
@@ -18,33 +24,20 @@ function getCamPreset(name) {
   const isPortrait = window.innerHeight > window.innerWidth;
   if (name === "aim") {
     return isPortrait
-      ? {
-          pos: new THREE.Vector3(-1.05, 2.85, 0.35),
-          target: new THREE.Vector3(0.05, 0.88, 11.8),
-        }
-      : {
-          pos: new THREE.Vector3(-1.55, 2.38, 1.32),
-          target: new THREE.Vector3(0.35, 0.92, 11.8),
-        };
+      ? { pos: new THREE.Vector3(-0.7, 2.7, 0.6), target: new THREE.Vector3(0.0, 0.6, 11.5) }
+      : { pos: new THREE.Vector3(-1.35, 2.45, 1.35), target: new THREE.Vector3(0.0, 0.62, 11.8) };
   }
   if (name === "hero") {
     return isPortrait
-      ? {
-          pos: new THREE.Vector3(13.2, 7.6, 14.2),
-          target: new THREE.Vector3(0.0, 1.1, 1.5),
-        }
-      : {
-          pos: new THREE.Vector3(10.6, 6.1, 11.4),
-          target: new THREE.Vector3(0.0, 1.25, 1.4),
-        };
+      ? { pos: new THREE.Vector3(-9.2, 7.6, 12.2), target: new THREE.Vector3(0.0, 0.95, 1.1) }
+      : { pos: new THREE.Vector3(-7.6, 6.2, 10.6), target: new THREE.Vector3(0.15, 0.95, 1.0) };
   }
-  return {
-    pos: new THREE.Vector3(0.0, isPortrait ? 18.0 : 14.5, isPortrait ? 14.5 : 12.2),
-    target: new THREE.Vector3(0.0, 0.5, 4.0),
-  };
+  return isPortrait
+    ? { pos: new THREE.Vector3(-2.0, 17.5, 13.0), target: new THREE.Vector3(0.0, 0.4, 1.5) }
+    : { pos: new THREE.Vector3(-2.2, 14.2, 10.2), target: new THREE.Vector3(0.0, 0.4, 1.2) };
 }
 
-// --- DOM Elements ---
+// --- DOM References ---
 const rootEl = document.getElementById("canvas-root");
 const loadingVeil = document.getElementById("loading-veil");
 const loadingText = document.getElementById("loading-text");
@@ -70,16 +63,16 @@ const iconSoundOn = document.getElementById("icon-sound-on");
 const iconSoundOff = document.getElementById("icon-sound-off");
 const camPillBtns = Array.from(document.querySelectorAll(".pill-btn"));
 
-// --- Audio & Persistent Best ---
+// --- Audio & Persistent Scores ---
 const audio = new GameAudio();
-let bestSkips = Number(localStorage.getItem("island_skip_best_skips") || "0");
-let bestDist = Number(localStorage.getItem("island_skip_best_dist") || "0");
+let bestSkips = Number(localStorage.getItem("island_skip_best_skips") || 0);
+let bestDist = Number(localStorage.getItem("island_skip_best_dist") || 0);
 let totalScore = 0;
 let currentSkips = 0;
 statBestEl.textContent = String(bestSkips);
-statDistEl.textContent = bestDist > 0 ? `${Math.round(bestDist)}m` : "0m";
+statDistEl.textContent = `${Math.round(bestDist)}m`;
 
-// --- Three.js Scene Setup ---
+// --- Renderer, Scene, Camera, OrbitControls ---
 const renderer = new THREE.WebGLRenderer({
   antialias: true,
   powerPreference: "high-performance",
@@ -88,60 +81,60 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.06;
+renderer.toneMappingExposure = 1.04;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 rootEl.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xbce4ec);
-scene.fog = new THREE.FogExp2(0xdaf0f0, 0.0046);
+scene.background = new THREE.Color(0xccecf0);
+scene.fog = new THREE.FogExp2(0xdcf1ef, 0.0044);
 
 const camera = new THREE.PerspectiveCamera(
   window.innerWidth < 680 ? 54 : 46,
   window.innerWidth / window.innerHeight,
-  0.15,
-  400
+  0.1,
+  360
 );
 const initAim = getCamPreset("aim");
 camera.position.copy(initAim.pos);
 
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.copy(initAim.target);
 controls.enableDamping = true;
 controls.dampingFactor = 0.065;
 controls.enablePan = false;
-controls.minDistance = 4.2;
-controls.maxDistance = 26.0;
-controls.minPolarAngle = 0.16;
-controls.maxPolarAngle = 1.44;
-controls.rotateSpeed = 0.72;
+controls.minDistance = 2.6;
+controls.maxDistance = 32.0;
+controls.minPolarAngle = 0.14;
+controls.maxPolarAngle = Math.PI * 0.485;
+controls.rotateSpeed = 0.78;
 controls.zoomSpeed = 0.85;
+controls.target.copy(initAim.target);
 controls.update();
 
-// --- Lighting (Warm Ghibli Afternoon Sunlight) ---
+// --- Warm Ghibli Summer Lighting ---
 const sunDir = new THREE.Vector3(14, 19, 10).normalize();
-const sunLight = new THREE.DirectionalLight(0xfff4df, 2.05);
+const sunLight = new THREE.DirectionalLight(0xfff4df, 1.95);
 sunLight.position.copy(sunDir).multiplyScalar(28);
 sunLight.castShadow = true;
 sunLight.shadow.mapSize.set(2048, 2048);
-sunLight.shadow.camera.near = 4;
-sunLight.shadow.camera.far = 65;
-sunLight.shadow.camera.left = -12;
-sunLight.shadow.camera.right = 12;
-sunLight.shadow.camera.top = 12;
-sunLight.shadow.camera.bottom = -12;
+sunLight.shadow.camera.near = 2;
+sunLight.shadow.camera.far = 70;
+const sc = 12;
+sunLight.shadow.camera.left = -sc;
+sunLight.shadow.camera.right = sc;
+sunLight.shadow.camera.top = sc;
+sunLight.shadow.camera.bottom = -sc;
 sunLight.shadow.bias = -0.0005;
-sunLight.shadow.normalBias = 0.025;
 scene.add(sunLight);
 
-const hemiLight = new THREE.HemisphereLight(0xbce8ff, 0x5cc5bc, 0.95);
+const hemiLight = new THREE.HemisphereLight(0xc2ebff, 0x62c2b6, 1.02);
 scene.add(hemiLight);
 
-const ambientLight = new THREE.AmbientLight(0xfff7ea, 0.35);
+const ambientLight = new THREE.AmbientLight(0xfff7ea, 0.36);
 scene.add(ambientLight);
 
-// --- World, Ocean, Ambient Life, Targets, Skipping ---
+// --- Sky, Ocean, Ambient Life, Targets ---
 const sky = createSkyDome(sunDir);
 scene.add(sky.mesh);
 
@@ -157,24 +150,28 @@ let handRBone = null;
 let handPebble = null;
 let mixer = null;
 const actions = {};
+const bones = {}; // Named bone references for power-scaled procedural coil & follow-through
 let activeAction = null;
 
 let gameState = "idle"; // idle | charging | throwing | watching | celebrating
 let aimYaw = 0.0;
 let chargeTime = 0.0;
 let chargePower = 0.0;
-let pendingThrow = null; // { power, aimYaw, released, timer }
+let smoothChargePower = 0.0;
+let pendingThrow = null; // { power, aimYaw, released, timer, releaseDelay, timeScale, throwWeight }
+let followThroughBoost = 0.0; // Procedural whip follow-through after high-power release
+let followThroughPower = 0.0;
+let camImpulse = 0.0;
 let hitRingThisThrow = false;
 
 // --- Camera Glide & Stone Follow-Cam State ---
 let activePreset = "aim";
-let camGlide = null; // { fromPos, fromTarget, toPos, toTarget, elapsed, duration }
+let camGlide = null;
 let followStoneActive = false;
 let userInterruptedFollow = false;
 let returnPresetTimer = -1;
 
 controls.addEventListener("start", () => {
-  // User grabbed the canvas -> immediately respect manual 360° orbit!
   camGlide = null;
   if (followStoneActive) {
     followStoneActive = false;
@@ -327,7 +324,7 @@ const skipping = new SkippingSystem(scene, {
     }
 
     if (skips >= 5 || hitRingThisThrow) {
-      playClip("Celebrate", 0.15, THREE.LoopOnce, false);
+      playClip("Celebrate", 0.16, THREE.LoopOnce, false, 1.0, 1.0);
       audio.playCelebrate();
       showBanner(`${skips} 连跳 · ${Math.round(dist)} 米！漂亮！`);
       gameState = "celebrating";
@@ -337,7 +334,7 @@ const skipping = new SkippingSystem(scene, {
       } else {
         showBanner("落水啦，再试一次！");
       }
-      playClip("Idle", 0.25, THREE.LoopRepeat, false);
+      playClip("Idle", 0.25, THREE.LoopRepeat, false, 1.0, 1.0);
       if (handPebble) handPebble.visible = true;
       gameState = "idle";
       updatePowerUI(0, false);
@@ -350,19 +347,123 @@ const skipping = new SkippingSystem(scene, {
   },
 });
 
-// --- Animation Helper ---
-function playClip(name, fadeDuration = 0.18, loopMode = THREE.LoopRepeat, clamp = false) {
+// --- Animation Helper (Supports Power-Scaled Weight & TimeScale!) ---
+function playClip(
+  name,
+  fadeDuration = 0.18,
+  loopMode = THREE.LoopRepeat,
+  clamp = false,
+  timeScale = 1.0,
+  weight = 1.0
+) {
   const next = actions[name];
   if (!next) return;
+  next.paused = false;
   next.reset();
   next.setLoop(loopMode, loopMode === THREE.LoopRepeat ? Infinity : 1);
   next.clampWhenFinished = clamp;
   next.enabled = true;
-  if (activeAction && activeAction !== next) {
-    next.crossFadeFrom(activeAction, fadeDuration, false);
+  next.timeScale = timeScale;
+  next.setEffectiveWeight(weight);
+
+  // Stop other non-Idle actions cleanly
+  for (const [k, act] of Object.entries(actions)) {
+    if (act !== next && k !== "Idle") {
+      act.fadeOut(fadeDuration);
+    }
+  }
+  if (name === "Idle") {
+    next.setEffectiveWeight(1.0);
+    next.fadeIn(fadeDuration);
+  } else if (weight < 0.99 && actions.Idle) {
+    // Partial-weight Throw blends smoothly against Idle so light throws look casual!
+    actions.Idle.enabled = true;
+    actions.Idle.paused = false;
+    actions.Idle.setEffectiveWeight(1.0 - weight);
+    actions.Idle.play();
+    next.fadeIn(fadeDuration);
+  } else {
+    if (actions.Idle && activeAction === actions.Idle) {
+      actions.Idle.fadeOut(fadeDuration);
+    }
+    next.fadeIn(fadeDuration);
   }
   next.play();
   activeAction = next;
+}
+
+/**
+ * Applies unmistakable procedural body-coil scaling during Charge (0..1)
+ * and whip follow-through after high-power Throw release!
+ * Runs right after mixer.update(dt) each frame.
+ */
+function applyPowerScaledPose(elapsed) {
+  if (!boyRoot || !bones.Pelvis) return;
+
+  if (gameState === "charging") {
+    const p = THREE.MathUtils.clamp(smoothChargePower, 0, 1);
+    const p2 = p * p; // non-linear crouch deepening at high power
+    const breathe = p > 0.55 ? Math.sin(elapsed * 8.5) * 0.018 * (p - 0.45) : 0;
+
+    // 1. Scrub Charge clip directly by power (live power-scrubbed animation!)
+    if (actions.Charge) {
+      const dur = actions.Charge.getClip().duration || 0.7;
+      actions.Charge.time = THREE.MathUtils.clamp(p * dur * 0.96, 0.0, dur - 0.002);
+      // Scale Charge weight smoothly against Idle so 15% power is barely crouched & 95% is full coil!
+      const cWeight = THREE.MathUtils.clamp(0.18 + p * 0.82, 0.18, 1.0);
+      actions.Charge.setEffectiveWeight(cWeight);
+      if (actions.Idle) {
+        actions.Idle.setEffectiveWeight(1.0 - cWeight);
+      }
+    }
+
+    // 2. Procedural athletic crouch & torso coil scaled by power
+    // Lower pelvis dramatically at high power (keeping feet grounded via knee bend)
+    bones.Pelvis.position.y -= p2 * 0.15 + breathe * 0.35;
+    if (bones.ThighL) bones.ThighL.rotation.x -= p2 * 0.36;
+    if (bones.ThighR) bones.ThighR.rotation.x -= p2 * 0.42;
+    if (bones.ShinL) bones.ShinL.rotation.x += p2 * 0.56;
+    if (bones.ShinR) bones.ShinR.rotation.x += p2 * 0.62;
+
+    // Torso lean forward + sidearm coil twist back to the right
+    if (bones.Spine) {
+      bones.Spine.rotation.x += p * 0.24 + breathe;
+      bones.Spine.rotation.y -= p * 0.38;
+      bones.Spine.rotation.z -= p * 0.12;
+    }
+    if (bones.Chest) {
+      bones.Chest.rotation.x += p * 0.16;
+      bones.Chest.rotation.y -= p * 0.34;
+    }
+    // Right throwing arm pulls further back & lower for sidearm stone-skipping whip
+    if (bones.UpperArmR) {
+      bones.UpperArmR.rotation.x -= p * 0.28;
+      bones.UpperArmR.rotation.y -= p * 0.46;
+      bones.UpperArmR.rotation.z += p * 0.24;
+    }
+    if (bones.ForearmR) {
+      bones.ForearmR.rotation.x -= p * 0.25;
+    }
+    // Left balance arm extends forward/sideways at higher power
+    if (bones.UpperArmL) {
+      bones.UpperArmL.rotation.x += p * 0.22;
+      bones.UpperArmL.rotation.z -= p * 0.28;
+    }
+  } else if (followThroughBoost > 0.001) {
+    // Explosive sidearm whip follow-through on medium/full throws!
+    const b = followThroughBoost * followThroughPower;
+    if (bones.Spine) {
+      bones.Spine.rotation.y += b * 0.42;
+      bones.Spine.rotation.x += b * 0.14;
+    }
+    if (bones.Chest) {
+      bones.Chest.rotation.y += b * 0.38;
+    }
+    if (bones.UpperArmR) {
+      bones.UpperArmR.rotation.y += b * 0.52;
+      bones.UpperArmR.rotation.x += b * 0.26;
+    }
+  }
 }
 
 // --- Charge & Throw State Machine ---
@@ -371,14 +472,36 @@ function startCharging() {
   audio.unlock();
   gameState = "charging";
   chargeTime = 0;
-  chargePower = 0.05;
+  chargePower = 0.06;
+  smoothChargePower = 0.06;
+  followThroughBoost = 0;
   currentSkips = 0;
   hitRingThisThrow = false;
   statSkipsEl.textContent = "0";
   returnPresetTimer = -1;
 
   if (handPebble) handPebble.visible = true;
-  playClip("Charge", 0.18, THREE.LoopOnce, true);
+
+  // Prepare power-scrubbed paused Charge blended with Idle
+  if (actions.Charge && actions.Idle) {
+    for (const [k, act] of Object.entries(actions)) {
+      if (k !== "Charge" && k !== "Idle") act.stop();
+    }
+    actions.Idle.enabled = true;
+    actions.Idle.paused = false;
+    actions.Idle.setEffectiveWeight(0.82);
+    actions.Idle.play();
+
+    actions.Charge.reset();
+    actions.Charge.enabled = true;
+    actions.Charge.paused = true; // Scrubbed live by smoothChargePower!
+    actions.Charge.setLoop(THREE.LoopOnce, 1);
+    actions.Charge.clampWhenFinished = true;
+    actions.Charge.setEffectiveWeight(0.18);
+    actions.Charge.play();
+    activeAction = actions.Charge;
+  }
+
   updatePowerUI(chargePower, true);
 }
 
@@ -388,21 +511,46 @@ function releaseThrow() {
   const finalYaw = aimYaw;
   const isSweet = finalPower >= SWEET_MIN && finalPower <= SWEET_MAX;
 
+  // Power-scaled Throw amplitude (weight) & speed (timeScale)
+  let throwWeight, throwTimeScale;
+  if (finalPower < 0.35) {
+    // Light throw: casual gentle underhand flick
+    const f = THREE.MathUtils.clamp(finalPower / 0.35, 0, 1);
+    throwWeight = 0.44 + f * 0.14;      // 0.44 .. 0.58
+    throwTimeScale = 0.72 + f * 0.10;   // 0.72 .. 0.82
+  } else if (finalPower < 0.72) {
+    // Medium throw: crisp athletic sidearm toss
+    const f = (finalPower - 0.35) / 0.37;
+    throwWeight = 0.72 + f * 0.16;      // 0.72 .. 0.88
+    throwTimeScale = 0.95 + f * 0.15;   // 0.95 .. 1.10
+  } else {
+    // Full / Sweet-spot throw: explosive full-body sidearm whip!
+    const f = THREE.MathUtils.clamp((finalPower - 0.72) / 0.28, 0, 1);
+    throwWeight = 1.0;
+    throwTimeScale = 1.22 + f * 0.13;   // 1.22 .. 1.35
+  }
+
+  // Exact synced release timing with Hand.R forward whip!
+  const releaseDelay = RELEASE_TIME_IN_THROW / throwTimeScale;
+
   gameState = "throwing";
   pendingThrow = {
     power: finalPower,
     aimYaw: finalYaw,
     released: false,
     timer: 0,
+    releaseDelay,
+    timeScale: throwTimeScale,
+    throwWeight,
   };
 
   audio.playThrowWhoosh(isSweet);
   if (isSweet) showBanner("最佳力度出手！");
-  playClip("Throw", 0.08, THREE.LoopOnce, true);
+  playClip("Throw", 0.06, THREE.LoopOnce, true, throwTimeScale, throwWeight);
   updatePowerUI(finalPower, false);
 }
 
-// --- Throw Pad Pointer Events (Zero-Conflict with OrbitControls) ---
+// --- Throw Pad Pointer Events ---
 let padPointerId = null;
 let padStartX = 0;
 let padStartYaw = 0;
@@ -423,10 +571,6 @@ throwPad.addEventListener("pointermove", (e) => {
   if (padPointerId !== e.pointerId || gameState !== "charging") return;
   e.stopPropagation();
   const dx = e.clientX - padStartX;
-  // Dragging right aims right (-yaw in Three.js +Z forward where +X is left when looking +Z? Wait:
-  // In Three.js looking toward +Z from behind (z=1.3 -> z=11.8), screen-right is -X, screen-left is +X!
-  // Let's verify: forward = (0,0,1), up = (0,1,0), right = forward × up = (-1, 0, 0)!
-  // So dragging right should decrease aimYaw (move toward -X), dragging left increases aimYaw (+X)!
   aimYaw = THREE.MathUtils.clamp(padStartYaw - dx * 0.0055, -AIM_YAW_LIMIT, AIM_YAW_LIMIT);
 });
 
@@ -442,7 +586,7 @@ function handlePadEnd(e) {
 throwPad.addEventListener("pointerup", handlePadEnd);
 throwPad.addEventListener("pointercancel", handlePadEnd);
 
-// --- Desktop Keyboard Support (Space to charge/throw, A/D or ArrowLeft/Right to aim) ---
+// --- Desktop Keyboard Support ---
 const keysDown = new Set();
 window.addEventListener("keydown", (e) => {
   if (e.code === "Space" && !e.repeat) {
@@ -468,7 +612,7 @@ let boyLoaded = 0;
 function updateLoadProgress() {
   const pct = Math.min(99, Math.round((islandLoaded * 0.35 + boyLoaded * 0.65) * 100));
   loadingFill.style.width = `${Math.max(8, pct)}%`;
-  loadingText.textContent = pct < 50 ? `正在铺开夏日海岛… ${pct}%` : `正在请出草帽少年… ${pct}%`;
+  loadingText.textContent = pct < 50 ? `正在铺开手绘海岛… ${pct}%` : `正在请出草帽少年… ${pct}%`;
 }
 
 function loadGLB(url, onProgress) {
@@ -497,17 +641,20 @@ async function initAssets() {
       }),
     ]);
 
-    // 1. Place 360° watercolor island
+    // 1. Place 360° Ghibli watercolor island & apply custom watercolor + wind sway shaders
     const island = islandGltf.scene;
     island.position.set(0, 0, 0);
     island.scale.setScalar(1.0);
     island.traverse((obj) => {
       if (obj.isMesh) {
-        obj.castShadow = true;
+        const isFoliage =
+          obj.name.includes("Foliage") ||
+          (obj.material && obj.material.name && obj.material.name.includes("Foliage"));
+        obj.castShadow = !isFoliage; // avoids harsh dark alpha-card self-shadowing; tree trunk casts shadow
         obj.receiveShadow = true;
         if (obj.material) {
-          obj.material.roughness = Math.max(0.82, obj.material.roughness ?? 0.88);
-          obj.material.metalness = 0.0;
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          mats.forEach((m) => enhanceGhibliMaterial(m, { sunDir, isFoliage }));
         }
       }
     });
@@ -523,25 +670,32 @@ async function initAssets() {
         obj.receiveShadow = true;
         obj.frustumCulled = false;
         if (obj.material) {
-          obj.material.roughness = Math.max(0.75, obj.material.roughness ?? 0.82);
-          obj.material.metalness = 0.0;
+          enhanceGhibliMaterial(obj.material, { sunDir, isCharacter: true });
         }
       }
-      if (obj.isBone && obj.name === "Hand.R") {
-        handRBone = obj;
+      if (obj.isBone) {
+        if (obj.name === "Hand.R") handRBone = obj;
+        if (obj.name === "Pelvis") bones.Pelvis = obj;
+        if (obj.name === "Spine") bones.Spine = obj;
+        if (obj.name === "Chest") bones.Chest = obj;
+        if (obj.name === "UpperArm.R") bones.UpperArmR = obj;
+        if (obj.name === "Forearm.R") bones.ForearmR = obj;
+        if (obj.name === "UpperArm.L") bones.UpperArmL = obj;
+        if (obj.name === "Thigh.L") bones.ThighL = obj;
+        if (obj.name === "Thigh.R") bones.ThighR = obj;
+        if (obj.name === "Shin.L") bones.ShinL = obj;
+        if (obj.name === "Shin.R") bones.ShinR = obj;
       }
     });
     boyRoot.add(boyScene);
     boyRoot.position.set(PIER_SPOT.x, PIER_SPOT.y, PIER_SPOT.z);
     scene.add(boyRoot);
 
-    // Exact Box3 grounding so feet rest solidly on y = 0.46
     boyRoot.updateMatrixWorld(true);
     const boyBox = new THREE.Box3().setFromObject(boyScene);
     const footOffset = PIER_SPOT.y - boyBox.min.y;
     boyScene.position.y += footOffset;
 
-    // Attach flat skipping pebble to Hand.R bone
     if (handRBone) {
       handPebble = skipping.createHandPebble();
       handPebble.position.set(0.0, 0.04, 0.02);
@@ -555,13 +709,13 @@ async function initAssets() {
     });
     mixer.addEventListener("finished", (e) => {
       if (e.action === actions.Celebrate) {
-        playClip("Idle", 0.25, THREE.LoopRepeat, false);
+        playClip("Idle", 0.25, THREE.LoopRepeat, false, 1.0, 1.0);
         if (handPebble) handPebble.visible = true;
         gameState = "idle";
         updatePowerUI(0, false);
       }
     });
-    playClip("Idle", 0.01, THREE.LoopRepeat, false);
+    playClip("Idle", 0.01, THREE.LoopRepeat, false, 1.0, 1.0);
 
     loadingFill.style.width = "100%";
     loadingText.textContent = "准备就绪！";
@@ -610,8 +764,6 @@ function animate() {
   ambientLife.update(elapsed);
   targetRings.update(dt, elapsed);
 
-  if (mixer) mixer.update(dt);
-
   // Keyboard aiming while idle or charging
   if (keysDown.has("KeyA") || keysDown.has("ArrowLeft")) {
     aimYaw = THREE.MathUtils.clamp(aimYaw + 1.35 * dt, -AIM_YAW_LIMIT, AIM_YAW_LIMIT);
@@ -620,7 +772,6 @@ function animate() {
     aimYaw = THREE.MathUtils.clamp(aimYaw - 1.35 * dt, -AIM_YAW_LIMIT, AIM_YAW_LIMIT);
   }
 
-  // Smoothly rotate boy toward aimYaw
   if (boyRoot) {
     boyRoot.rotation.y = THREE.MathUtils.lerp(boyRoot.rotation.y, aimYaw, Math.min(1, dt * 10));
   }
@@ -629,11 +780,12 @@ function animate() {
   if (gameState === "charging") {
     chargeTime += dt;
     if (chargeTime <= 1.1) {
-      chargePower = THREE.MathUtils.clamp(chargeTime / 1.1, 0.05, 1.0);
+      chargePower = THREE.MathUtils.clamp(chargeTime / 1.1, 0.06, 1.0);
     } else {
       const osc = Math.cos((chargeTime - 1.1) * 3.2);
       chargePower = 0.68 + osc * 0.32;
     }
+    smoothChargePower = THREE.MathUtils.lerp(smoothChargePower, chargePower, Math.min(1, dt * 16));
     const isSweet = chargePower >= SWEET_MIN && chargePower <= SWEET_MAX;
     updatePowerUI(chargePower, true);
     skipping.updateAimPreview(true, getReleaseOrigin(), aimYaw, chargePower, isSweet, elapsed);
@@ -641,23 +793,40 @@ function animate() {
     skipping.updateAimPreview(false, PIER_SPOT, aimYaw, 0, false, elapsed);
   }
 
-  // Throw release timing synchronized with Throw clip (~0.34s into 0.80s clip)
+  // Update AnimationMixer + apply power-scaled procedural coil / whip follow-through!
+  if (mixer) mixer.update(dt);
+  if (followThroughBoost > 0) {
+    followThroughBoost = Math.max(0, followThroughBoost - dt * 2.4);
+  }
+  applyPowerScaledPose(elapsed);
+
+  // Synced Throw release timing (adapts to power-scaled throwTimeScale!)
   if (gameState === "throwing" && pendingThrow) {
     pendingThrow.timer += dt;
-    if (!pendingThrow.released && pendingThrow.timer >= RELEASE_TIME_IN_THROW) {
+    if (!pendingThrow.released && pendingThrow.timer >= pendingThrow.releaseDelay) {
       pendingThrow.released = true;
       if (handPebble) handPebble.visible = false;
       const origin = getReleaseOrigin();
       skipping.launchStone(origin, pendingThrow.aimYaw, pendingThrow.power);
+
+      // High-power throw follow-through whip + subtle camera impulse!
+      if (pendingThrow.power >= 0.45) {
+        followThroughPower = (pendingThrow.power - 0.35) / 0.65;
+        followThroughBoost = 1.0;
+      }
+      if (pendingThrow.power >= 0.70) {
+        camImpulse = 0.22 * pendingThrow.power;
+      }
+
       gameState = "watching";
       followStoneActive = true;
       userInterruptedFollow = false;
     }
   }
 
-  skipping.update(dt);
+  skipping.update(dt, camera);
 
-  // Dynamic Stone Follow-Cam
+  // Dynamic Stone Follow-Cam (with crisp impulse on full throws)
   if (followStoneActive && skipping.activeStone && !skipping.activeStone.sinking) {
     const sp = skipping.activeStone.pos;
     const sv = skipping.activeStone.vel;
@@ -665,22 +834,25 @@ function animate() {
     if (flatDir.lengthSq() > 0.01) flatDir.normalize();
     else flatDir.set(0, 0, 1);
 
-    // Low dramatic follow angle behind & slightly beside the skipping stone
     const side = new THREE.Vector3(-flatDir.z, 0, flatDir.x);
     tmpCamGoal
       .copy(sp)
-      .addScaledVector(flatDir, -5.2)
-      .addScaledVector(side, 2.2);
-    tmpCamGoal.y = Math.max(1.35, sp.y + 1.45);
+      .addScaledVector(flatDir, -4.9)
+      .addScaledVector(side, 2.1);
+    tmpCamGoal.y = Math.max(1.28, sp.y + 1.38);
 
-    tmpTargetGoal.copy(sp).addScaledVector(flatDir, 3.0);
-    tmpTargetGoal.y = 0.25;
+    tmpTargetGoal.copy(sp).addScaledVector(flatDir, 2.8);
+    tmpTargetGoal.y = 0.24;
 
-    camera.position.lerp(tmpCamGoal, Math.min(1, dt * 4.2));
-    controls.target.lerp(tmpTargetGoal, Math.min(1, dt * 5.8));
+    camera.position.lerp(tmpCamGoal, Math.min(1, dt * 4.5));
+    controls.target.lerp(tmpTargetGoal, Math.min(1, dt * 6.0));
   }
 
-  // Auto-return to active preset 1.2s after stone sinks
+  if (camImpulse > 0.001) {
+    camera.position.y -= camImpulse * 0.14;
+    camImpulse = Math.max(0, camImpulse - dt * 1.4);
+  }
+
   if (returnPresetTimer > 0) {
     returnPresetTimer -= dt;
     if (returnPresetTimer <= 0) {
@@ -688,7 +860,6 @@ function animate() {
     }
   }
 
-  // Smooth preset camera glide
   if (camGlide) {
     camGlide.elapsed += dt;
     const t = Math.min(1, camGlide.elapsed / camGlide.duration);
@@ -718,17 +889,24 @@ window.__GAME__ = {
   setAimCharge: (yaw, power) => {
     aimYaw = yaw;
     if (boyRoot) boyRoot.rotation.y = yaw;
+    gameState = "idle";
     startCharging();
     chargeTime = power * 1.1;
     chargePower = power;
+    smoothChargePower = power;
     updatePowerUI(chargePower, true);
-    if (mixer) mixer.update(0.45);
+    if (mixer) mixer.update(0.016);
+    applyPowerScaledPose(clock.elapsedTime);
+    boyRoot.updateMatrixWorld(true);
+    renderer.render(scene, camera);
   },
-  triggerSweetThrow: (yaw = 0.16) => {
+  triggerSweetThrow: (yaw = 0.16, power = 0.78) => {
     aimYaw = yaw;
     if (boyRoot) boyRoot.rotation.y = yaw;
+    gameState = "idle";
     startCharging();
-    chargePower = 0.78;
+    chargePower = power;
+    smoothChargePower = power;
     releaseThrow();
   },
   getState: () => ({
@@ -736,6 +914,7 @@ window.__GAME__ = {
     skips: currentSkips,
     score: totalScore,
     bestSkips,
+    chargePower,
     hasStone: Boolean(skipping.activeStone),
     camPos: camera.position.toArray(),
   }),
