@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>海岛打水漂</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+  <div id="canvas-root"></div>
+
+  <div id="loading-veil" aria-live="polite">
+    <div class="loading-inner">
+      <div class="loading-dot"></div>
+      <span>海风轻拂中…</span>
+    </div>
+  </div>
+
+  <header class="hud-top-left" aria-label="标题">
+    <h1 class="app-title">海岛打水漂</h1>
+    <p class="app-hint" id="hint-text">点击水面打水漂</p>
+  </header>
+
+  <nav class="hud-top-right" aria-label="控制">
+    <button id="btn-sound" class="icon-btn" type="button" title="切换水声" aria-label="切换水声" aria-pressed="false">
+      <svg id="icon-sound-off" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M11 5L6 9H3v6h3l5 4V5z"/>
+        <line x1="21" y1="9" x2="15" y2="15"/>
+        <line x1="15" y1="9" x2="21" y2="15"/>
+      </svg>
+      <svg id="icon-sound-on" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="display:none">
+        <path d="M11 5L6 9H3v6h3l5 4V5z"/>
+        <path d="M15.5 8.5a5 5 0 0 1 0 7"/>
+        <path d="M18.5 5.5a9 9 0 0 1 0 13"/>
+      </svg>
+    </button>
+    <button id="btn-reset" class="icon-btn" type="button" title="重置视角" aria-label="重置视角">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+        <path d="M3 3v5h5"/>
+      </svg>
+    </button>
+  </nav>
+
+  <div class="hud-bottom-center" aria-live="polite">
+    <div id="skip-badge" class="skip-badge" aria-hidden="true">
+      <span id="skip-count" class="skip-count">0</span>
+      <span class="skip-label">连跳</span>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
