@@ -82,7 +82,7 @@ function createFlameTexture(innerCol, midCol, outerCol) {
   c.width = 128;
   c.height = 192;
   const ctx = c.getContext("2d");
-  // Painterly organic teardrop flame silhouette with soft watercolor feathered edges
+  // Warm amber/gold teardrop flame — core stays golden, never clipped white
   const drawLobe = (cx, cy, rx, ry, col, blurPx) => {
     ctx.save();
     ctx.filter = `blur(${blurPx}px)`;
@@ -95,9 +95,9 @@ function createFlameTexture(innerCol, midCol, outerCol) {
     ctx.fill();
     ctx.restore();
   };
-  drawLobe(64, 108, 42, 74, outerCol, 10);
-  drawLobe(62, 118, 30, 54, midCol, 7);
-  drawLobe(64, 128, 18, 34, innerCol, 5);
+  drawLobe(64, 108, 42, 74, outerCol, 11);
+  drawLobe(62, 118, 30, 54, midCol, 8);
+  drawLobe(64, 130, 16, 30, innerCol, 6);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -107,14 +107,17 @@ function createCampfireFX(pos) {
   const group = new THREE.Group();
   group.position.copy(pos);
 
-  // Soft hand-painted watercolor flame sprites (zero hard polygon edges!)
-  const flameTexA = createFlameTexture("rgba(255,248,196,0.95)", "rgba(255,168,48,0.88)", "rgba(232,78,22,0.52)");
-  const flameTexB = createFlameTexture("rgba(255,242,175,0.92)", "rgba(248,142,36,0.84)", "rgba(222,68,20,0.45)");
+  // Layered warm amber / orange / gold flame sprites — no overbright white core
+  const flameTexA = createFlameTexture("rgba(255,196,78,0.78)", "rgba(255,132,36,0.82)", "rgba(214,72,18,0.50)");
+  const flameTexB = createFlameTexture("rgba(255,176,58,0.74)", "rgba(242,112,28,0.78)", "rgba(196,62,16,0.44)");
+  const flameTexC = createFlameTexture("rgba(255,210,96,0.62)", "rgba(255,148,42,0.70)", "rgba(220,84,22,0.36)");
 
   const flameConfigs = [
-    { tex: flameTexA, sx: 0.92, sy: 1.28, offset: [0.0, 0.56, 0.0], speed: 5.8, phase: 0.0 },
-    { tex: flameTexB, sx: 0.68, sy: 0.98, offset: [0.16, 0.48, -0.08], speed: 7.1, phase: 1.8 },
-    { tex: flameTexB, sx: 0.62, sy: 0.90, offset: [-0.15, 0.46, 0.09], speed: 6.6, phase: 3.4 },
+    { tex: flameTexA, sx: 0.88, sy: 1.22, offset: [0.0, 0.54, 0.0], speed: 5.8, phase: 0.0 },
+    { tex: flameTexB, sx: 0.64, sy: 0.96, offset: [0.16, 0.46, -0.08], speed: 7.1, phase: 1.8 },
+    { tex: flameTexB, sx: 0.58, sy: 0.88, offset: [-0.15, 0.44, 0.09], speed: 6.6, phase: 3.4 },
+    { tex: flameTexC, sx: 0.38, sy: 0.72, offset: [0.04, 0.78, 0.02], speed: 8.4, phase: 0.9 },
+    { tex: flameTexC, sx: 0.32, sy: 0.62, offset: [-0.08, 0.72, -0.04], speed: 9.1, phase: 2.6 },
   ];
 
   const flames = flameConfigs.map((cfg) => {
@@ -133,9 +136,9 @@ function createCampfireFX(pos) {
 
   // Warm painterly glow halo over the firewood
   const glowTex = createSoftGlowTexture(
-    "rgba(255, 206, 118, 0.52)",
-    "rgba(255, 128, 46, 0.22)",
-    "rgba(255, 96, 30, 0.0)"
+    "rgba(255, 168, 72, 0.38)",
+    "rgba(232, 108, 36, 0.16)",
+    "rgba(196, 78, 24, 0.0)"
   );
   const glowSprite = new THREE.Sprite(
     new THREE.SpriteMaterial({
@@ -143,14 +146,15 @@ function createCampfireFX(pos) {
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
+      opacity: 0.72,
     })
   );
-  glowSprite.position.set(0, 0.55, 0);
-  glowSprite.scale.set(2.3, 2.0, 1);
+  glowSprite.position.set(0, 0.52, 0);
+  glowSprite.scale.set(2.05, 1.75, 1);
   group.add(glowSprite);
 
   // Rising warm ember sparks
-  const sparkCount = 26;
+  const sparkCount = 34;
   const sparkPos = new Float32Array(sparkCount * 3);
   const sparkMeta = [];
   for (let i = 0; i < sparkCount; i++) {
@@ -165,15 +169,15 @@ function createCampfireFX(pos) {
   const sparkGeo = new THREE.BufferGeometry();
   sparkGeo.setAttribute("position", new THREE.BufferAttribute(sparkPos, 3));
   const sparkTex = createSoftGlowTexture(
-    "rgba(255, 245, 195, 1.0)",
-    "rgba(255, 165, 65, 0.65)",
-    "rgba(255, 100, 30, 0.0)"
+    "rgba(255, 196, 92, 0.95)",
+    "rgba(255, 132, 42, 0.58)",
+    "rgba(220, 78, 22, 0.0)"
   );
   const sparkMat = new THREE.PointsMaterial({
     map: sparkTex,
-    size: 0.15,
+    size: 0.12,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.82,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
@@ -202,7 +206,7 @@ function createCampfireFX(pos) {
   }
 
   // Warm flickering campfire point light
-  const fireLight = new THREE.PointLight(0xff9b44, 3.2, 11.5, 1.6);
+  const fireLight = new THREE.PointLight(0xff8a38, 2.55, 11.5, 1.7);
   fireLight.position.set(0, 0.72, 0);
   group.add(fireLight);
 
@@ -215,8 +219,8 @@ function createCampfireFX(pos) {
         Math.sin(elapsed * 16.3 + 1.2) * 0.07 +
         Math.cos(elapsed * 5.1) * 0.06;
 
-      fireLight.intensity = 3.1 * flicker;
-      glowSprite.scale.set(2.25 * flicker, 2.0 * flicker, 1);
+      fireLight.intensity = 2.45 * flicker;
+      glowSprite.scale.set(2.0 * flicker, 1.72 * flicker, 1);
 
       for (const f of flames) {
         const w = Math.sin(elapsed * f.cfg.speed + f.cfg.phase);
@@ -253,7 +257,7 @@ function createCampfireFX(pos) {
         );
         const sc = 0.65 + t * 1.55;
         s.sprite.scale.set(sc, sc, 1);
-        s.mat.opacity = Math.sin(t * Math.PI) * 0.24;
+        s.mat.opacity = Math.sin(t * Math.PI) * 0.30;
       }
     },
   };
@@ -294,14 +298,43 @@ function createLighthouseFX(pos) {
   const lanternLight = new THREE.PointLight(0xffdf94, 2.2, 14.0, 1.5);
   group.add(lanternLight);
 
+  // Soft rotating beacon shaft, toggled from free-roam lighthouse interaction
+  const beamGeo = new THREE.ConeGeometry(1.15, 9.5, 18, 1, true);
+  beamGeo.rotateX(Math.PI / 2);
+  beamGeo.translate(0, 0, 4.6);
+  const beamMat = new THREE.MeshBasicMaterial({
+    color: 0xffe2a0,
+    transparent: true,
+    opacity: 0.16,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+  const beam = new THREE.Mesh(beamGeo, beamMat);
+  group.add(beam);
+
+  let beaconOn = true;
+
   return {
     group,
+    setEnabled(on) {
+      beaconOn = on;
+      beam.visible = on;
+      lanternLight.intensity = on ? 2.2 : 0.35;
+      coreMat.opacity = on ? 0.88 : 0.28;
+    },
+    isEnabled() {
+      return beaconOn;
+    },
     update(elapsed) {
-      // Gentle lighthouse rotation pulse
-      const pulse = 0.88 + 0.24 * (0.5 + 0.5 * Math.sin(elapsed * 1.45));
+      const pulse = beaconOn
+        ? 0.88 + 0.24 * (0.5 + 0.5 * Math.sin(elapsed * 1.45))
+        : 0.42;
       halo.scale.set(3.0 * pulse, 3.0 * pulse, 1);
-      coreMat.opacity = 0.72 + 0.22 * (0.5 + 0.5 * Math.sin(elapsed * 1.45));
-      lanternLight.intensity = 2.1 * pulse;
+      coreMat.opacity = beaconOn ? 0.72 + 0.22 * (0.5 + 0.5 * Math.sin(elapsed * 1.45)) : 0.28;
+      lanternLight.intensity = beaconOn ? 2.1 * pulse : 0.28;
+      beam.rotation.y = elapsed * 0.55;
+      beamMat.opacity = beaconOn ? 0.12 + 0.06 * pulse : 0.0;
     },
   };
 }
@@ -486,6 +519,20 @@ export async function loadModularIsland(scene, sunDir, maxAnisotropy, onProgress
 
   return {
     group: islandGroup,
+    islandBase,
+    pier,
+    lighthouse,
+    cabin,
+    campfire,
+    campfireLog,
+    loungeChair,
+    bench,
+    campfireFX,
+    lighthouseFX,
+    cabinFX,
+    setBeaconEnabled(on) {
+      lighthouseFX.setEnabled(on);
+    },
     update(elapsed) {
       campfireFX.update(elapsed);
       lighthouseFX.update(elapsed);
