@@ -12,7 +12,7 @@ export const ghibliTimeUniform = { value: 0 };
  * - Subtle cold-press watercolor paper grain in screen/world space
  * - Optional gentle vertex breeze sway for foliage leaves, grass tufts & wildflowers
  */
-export function enhanceGhibliMaterial(material, { sunDir, isFoliage = false, isCharacter = false, isPaintedIsland = false } = {}) {
+export function enhanceGhibliMaterial(material, { sunDir, isFoliage = false, isPalm = false, isCharacter = false, isPaintedIsland = false } = {}) {
   if (!material) return material;
   material.roughness = isCharacter ? Math.max(0.82, material.roughness ?? 0.85) : (isPaintedIsland ? 0.92 : 0.94);
   material.metalness = 0.0;
@@ -30,6 +30,7 @@ export function enhanceGhibliMaterial(material, { sunDir, isFoliage = false, isC
     shader.uniforms.uGhibliTime = ghibliTimeUniform;
     shader.uniforms.uGhibliSunDir = { value: sunVec };
     shader.uniforms.uIsFoliage = { value: isFoliage ? 1.0 : 0.0 };
+    shader.uniforms.uIsPalm = { value: isPalm ? 1.0 : 0.0 };
     shader.uniforms.uIsCharacter = { value: isCharacter ? 1.0 : 0.0 };
     shader.uniforms.uIsPaintedIsland = { value: isPaintedIsland ? 1.0 : 0.0 };
 
@@ -41,6 +42,7 @@ export function enhanceGhibliMaterial(material, { sunDir, isFoliage = false, isC
         #include <common>
         uniform float uGhibliTime;
         uniform float uIsFoliage;
+        uniform float uIsPalm;
         varying vec3 vGhibliWorldPos;
         varying vec3 vGhibliWorldNormal;
         `
@@ -58,6 +60,16 @@ export function enhanceGhibliMaterial(material, { sunDir, isFoliage = false, isC
           transformed.x += gust * swayAmp;
           transformed.z += cos(uGhibliTime * 1.35 + phase * 0.9) * swayAmp * 0.65;
           transformed.y += sin(uGhibliTime * 2.1 + phase) * swayAmp * 0.22;
+        }
+        if (uIsPalm > 0.5) {
+          // Keep trunk rooted at local y=0; gently sway upper palm crown & fronds in sea breeze
+          float crownMask = smoothstep(2.2, 5.4, position.y);
+          vec4 wpPalm = modelMatrix * vec4(transformed, 1.0);
+          float pPhase = wpPalm.x * 0.35 + wpPalm.z * 0.30;
+          float breeze = sin(uGhibliTime * 1.25 + pPhase) * 0.72 + cos(uGhibliTime * 2.15 + pPhase * 1.7 + position.x * 0.9) * 0.28;
+          transformed.x += breeze * 0.14 * crownMask;
+          transformed.z += cos(uGhibliTime * 1.05 + pPhase * 1.1) * 0.10 * crownMask;
+          transformed.y += sin(uGhibliTime * 1.85 + pPhase + position.z * 1.2) * 0.04 * crownMask;
         }
         `
       )
@@ -167,7 +179,7 @@ export function enhanceGhibliMaterial(material, { sunDir, isFoliage = false, isC
         `
       );
   };
-  material.customProgramCacheKey = () => `ghibli-wc-${isFoliage ? "fol" : isPaintedIsland ? "painted" : isCharacter ? "char" : "iso"}`;
+  material.customProgramCacheKey = () => `ghibli-wc-${isFoliage ? "fol" : isPalm ? "palm" : isPaintedIsland ? "painted" : isCharacter ? "char" : "iso"}`;
   material.needsUpdate = true;
   return material;
 }
@@ -397,10 +409,10 @@ export function createWatercolorOcean(sunDir, seaTex = null) {
         vec2 p = vWorldPos.xz;
         float t = uTime;
 
-        vec2 islandCenter = vec2(0.15, -2.05);
-        float rIsland = length((p - islandCenter) * vec2(0.95, 0.86));
+        vec2 islandCenter = vec2(0.0, -0.4);
+        float rIsland = length((p - islandCenter) * vec2(0.96, 0.98));
 
-        vec2 pierRel = abs(p - vec2(0.0, 2.55)) - vec2(0.88, 2.45);
+        vec2 pierRel = abs(p - vec2(0.0, 12.2)) - vec2(1.55, 3.85);
         float pierDist = length(max(pierRel, 0.0)) + min(max(pierRel.x, pierRel.y), 0.0);
 
         // ---------- Hand-painted watercolor brush sampling (two drifting, warped scales) ----------
@@ -442,8 +454,8 @@ export function createWatercolorOcean(sunDir, seaTex = null) {
         float w1 = fbm(uv1);
         float w2 = fbm(uv2);
 
-        // Organic dappled sunlit caustics ONLY over the shallow cobblestone reef (r < 9.5)
-        float shallowMask = 1.0 - smoothstep(3.8, 9.5, rIsland);
+        // Organic dappled sunlit caustics over the shallow turquoise reef around the 26m island
+        float shallowMask = 1.0 - smoothstep(10.5, 22.5, rIsland);
         float web = organicCaustic(p * 1.05, t * 0.85) * shallowMask;
 
         // ---------- Watercolor palette: jade lagoon -> cerulean-aqua -> horizon mist ----------
@@ -453,8 +465,8 @@ export function createWatercolorOcean(sunDir, seaTex = null) {
         vec3 mistA     = vec3(0.933, 0.969, 0.961); // #eef7f5
         vec3 mistB     = vec3(0.835, 0.929, 0.941); // #d5edf0
 
-        float shallowT = smoothstep(4.0, 11.0, rIsland);
-        float deepT    = smoothstep(12.0, 60.0, rIsland);
+        float shallowT = smoothstep(10.5, 23.0, rIsland);
+        float deepT    = smoothstep(24.0, 82.0, rIsland);
         vec3 base = mix(lagoonCol, midCol, shallowT);
         base = mix(base, farCol, deepT * 0.55);
 
@@ -478,17 +490,19 @@ export function createWatercolorOcean(sunDir, seaTex = null) {
         // ---------- Painted white-cream foam rings hugging the coastline & pier pilings ----------
         float foamNoise = fbm(p * 0.9 + vec2(t * 0.05, -t * 0.04));
         float shoreWave = sin(rIsland * 4.5 - t * 2.1 + w1 * 4.2 + washStroke * 6.0);
-        float coastEdge = 4.55 + (foamNoise - 0.5) * 0.9 + washStroke * 1.2;
-        float islandFoam = smoothstep(coastEdge + 1.55, coastEdge + 0.15, rIsland) * smoothstep(2.8, 3.9, rIsland);
+        float coastEdge = 11.2 + (foamNoise - 0.5) * 1.3 + washStroke * 1.4;
+        float islandFoam = smoothstep(coastEdge + 2.2, coastEdge + 0.2, rIsland) * smoothstep(8.2, 10.2, rIsland);
         islandFoam *= smoothstep(0.05, 0.70, shoreWave * 0.5 + 0.5 + (w2 - 0.5) * 0.65);
         // a second, thinner outer lace of foam
-        float laceR = coastEdge + 2.05 + sin(atan(p.y - islandCenter.y, p.x - islandCenter.x) * 7.0 + t * 0.6) * 0.25;
+        float laceR = coastEdge + 2.85 + sin(atan(p.y - islandCenter.y, p.x - islandCenter.x) * 7.0 + t * 0.6) * 0.35;
         float lace = smoothstep(0.34, 0.0, abs(rIsland - laceR)) * smoothstep(0.42, 0.72, foamNoise + fineStroke);
 
-        float pierFoam = (1.0 - smoothstep(0.0, 0.52, abs(pierDist))) *
-                         smoothstep(0.32, 0.84, sin(pierDist * 9.0 - t * 2.6 + w2 * 3.0) * 0.5 + 0.5);
+        float organicPierDist = pierDist + (foamNoise - 0.5) * 0.65 + (w2 - 0.5) * 0.35;
+        float pierFoam = (1.0 - smoothstep(0.0, 0.68, abs(organicPierDist))) *
+                         smoothstep(0.28, 0.86, sin(organicPierDist * 7.5 - t * 2.2 + w2 * 4.0) * 0.5 + 0.5) *
+                         smoothstep(0.28, 0.72, foamNoise + fineStroke * 0.8);
 
-        float foam = clamp(islandFoam * 0.70 + lace * 0.34 + pierFoam * 0.55, 0.0, 0.84);
+        float foam = clamp(islandFoam * 0.70 + lace * 0.34 + pierFoam * 0.34, 0.0, 0.84);
         // foam gets paper-like pigment texture from the wash (not flat white)
         vec3 foamCol = mix(vec3(0.965, 0.975, 0.945), vec3(0.86, 0.95, 0.94), smoothstep(-0.05, 0.12, -washStroke));
         col = mix(col, foamCol, foam);
@@ -509,7 +523,7 @@ export function createWatercolorOcean(sunDir, seaTex = null) {
 
         // Shallow lagoon stays translucent so painted reef pebbles & koi read beneath;
         // mid-water turns opaque.
-        float alpha = mix(0.56, 0.93, smoothstep(3.6, 10.5, rIsland));
+        float alpha = mix(0.56, 0.93, smoothstep(9.5, 20.5, rIsland));
         alpha = clamp(alpha + foam * 0.26 + web * 0.10, 0.50, 0.96);
 
         // ---------- Horizon watercolor mist ----------
@@ -543,9 +557,9 @@ export function createAmbientLife(scene) {
   scene.add(koiGroup);
 
   const koiSpecs = [
-    { radius: 5.2, speed: 0.28, phase: 0.4, y: -0.22, color: 0xf46e32, dir: 1 },
-    { radius: 5.8, speed: 0.22, phase: 2.2, y: -0.26, color: 0xfff3de, dir: 1 },
-    { radius: 5.5, speed: 0.25, phase: 4.1, y: -0.24, color: 0xe95528, dir: -1 },
+    { radius: 14.2, speed: 0.14, phase: 0.9, y: -0.22, color: 0xf46e32, dir: 1 },
+    { radius: 15.0, speed: 0.11, phase: 1.8, y: -0.26, color: 0xfff3de, dir: 1 },
+    { radius: 14.6, speed: 0.13, phase: 2.4, y: -0.24, color: 0xe95528, dir: -1 },
   ];
 
   const koiList = koiSpecs.map((spec) => {
@@ -666,9 +680,9 @@ export function createAmbientLife(scene) {
   for (let i = 0; i < petalCount; i++) {
     const pm = new THREE.Mesh(petalGeo, petalMat);
     const base = {
-      x: 2.3 + (Math.random() - 0.5) * 7.5,
-      y: 0.6 + Math.random() * 4.0,
-      z: 0.2 + (Math.random() - 0.5) * 7.0,
+      x: (Math.random() - 0.5) * 20.0,
+      y: 1.0 + Math.random() * 6.5,
+      z: (Math.random() - 0.5) * 18.0,
       speed: 0.28 + Math.random() * 0.35,
       phase: Math.random() * Math.PI * 2,
       spin: 1.2 + Math.random() * 2.2,
@@ -684,8 +698,8 @@ export function createAmbientLife(scene) {
   const moteData = [];
   for (let i = 0; i < moteCount; i++) {
     const a = Math.random() * Math.PI * 2;
-    const r = 1.5 + Math.random() * 8.5;
-    const y = 0.8 + Math.random() * 4.5;
+    const r = 2.0 + Math.random() * 14.5;
+    const y = 0.9 + Math.random() * 6.8;
     motePos[i * 3] = Math.cos(a) * r;
     motePos[i * 3 + 1] = y;
     motePos[i * 3 + 2] = Math.sin(a) * r;
@@ -732,10 +746,10 @@ export function createAmbientLife(scene) {
         const { spec, group, tail } = koi;
         const a = spec.phase + elapsed * spec.speed * spec.dir;
         const x = Math.cos(a) * spec.radius;
-        const z = 2.4 + Math.sin(a) * (spec.radius * 0.76);
+        const z = 0.5 + Math.sin(a) * (spec.radius * 0.92);
         const nextA = a + 0.05 * spec.dir;
         const nx = Math.cos(nextA) * spec.radius;
-        const nz = 2.4 + Math.sin(nextA) * (spec.radius * 0.76);
+        const nz = 0.5 + Math.sin(nextA) * (spec.radius * 0.92);
         group.position.set(x, spec.y + Math.sin(elapsed * 2.0 + spec.phase) * 0.02, z);
         group.lookAt(nx, spec.y, nz);
         tail.rotation.y = Math.sin(elapsed * 7.5 + spec.phase) * 0.38;

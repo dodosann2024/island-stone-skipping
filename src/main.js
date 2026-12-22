@@ -11,10 +11,11 @@ import {
 } from "./world.js";
 import { SkippingSystem } from "./skipping.js";
 import { TargetRingManager } from "./targets.js";
+import { loadModularIsland, MODULAR_PIER_SPOT } from "./islandModular.js";
 import { GameAudio } from "./audio.js";
 
-// --- Exact Pier Standing Coordinates from island_360_meta.json ---
-const PIER_SPOT = new THREE.Vector3(0.0, 0.467, 4.65);
+// --- Exact Pier Standing Coordinates on the 26m Modular Island Pier ---
+const PIER_SPOT = MODULAR_PIER_SPOT.clone();
 const BOY_SCALE = 1.35;
 const AIM_YAW_LIMIT = 0.66; // ~38 deg
 const SWEET_MIN = 0.68;
@@ -25,17 +26,17 @@ function getCamPreset(name) {
   const isPortrait = window.innerHeight > window.innerWidth;
   if (name === "aim") {
     return isPortrait
-      ? { pos: new THREE.Vector3(-0.7, 2.7, 0.6), target: new THREE.Vector3(0.0, 0.6, 11.5) }
-      : { pos: new THREE.Vector3(-1.35, 2.45, 1.35), target: new THREE.Vector3(0.0, 0.62, 11.8) };
+      ? { pos: new THREE.Vector3(-0.85, 2.85, 10.9), target: new THREE.Vector3(0.0, 0.65, 23.0) }
+      : { pos: new THREE.Vector3(-1.45, 2.6, 11.6), target: new THREE.Vector3(0.0, 0.68, 23.2) };
   }
   if (name === "hero") {
     return isPortrait
-      ? { pos: new THREE.Vector3(-9.6, 8.2, 12.6), target: new THREE.Vector3(0.1, 0.95, -0.4) }
-      : { pos: new THREE.Vector3(-8.4, 6.6, 10.8), target: new THREE.Vector3(0.15, 0.95, -0.5) };
+      ? { pos: new THREE.Vector3(-22.5, 15.5, 31.0), target: new THREE.Vector3(0.0, 2.2, 2.2) }
+      : { pos: new THREE.Vector3(-19.5, 12.2, 25.5), target: new THREE.Vector3(0.2, 2.1, 2.2) };
   }
   return isPortrait
-    ? { pos: new THREE.Vector3(-2.0, 17.5, 13.0), target: new THREE.Vector3(0.0, 0.4, 1.5) }
-    : { pos: new THREE.Vector3(-2.2, 14.2, 10.2), target: new THREE.Vector3(0.0, 0.4, 1.2) };
+    ? { pos: new THREE.Vector3(-3.5, 32.0, 29.0), target: new THREE.Vector3(0.0, 1.2, 2.5) }
+    : { pos: new THREE.Vector3(-4.0, 26.5, 23.5), target: new THREE.Vector3(0.0, 1.2, 2.5) };
 }
 
 // --- DOM References ---
@@ -105,7 +106,7 @@ controls.enableDamping = true;
 controls.dampingFactor = 0.065;
 controls.enablePan = false;
 controls.minDistance = 2.6;
-controls.maxDistance = 32.0;
+controls.maxDistance = 68.0;
 controls.minPolarAngle = 0.14;
 controls.maxPolarAngle = Math.PI * 0.485;
 controls.rotateSpeed = 0.78;
@@ -116,12 +117,12 @@ controls.update();
 // --- Warm Ghibli Summer Lighting ---
 const sunDir = new THREE.Vector3(14, 19, 10).normalize();
 const sunLight = new THREE.DirectionalLight(0xfff5e2, 2.05);
-sunLight.position.copy(sunDir).multiplyScalar(28);
+sunLight.position.copy(sunDir).multiplyScalar(38);
 sunLight.castShadow = true;
 sunLight.shadow.mapSize.set(2048, 2048);
 sunLight.shadow.camera.near = 2;
-sunLight.shadow.camera.far = 70;
-const sc = 12;
+sunLight.shadow.camera.far = 96;
+const sc = 22;
 sunLight.shadow.camera.left = -sc;
 sunLight.shadow.camera.right = sc;
 sunLight.shadow.camera.top = sc;
@@ -148,6 +149,7 @@ const targetRings = new TargetRingManager(scene);
 
 // --- Game & Character State ---
 let boyRoot = null;
+let modularIsland = null;
 let handRBone = null;
 let handPebble = null;
 let mixer = null;
@@ -632,43 +634,22 @@ function loadGLB(url, onProgress) {
 
 async function initAssets() {
   try {
-    const [islandGltf, boyGltf] = await Promise.all([
-      loadGLB("./models/island_360.glb", (p) => {
-        islandLoaded = p;
-        updateLoadProgress();
-      }),
+    const [loadedIsland, boyGltf] = await Promise.all([
+      loadModularIsland(
+        scene,
+        sunDir,
+        Math.min(8, renderer.capabilities.getMaxAnisotropy()),
+        (p) => {
+          islandLoaded = p;
+          updateLoadProgress();
+        }
+      ),
       loadGLB("./models/straw_hat_boy_rigged.glb", (p) => {
         boyLoaded = p;
         updateLoadProgress();
       }),
     ]);
-
-    // 1. Place 360° Ghibli watercolor island & apply custom watercolor + wind sway shaders
-    const island = islandGltf.scene;
-    island.position.set(0, 0, 0);
-    island.scale.setScalar(1.0);
-    island.traverse((obj) => {
-      if (obj.isMesh) {
-        const isFoliage =
-          obj.name.includes("Foliage") ||
-          (obj.material && obj.material.name && obj.material.name.includes("Foliage"));
-        obj.castShadow = !isFoliage; // avoids harsh dark alpha-card self-shadowing; tree trunk casts shadow
-        obj.receiveShadow = true;
-        if (obj.material) {
-          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-          mats.forEach((mat) => {
-            if (mat.normalMap && mat.normalScale) {
-              mat.normalScale.set(0.55, 0.55);
-            }
-            if (mat.map) {
-              mat.map.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-            }
-            enhanceGhibliMaterial(mat, { sunDir, isFoliage, isPaintedIsland: !isFoliage });
-          });
-        }
-      }
-    });
-    scene.add(island);
+    modularIsland = loadedIsland;
 
     // 2. Place rigged straw-hat boy squarely on pier tip (0.0, 0.46, 4.55)
     boyRoot = new THREE.Group();
@@ -1036,6 +1017,7 @@ function animate() {
   sky.update(elapsed);
   ocean.update(elapsed);
   ambientLife.update(elapsed);
+  if (modularIsland) modularIsland.update(elapsed, dt);
   targetRings.update(dt, elapsed);
 
   // Keyboard aiming while idle or charging
