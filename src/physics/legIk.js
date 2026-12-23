@@ -194,7 +194,7 @@ export function solveLegIk(bones, side, ankleTarget, yaw, lengths) {
   };
 }
 
-export function alignFootToGround(bones, side, yaw, bodyProxies, pitchBias = 0, bindNormal = null) {
+export function alignFootToGround(bones, side, yaw, bodyProxies, pitchBias = 0, bindNormal = null, groundYAt = null) {
   const foot = bones[`Foot${side}`];
   if (!foot || !bodyProxies) return;
   bodyProxies.update();
@@ -239,7 +239,12 @@ export function alignFootToGround(bones, side, yaw, bodyProxies, pitchBias = 0, 
   const ballY = flat[`ball${side}`].y;
   const toeY = flat[`toe${side}`].y;
   const supportLen = Math.max(0.03, flat[`heel${side}`].distanceTo(flat[`ball${side}`]));
-  const pitch = Math.atan2(ballY - heelY, supportLen);
+  let pitch = Math.atan2(ballY - heelY, supportLen);
+  if (typeof groundYAt === "function") {
+    const heelGap = heelY - groundYAt(flat[`heel${side}`].x, flat[`heel${side}`].z, heelY);
+    const ballGap = ballY - groundYAt(flat[`ball${side}`].x, flat[`ball${side}`].z, ballY);
+    pitch = Math.atan2(ballGap - heelGap, supportLen);
+  }
   _right.set(Math.cos(yaw), 0, -Math.sin(yaw));
   if (Math.abs(pitch) > 0.003) {
     _q.setFromAxisAngle(_right, pitch);
