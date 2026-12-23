@@ -32,8 +32,14 @@ export function createContactShadow(scene) {
   mesh.visible = false;
   mesh.renderOrder = 2;
   scene.add(mesh);
+  let enabled = true;
   return {
     show(x, y, z, radius = 0.16, opacity = 0.22) {
+      if (!enabled) {
+        mesh.visible = false;
+        mat.opacity = 0;
+        return;
+      }
       mesh.visible = true;
       mesh.position.set(x, y + 0.006, z);
       mesh.scale.setScalar(radius / 0.16);
@@ -43,5 +49,13 @@ export function createContactShadow(scene) {
       mesh.visible = false;
       mat.opacity = 0;
     },
+    setEnabled(on) {
+      enabled = Boolean(on);
+      if (!enabled) {
+        mesh.visible = false;
+        mat.opacity = 0;
+      }
+    },
+    isEnabled: () => enabled,
   };
 }

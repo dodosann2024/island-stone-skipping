@@ -72,6 +72,7 @@ export function createRoamSystem(ctx) {
   let restSettled = false;
   let restBlendStamp = 0;
   let lastElapsed = 0;
+  let walkingNow = false;
   const restFrom = new THREE.Vector3();
   const restTo = new THREE.Vector3();
   let restFromYaw = 0;
@@ -1017,6 +1018,7 @@ export function createRoamSystem(ctx) {
       mz = 0;
     }
 
+    walkingNow = moving;
     if (moving) {
       pose = insideCabin ? "cabin" : "walk";
       const len = Math.hypot(mx, mz) || 1;
@@ -1166,6 +1168,7 @@ export function createRoamSystem(ctx) {
       boy: boyPos.toArray(),
       yaw,
       restBlend,
+      walking: walkingNow,
     }),
     debugWalkTo(x, z) {
       clickTarget = new THREE.Vector3(x, groundY(x, z), z);
@@ -1194,6 +1197,20 @@ export function createRoamSystem(ctx) {
         boyPos.y = groundY(boyPos.x, boyPos.z);
         interact(f);
       }
+    },
+    applyWorldPush(dx, dz) {
+      if (pose !== "stand" && pose !== "walk" && pose !== "cabin") return;
+      boyPos.x += dx;
+      boyPos.z += dz;
+      const boy = getBoy();
+      if (boy) {
+        boy.position.x = boyPos.x;
+        boy.position.z = boyPos.z;
+      }
+    },
+    isLocomoting: () => walkingNow && (pose === "walk" || pose === "cabin" || pose === "stand"),
+    setContactShadowsEnabled(on) {
+      contactShadow.setEnabled(on);
     },
     nearestFacility,
   };
