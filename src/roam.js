@@ -250,20 +250,20 @@ export function createRoamSystem(ctx) {
     // Keep the upper arms close to the ribs and fold the elbows so the
     // hands settle onto the thighs instead of hovering in front of the chest.
     if (armL) {
-      armL.rotation.x -= (0.78 + sway) * blend;
-      armL.rotation.z += 0.22 * blend;
+      armL.rotation.x -= (0.42 + sway) * blend;
+      armL.rotation.z += 0.08 * blend;
     }
     if (armR) {
-      armR.rotation.x -= (0.78 - sway) * blend;
-      armR.rotation.z -= 0.22 * blend;
+      armR.rotation.x -= (0.42 - sway) * blend;
+      armR.rotation.z -= 0.08 * blend;
     }
     if (foreL) {
-      foreL.rotation.x -= 1.32 * blend;
-      foreL.rotation.y += 0.22 * blend;
+      foreL.rotation.x -= 0.96 * blend;
+      foreL.rotation.y += 0.12 * blend;
     }
     if (foreR) {
-      foreR.rotation.x -= 1.32 * blend;
-      foreR.rotation.y -= 0.22 * blend;
+      foreR.rotation.x -= 0.96 * blend;
+      foreR.rotation.y -= 0.12 * blend;
     }
     if (handL) handL.rotation.x += 0.18 * blend;
     if (handR) handR.rotation.x += 0.18 * blend;
@@ -334,20 +334,20 @@ export function createRoamSystem(ctx) {
     const handL = bone("HandL");
     const handR = bone("HandR");
     if (armL) {
-      armL.rotation.z += 0.22 * sit + 0.26 * recline;
-      armL.rotation.x -= 0.1 * sit + 0.16 * recline;
+      armL.rotation.z += 0.08 * sit + 0.1 * recline;
+      armL.rotation.x += 0.06 * sit + 0.12 * recline;
     }
     if (armR) {
-      armR.rotation.z -= 0.22 * sit + 0.26 * recline;
-      armR.rotation.x -= 0.1 * sit + 0.16 * recline;
+      armR.rotation.z -= 0.08 * sit + 0.1 * recline;
+      armR.rotation.x += 0.06 * sit + 0.12 * recline;
     }
     if (foreL) {
-      foreL.rotation.x -= 0.48 * sit + 0.52 * recline;
-      foreL.rotation.y += 0.12 * recline;
+      foreL.rotation.x -= 0.36 * sit + 0.42 * recline;
+      foreL.rotation.y += 0.08 * recline;
     }
     if (foreR) {
-      foreR.rotation.x -= 0.48 * sit + 0.52 * recline;
-      foreR.rotation.y -= 0.12 * recline;
+      foreR.rotation.x -= 0.36 * sit + 0.42 * recline;
+      foreR.rotation.y -= 0.08 * recline;
     }
     if (handL) handL.rotation.x += 0.14 * recline;
     if (handR) handR.rotation.x += 0.14 * recline;
@@ -402,20 +402,20 @@ export function createRoamSystem(ctx) {
     const handL = bone("HandL");
     const handR = bone("HandR");
     if (armL) {
-      armL.rotation.z += 0.38 * recline + 0.28 * sit;
-      armL.rotation.x -= 0.42 * recline;
+      armL.rotation.z += 0.08 * recline + 0.06 * sit;
+      armL.rotation.x += 0.16 * recline;
     }
     if (armR) {
-      armR.rotation.z -= 0.38 * recline + 0.28 * sit;
-      armR.rotation.x -= 0.42 * recline;
+      armR.rotation.z -= 0.08 * recline + 0.06 * sit;
+      armR.rotation.x += 0.16 * recline;
     }
     if (foreL) {
-      foreL.rotation.x -= 0.58 * recline + 0.7 * sit;
-      foreL.rotation.y += 0.1 * recline;
+      foreL.rotation.x -= 0.52 * recline + 0.46 * sit;
+      foreL.rotation.y += 0.06 * recline;
     }
     if (foreR) {
-      foreR.rotation.x -= 0.58 * recline + 0.7 * sit;
-      foreR.rotation.y -= 0.1 * recline;
+      foreR.rotation.x -= 0.52 * recline + 0.46 * sit;
+      foreR.rotation.y -= 0.06 * recline;
     }
     if (handL) handL.rotation.x += 0.18 * recline;
     if (handR) handR.rotation.x += 0.18 * recline;
@@ -445,7 +445,7 @@ export function createRoamSystem(ctx) {
       return { root: modularIsland?.campfireLog, fromY: 2.0, soft: false, sink: 0.008 };
     }
     if (pose === "lounge") {
-      return { root: modularIsland?.loungeChair, fromY: 2.2, soft: true, sink: 0.092 };
+      return { root: modularIsland?.loungeChair, fromY: 2.2, soft: true, sink: 0.012 };
     }
     if (insideCabin && (pose === "sit" || pose === "lie")) {
       return {
@@ -482,13 +482,13 @@ export function createRoamSystem(ctx) {
     // Bone-to-skin offsets measured on this rig: the seat contact sits just
     // below the pelvis/thigh line, not at the dangling feet.
     let contactY = pelvis.y - 0.082;
-    if (pose === "lounge") contactY = Math.min(pelvis.y - 0.072, chest.y - 0.092);
+    if (pose === "lounge") contactY = Math.min(pelvis.y - 0.046, chest.y - 0.058);
     if (pose === "lie") contactY = Math.min(pelvis.y - 0.048, chest.y - 0.042);
 
     const surfaceY = sampleSupportY(support.root, pelvis.x, pelvis.z, support.fromY);
     if (surfaceY == null) return;
     const gap = contactY - surfaceY;
-    if (!restSettled) {
+    if (!restSettled || pose === "lounge") {
       // Lift a buried body onto the support, or close a hover gap, then keep a small contact sink.
       if (Math.abs(gap) > 0.003) boyPos.y -= gap - support.sink;
       restSettled = true;

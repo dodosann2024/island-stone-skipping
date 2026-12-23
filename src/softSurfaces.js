@@ -73,6 +73,36 @@ export function quiltPatchTexture() {
   }, 256, 256, 3.2, 4.4);
 }
 
+export function driftwoodTexture() {
+  return canvasTex((ctx, w, h) => {
+    ctx.fillStyle = "#c4925c";
+    ctx.fillRect(0, 0, w, h);
+    const boards = 6;
+    const bw = w / boards;
+    for (let i = 0; i < boards; i++) {
+      const x = i * bw;
+      ctx.fillStyle = i % 2 ? "#d0a06a" : "#b7844e";
+      ctx.fillRect(x, 0, bw - 1, h);
+      ctx.strokeStyle = "rgba(90, 52, 24, 0.35)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x + bw - 1, 0);
+      ctx.lineTo(x + bw - 1, h);
+      ctx.stroke();
+      ctx.globalAlpha = 0.2;
+      for (let g = 0; g < 7; g++) {
+        ctx.strokeStyle = g % 2 ? "#8a5732" : "#e0b888";
+        ctx.beginPath();
+        const gx = x + 3 + g * (bw / 8);
+        ctx.moveTo(gx, 0);
+        ctx.bezierCurveTo(gx + 3, h * 0.3, gx - 3, h * 0.7, gx + 1, h);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+  }, 256, 256, 1.2, 2.2);
+}
+
 function clamp(v, a, b) {
   return Math.max(a, Math.min(b, v));
 }
@@ -162,63 +192,122 @@ export function makePuffyQuilt(width, depth, thickness, segX, segZ) {
   return geo;
 }
 
-function isFabricTexel(r, g, b) {
-  const teal = g > r + 16 && b > r + 2 && g > 86 && r < 176;
-  const cream = r > 188 && g > 182 && b > 160 && Math.abs(r - g) < 30 && r - b < 52;
-  return teal || cream;
+function hideOriginalLounge(loungeRoot) {
+  loungeRoot.traverse((obj) => {
+    if (!obj.isMesh) return;
+    if (obj.userData.softSling || obj.userData.proceduralFrame) return;
+    obj.visible = false;
+    obj.userData.skipSupport = true;
+    obj.raycast = () => {};
+  });
 }
 
-function classifyFabric(mesh) {
-  const geo = mesh.geometry;
-  const pos = geo.attributes.position;
-  const uv = geo.attributes.uv;
-  const fabric = new Uint8Array(pos.count);
-  const map = mesh.material?.map;
-  const img = map?.image;
-  if (!img || !uv || !img.width) {
-    return null;
-  }
-  const canvas = document.createElement("canvas");
-  canvas.width = img.width;
-  canvas.height = img.height;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  ctx.drawImage(img, 0, 0);
-  const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-  for (let i = 0; i < pos.count; i++) {
-    const u = uv.getX(i);
-    const v = uv.getY(i);
-    const x = Math.min(canvas.width - 1, Math.max(0, Math.floor(u * canvas.width)));
-    const y = Math.min(canvas.height - 1, Math.max(0, Math.floor((1 - v) * canvas.height)));
-    const p = (y * canvas.width + x) * 4;
-    fabric[i] = isFabricTexel(data[p], data[p + 1], data[p + 2]) ? 1 : 0;
-  }
-  return fabric;
+function markFrame(mesh) {
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.userData.proceduralFrame = true;
+  mesh.userData.skipSupport = true;
+  return mesh;
 }
 
-function hideLoungeFabric(mesh) {
-  mesh.geometry = mesh.geometry.clone();
-  const geo = mesh.geometry;
-  const fabric = classifyFabric(mesh);
-  const src = geo.index ? geo.index.array : null;
-  const pos = geo.attributes.position;
-  const triCount = src ? src.length / 3 : pos.count / 3;
-  const kept = [];
-  for (let t = 0; t < triCount; t++) {
-    const a = src ? src[t * 3] : t * 3;
-    const b = src ? src[t * 3 + 1] : t * 3 + 1;
-    const c = src ? src[t * 3 + 2] : t * 3 + 2;
-    const votes = fabric ? fabric[a] + fabric[b] + fabric[c] : 0;
-    const cx = (pos.getX(a) + pos.getX(b) + pos.getX(c)) / 3;
-    const cy = (pos.getY(a) + pos.getY(b) + pos.getY(c)) / 3;
-    const cz = (pos.getZ(a) + pos.getZ(b) + pos.getZ(c)) / 3;
-    const planeY = 0.704 - 0.4365 * cz;
-    const onSling = Math.abs(cx) < 0.48 && cy > 0.28 && cy < 1.24 && Math.abs(cy - planeY) < 0.11;
-    if (votes >= 2 || onSling) continue;
-    kept.push(a, b, c);
-  }
-  geo.setIndex(kept);
-  geo.computeVertexNormals();
-  return true;
+function addLimb(group, a, b, radiusA, radiusB, mat, segs = 12) {
+  const dir = new THREE.Vector3().subVectors(b, a);
+  const len = Math.max(0.02, dir.length());
+  const mesh = markFrame(new THREE.Mesh(new THREE.CylinderGeometry(radiusB, radiusA, len, segs, 1), mat));
+  mesh.position.copy(a).add(b).multiplyScalar(0.5);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  group.add(mesh);
+  return mesh;
+}
+
+function addDowel(group, pos, mat, length = 0.078) {
+  const mesh = markFrame(new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, length, 10), mat));
+  mesh.position.copy(pos);
+  mesh.rotation.z = Math.PI / 2;
+  group.add(mesh);
+  return mesh;
+}
+
+function buildDriftwoodLoungeFrame(loungeRoot) {
+  const wood = new THREE.MeshStandardMaterial({
+    map: driftwoodTexture(),
+    color: 0xf0d2a4,
+    roughness: 0.84,
+    metalness: 0,
+  });
+  const dowelMat = new THREE.MeshStandardMaterial({
+    map: driftwoodTexture(),
+    color: 0x8a5732,
+    roughness: 0.8,
+    metalness: 0,
+  });
+  const frame = new THREE.Group();
+  frame.name = "lounge_driftwood_frame";
+
+  const railX = 0.458;
+  const headY = 1.092;
+  const footY = 0.518;
+  const headZ = -0.792;
+  const footZ = 0.772;
+  const railDrop = 0.052;
+  const headL = new THREE.Vector3(-railX, headY - railDrop, headZ);
+  const headR = new THREE.Vector3(railX, headY - railDrop, headZ);
+  const footL = new THREE.Vector3(-railX, footY - railDrop, footZ);
+  const footR = new THREE.Vector3(railX, footY - railDrop, footZ);
+  const barHeadL = new THREE.Vector3(-railX, headY, headZ);
+  const barHeadR = new THREE.Vector3(railX, headY, headZ);
+  const barFootL = new THREE.Vector3(-railX, footY, footZ);
+  const barFootR = new THREE.Vector3(railX, footY, footZ);
+
+  addLimb(frame, headL, footL, 0.03, 0.028, wood, 14);
+  addLimb(frame, headR, footR, 0.03, 0.028, wood, 14);
+  addLimb(frame, barHeadL, barHeadR, 0.03, 0.03, wood, 14);
+  addLimb(frame, barFootL, barFootR, 0.028, 0.028, wood, 14);
+  addLimb(frame, barHeadL, headL, 0.024, 0.024, wood, 10);
+  addLimb(frame, barHeadR, headR, 0.024, 0.024, wood, 10);
+  addLimb(frame, barFootL, footL, 0.022, 0.022, wood, 10);
+  addLimb(frame, barFootR, footR, 0.022, 0.022, wood, 10);
+
+  const rearFootL = new THREE.Vector3(-railX, 0.018, -0.56);
+  const rearFootR = new THREE.Vector3(railX, 0.018, -0.56);
+  const frontFootL = new THREE.Vector3(-railX, 0.018, 0.54);
+  const frontFootR = new THREE.Vector3(railX, 0.018, 0.54);
+  const rearJointL = new THREE.Vector3(-railX, 0.78, -0.42);
+  const rearJointR = new THREE.Vector3(railX, 0.78, -0.42);
+  const frontJointL = new THREE.Vector3(-railX, 0.58, 0.42);
+  const frontJointR = new THREE.Vector3(railX, 0.58, 0.42);
+
+  addLimb(frame, headL, rearFootL, 0.028, 0.026, wood);
+  addLimb(frame, headR, rearFootR, 0.028, 0.026, wood);
+  addLimb(frame, frontJointL, frontFootL, 0.026, 0.024, wood);
+  addLimb(frame, frontJointR, frontFootR, 0.026, 0.024, wood);
+  addLimb(frame, rearJointL, frontFootL, 0.024, 0.022, wood);
+  addLimb(frame, rearJointR, frontFootR, 0.024, 0.022, wood);
+  addLimb(frame, frontJointL, rearFootL, 0.024, 0.022, wood);
+  addLimb(frame, frontJointR, rearFootR, 0.024, 0.022, wood);
+
+  addLimb(frame, rearFootL, rearFootR, 0.02, 0.02, wood, 10);
+  addLimb(frame, frontFootL, frontFootR, 0.02, 0.02, wood, 10);
+  addLimb(
+    frame,
+    new THREE.Vector3(-railX, 0.34, -0.02),
+    new THREE.Vector3(railX, 0.34, -0.02),
+    0.018,
+    0.018,
+    wood,
+    10
+  );
+
+  const dowels = [
+    barHeadL, barHeadR, barFootL, barFootR,
+    rearJointL, rearJointR, frontJointL, frontJointR,
+    new THREE.Vector3(-railX, 0.4, -0.08),
+    new THREE.Vector3(railX, 0.4, -0.08),
+  ];
+  for (const p of dowels) addDowel(frame, p, dowelMat);
+
+  loungeRoot.add(frame);
+  return { frame, railX, headY, footY, headZ, footZ };
 }
 
 function ensureVertexColors(geo) {
@@ -243,15 +332,8 @@ function shadeByDepth(geo, rest, depth, maxDepth, ao = 0.42) {
 }
 
 export function createLoungeSling(loungeRoot) {
-  let woodMesh = null;
-  loungeRoot.traverse((obj) => {
-    if (obj.isMesh && obj.geometry?.attributes?.position && !obj.userData.softSling) woodMesh = obj;
-  });
-  if (!woodMesh) {
-    return { setLoad() {}, setBody() {}, update() {}, loaded: () => 0, mesh: null };
-  }
-
-  let hidden = hideLoungeFabric(woodMesh);
+  hideOriginalLounge(loungeRoot);
+  const built = buildDriftwoodLoungeFrame(loungeRoot);
   const segsX = 28;
   const segsZ = 48;
   const geo = new THREE.PlaneGeometry(1, 1, segsX, segsZ);
@@ -262,34 +344,64 @@ export function createLoungeSling(loungeRoot) {
   colors.fill(1);
   geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
 
-  const head = new THREE.Vector3(0.0, 1.075, -0.785);
-  const foot = new THREE.Vector3(0.0, 0.505, 0.768);
+  const barR = 0.03;
+  const head = new THREE.Vector3(0.0, built.headY + barR * 0.15, built.headZ);
+  const foot = new THREE.Vector3(0.0, built.footY + barR * 0.15, built.footZ);
   const along = foot.clone().sub(head);
   const length = along.length();
   along.normalize();
   const across = new THREE.Vector3(1, 0, 0);
   const normal = new THREE.Vector3().crossVectors(across, along).normalize();
   if (normal.y < 0) normal.negate();
-  const halfW = 0.405;
+  const halfW = 0.428;
 
-  function emptyPoint(u, v, out) {
+  function wrapAroundBar(u, v, out) {
+    const end = v < 0.045 ? 0 : v > 0.955 ? 1 : -1;
+    if (end < 0) return;
+    const t = end === 0 ? 1 - v / 0.045 : (v - 0.955) / 0.045;
+    const ang = t * 1.15;
+    const bar = end === 0 ? head : foot;
+    const radial = tmpW.copy(normal).multiplyScalar(Math.cos(ang) * barR);
+    const tangent = new THREE.Vector3().copy(along).multiplyScalar((end === 0 ? -1 : 1) * Math.sin(ang) * barR);
+    out.copy(bar);
+    out.x = u * halfW;
+    out.add(radial).add(tangent);
+  }
+
+  function slingPoint(u, v, amount, elapsed, hip, chest, headL, calfL, calfR, out) {
     const x = u * halfW;
-    const catenary = 0.034 * Math.sin(Math.PI * v) * (1 - 0.18 * u * u);
-    const side = 0.01 * u * u * Math.sin(Math.PI * v);
+    const span = Math.sin(Math.PI * v);
+    const acrossHold = 1 - 0.22 * u * u;
+    const hipBias = Math.exp(-((v - 0.5) * (v - 0.5)) / 0.06);
+    const empty = 0.062 * span * acrossHold;
+    let sag = empty;
+    if (amount > 0.001) {
+      const breath = Math.sin(elapsed * 1.55) * 0.0035 * amount;
+      const uCurve =
+        amount * (0.052 * span + 0.064 * hipBias + breath * hipBias) * acrossHold;
+      sag += uCurve;
+      if (hip) {
+        const hipW = gauss(x - hip.x, 0, 0.24, 1);
+        const chestW = gauss(x - chest.x, 0, 0.26, 1);
+        sag += amount * (0.018 * hipW * hipBias + 0.01 * chestW * Math.exp(-((v - 0.32) * (v - 0.32)) / 0.04));
+      }
+    }
     out.copy(head).addScaledVector(along, v * length);
     out.x += x;
-    out.addScaledVector(normal, -(catenary + side));
-    return out;
+    out.addScaledVector(normal, -sag);
+    wrapAroundBar(u, v, out);
+    return sag;
   }
 
   for (let i = 0; i < pos.count; i++) {
     const u = pos.getX(i) * 2;
     const v = pos.getY(i) + 0.5;
-    emptyPoint(u, v, tmpV);
+    const sag = slingPoint(u, v, 0, 0, null, null, null, null, null, tmpV);
     pos.setXYZ(i, tmpV.x, tmpV.y, tmpV.z);
     rest[i * 3] = tmpV.x;
     rest[i * 3 + 1] = tmpV.y;
     rest[i * 3 + 2] = tmpV.z;
+    depth[i] = sag;
   }
   geo.computeVertexNormals();
 
@@ -308,22 +420,35 @@ export function createLoungeSling(loungeRoot) {
   mesh.receiveShadow = true;
   loungeRoot.add(mesh);
 
+  const wrapMat = mat.clone();
+  wrapMat.vertexColors = false;
+  for (const bar of [head, foot]) {
+    const wrap = new THREE.Mesh(
+      new THREE.CylinderGeometry(barR + 0.008, barR + 0.008, halfW * 2.02, 16, 1, true, Math.PI * 0.15, Math.PI * 1.15),
+      wrapMat
+    );
+    wrap.rotation.z = Math.PI / 2;
+    wrap.position.copy(bar);
+    wrap.userData.softSling = true;
+    wrap.userData.skipSupport = true;
+    wrap.castShadow = true;
+    wrap.receiveShadow = true;
+    wrap.name = "lounge_canvas_wrap";
+    loungeRoot.add(wrap);
+  }
+
   const probe = mesh.clone();
   probe.geometry = geo.clone();
-  const probePos = probe.geometry.attributes.position;
-  for (let i = 0; i < probePos.count; i++) {
-    probePos.setXYZ(i, rest[i * 3], rest[i * 3 + 1], rest[i * 3 + 2]);
-  }
   probe.material = new THREE.MeshBasicMaterial({ visible: false });
   probe.visible = true;
   probe.userData.skipSupport = false;
   probe.userData.softSling = true;
   probe.name = "lounge_canvas_probe";
   loungeRoot.add(probe);
+  const probePos = probe.geometry.attributes.position;
 
   let target = 0;
   let load = 0;
-  let vel = 0;
   const body = {
     pelvis: new THREE.Vector3(),
     chest: new THREE.Vector3(),
@@ -339,10 +464,9 @@ export function createLoungeSling(loungeRoot) {
   }
 
   function apply(amount, elapsed) {
-    if (!hidden) hidden = hideLoungeFabric(woodMesh);
+    hideOriginalLounge(loungeRoot);
     loungeRoot.updateMatrixWorld(true);
     invRoot.copy(loungeRoot.matrixWorld).invert();
-    const breath = body.ready ? Math.sin(elapsed * 1.55) * 0.0045 * amount : 0;
     const hip = new THREE.Vector3();
     const chest = new THREE.Vector3();
     const headL = new THREE.Vector3();
@@ -358,33 +482,46 @@ export function createLoungeSling(loungeRoot) {
 
     for (let i = 0; i < pos.count; i++) {
       const ix = i * 3;
-      tmpV.set(rest[ix], rest[ix + 1], rest[ix + 2]);
       const u = ((i % (segsX + 1)) / segsX) * 2 - 1;
       const v = Math.floor(i / (segsX + 1)) / segsZ;
-      let sag = 0;
+      const sag = slingPoint(
+        u,
+        v,
+        amount,
+        elapsed,
+        body.ready ? hip : null,
+        body.ready ? chest : null,
+        body.ready ? headL : null,
+        body.ready ? calfL : null,
+        body.ready ? calfR : null,
+        tmpV
+      );
       if (amount > 0.001 && body.ready) {
-        const hipW = gauss(tmpV.x - hip.x, tmpV.z - hip.z, 0.22, 0.28);
-        const chestW = gauss(tmpV.x - chest.x, tmpV.z - chest.z, 0.24, 0.26);
-        const headW = gauss(tmpV.x - headL.x, tmpV.z - headL.z, 0.2, 0.2);
+        const hipW = gauss(tmpV.x - hip.x, tmpV.z - hip.z, 0.22, 0.3);
+        const chestW = gauss(tmpV.x - chest.x, tmpV.z - chest.z, 0.24, 0.28);
         const calfW = Math.max(
-          gauss(tmpV.x - calfL.x, tmpV.z - calfL.z, 0.16, 0.2),
-          gauss(tmpV.x - calfR.x, tmpV.z - calfR.z, 0.16, 0.2)
+          gauss(tmpV.x - calfL.x, tmpV.z - calfL.z, 0.16, 0.22),
+          gauss(tmpV.x - calfR.x, tmpV.z - calfR.z, 0.16, 0.22)
         );
-        sag =
-          amount *
-          (0.118 * hipW + 0.066 * chestW + 0.04 * headW + 0.036 * calfW + breath * (chestW + hipW));
-        const pull = amount * 0.026 * hipW * Math.abs(u);
-        tmpV.x -= Math.sign(u || 1) * pull;
+        const pocket = amount * (0.016 * hipW + 0.012 * chestW + 0.01 * calfW);
+        tmpV.addScaledVector(normal, -pocket);
+        depth[i] = sag + pocket;
+      } else {
+        depth[i] = sag;
       }
-      tmpV.addScaledVector(normal, -sag);
       pos.array[ix] = tmpV.x;
       pos.array[ix + 1] = tmpV.y;
       pos.array[ix + 2] = tmpV.z;
-      depth[i] = sag + 0.034 * Math.sin(Math.PI * v);
+      probePos.array[ix] = tmpV.x;
+      probePos.array[ix + 1] = tmpV.y;
+      probePos.array[ix + 2] = tmpV.z;
     }
     pos.needsUpdate = true;
+    probePos.needsUpdate = true;
     geo.computeVertexNormals();
-    shadeByDepth(geo, rest, depth, 0.14, 0.5);
+    probe.geometry.computeVertexNormals();
+    probe.geometry.computeBoundingSphere();
+    shadeByDepth(geo, rest, depth, 0.18, 0.74);
   }
 
   return {
@@ -405,15 +542,9 @@ export function createLoungeSling(loungeRoot) {
       body.ready = true;
     },
     update(dt, elapsed = 0) {
-      const stiff = target > load ? 38 : 26;
-      const damp = target > load ? 9.5 : 7.2;
-      vel += (target - load) * stiff * dt;
-      vel *= Math.exp(-damp * dt);
-      load = clamp(load + vel * dt, 0, 1.04);
-      if (Math.abs(target - load) < 0.002 && Math.abs(vel) < 0.01) {
-        load = target;
-        vel = 0;
-      }
+      const rate = target > load ? 8.2 : 6.0;
+      load = clamp(load + (target - load) * (1 - Math.exp(-rate * dt)), 0, 1);
+      if (Math.abs(target - load) < 0.002) load = target;
       apply(load, elapsed);
     },
     loaded: () => load,
@@ -527,7 +658,7 @@ export function createBedSoftBodies() {
           const bowl = gauss(x - hx, z - hz, 0.17, 0.15);
           const ring = gauss(x - hx, z - hz, 0.3, 0.24) * (1 - bowl);
           const top = y > 0.01 ? 1 : 0.25;
-          d = amount * 0.062 * bowl * top;
+          d = amount * 0.078 * bowl * top;
           y -= d;
           y += amount * 0.026 * ring * top;
           const outward = ring * amount * 0.022;
@@ -548,9 +679,9 @@ export function createBedSoftBodies() {
             gauss(x, z - 0.42, 0.18, 0.2)
           );
           const top = y > -0.01 ? 1 : 0.2;
-          const hipD = kind === "quilt" ? 0.086 : 0.07;
-          const chestD = kind === "quilt" ? 0.052 : 0.046;
-          const calfD = kind === "quilt" ? 0.036 : 0.03;
+          const hipD = kind === "quilt" ? 0.104 : 0.082;
+          const chestD = kind === "quilt" ? 0.064 : 0.054;
+          const calfD = kind === "quilt" ? 0.044 : 0.036;
           d = amount * top * (hipD * hipW + chestD * chestW + calfD * calfW + breath * chestW);
           y -= d;
           const ridge = amount * top * 0.016 * gauss(x - pelvis.x, z - pelvis.z, 0.34, 0.38) * (1 - hipW);
@@ -564,7 +695,7 @@ export function createBedSoftBodies() {
     }
     pos.needsUpdate = true;
     mesh.geometry.computeVertexNormals();
-    shadeByDepth(mesh.geometry, rest, depth, kind === "pillow" ? 0.06 : 0.08, 0.58);
+    shadeByDepth(mesh.geometry, rest, depth, kind === "pillow" ? 0.07 : 0.09, 0.76);
   }
 
   return {
