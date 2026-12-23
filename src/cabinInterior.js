@@ -140,6 +140,7 @@ export function createCabinInterior(scene) {
     new THREE.BoxGeometry(6.4, 0.12, 5.4),
     new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.86 })
   );
+  floor.name = "cabin_floor";
   floor.receiveShadow = true;
   group.add(floor);
 
@@ -287,6 +288,7 @@ export function createCabinInterior(scene) {
   // Bed
   const bed = new THREE.Group();
   const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.26, 2.4), woodMat);
+  bedFrame.name = "cabin_bed_frame";
   bedFrame.position.y = 0.22;
   bed.add(bedFrame);
   const bedding = createBedSoftBodies();
@@ -303,6 +305,7 @@ export function createCabinInterior(scene) {
 
   // Table setting
   const table = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.08, 0.82), woodMat);
+  table.name = "cabin_table";
   table.position.set(1.35, 0.78, 0.18);
   group.add(table);
   for (const [x, z] of [[0.88, -0.10], [1.82, -0.10], [0.88, 0.46], [1.82, 0.46]]) {
@@ -359,10 +362,13 @@ export function createCabinInterior(scene) {
 
   // Chair
   const chair = new THREE.Group();
+  chair.name = "cabin_chair";
   const seat = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.07, 0.5), woodMat);
+  seat.name = "cabin_chair_seat";
   seat.position.y = 0.46;
   chair.add(seat);
   const chairBack = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.07), trimMat);
+  chairBack.name = "cabin_chair_back";
   chairBack.position.set(0, 0.74, -0.22);
   chair.add(chairBack);
   for (const [x, z] of [[-0.18, -0.18], [0.18, -0.18], [-0.18, 0.18], [0.18, 0.18]]) {

@@ -16,6 +16,10 @@ import { GameAudio } from "./audio.js";
 import { buildWalkMap } from "./walkmap.js";
 import { createCabinInterior } from "./cabinInterior.js";
 import { createRoamSystem } from "./roam.js";
+import { createBodyProxies } from "./physics/bodyProxies.js";
+import { createContactWorld } from "./physics/contactWorld.js";
+import { auditBoyArmature } from "./physics/boneAudit.js";
+import { createJointHarness } from "./physics/jointHarness.js";
 
 // --- Exact Pier Standing Coordinates on the 26m Modular Island Pier ---
 const PIER_SPOT = MODULAR_PIER_SPOT.clone();
@@ -175,6 +179,11 @@ let roam = null;
 let cabinInterior = null;
 let walkMap = null;
 let roamMode = false;
+let bodyProxies = null;
+let contactWorld = null;
+let boneAudit = null;
+let jointHarness = null;
+let physicsHud = null;
 
 let gameState = "idle"; // idle | charging | throwing | watching | celebrating
 let aimYaw = 0.0;
@@ -837,6 +846,25 @@ async function initAssets() {
       onPoseChange() {},
     });
 
+    bodyProxies = createBodyProxies(boyScene, scene);
+    boneAudit = auditBoyArmature(boyScene);
+    jointHarness = createJointHarness({
+      getBones: () => bones,
+      getBoy: () => boyRoot,
+      getMixer: () => mixer,
+      bodyProxies,
+    });
+    contactWorld = createContactWorld({
+      walkMap,
+      modularIsland,
+      cabinInterior,
+      getRoamState: () => (roam ? roam.getState() : { pose: "stand", insideCabin: false }),
+    });
+    contactWorld.onContactShadowChange((on) => {
+      roam?.setContactShadowsEnabled(on);
+    });
+    installPhysicsDebug();
+
     interactPill.addEventListener("click", () => {
       if (!roam) return;
       const st = roam.getState();
@@ -1257,6 +1285,25 @@ function animate() {
     applyPowerScaledPose(elapsed);
   }
 
+  if (boyRoot && bodyProxies && contactWorld) {
+    boyRoot.updateMatrixWorld(true);
+    const proxies = bodyProxies.update();
+    const push = contactWorld.step(dt, {
+      proxies,
+      locomoting: Boolean(roamMode && roam?.isLocomoting()),
+      insideCabin: Boolean(roam?.getState().insideCabin),
+    });
+    if (push.hits && (Math.abs(push.x) > 1e-5 || Math.abs(push.z) > 1e-5)) {
+      roam.applyWorldPush(push.x, push.z);
+      boyRoot.updateMatrixWorld(true);
+      bodyProxies.update();
+    }
+    if (bodyProxies.isShowing() && (refreshPhysicsHud._t || 0) + 180 < performance.now()) {
+      refreshPhysicsHud._t = performance.now();
+      refreshPhysicsHud();
+    }
+  }
+
   // Synced Throw release timing (adapts to power-scaled throwTimeScale!)
   if (gameState === "throwing" && pendingThrow) {
     pendingThrow.timer += dt;
@@ -1426,3 +1473,144 @@ window.__GAME__ = {
   roamWalkTo: (x, z) => roam && roam.debugWalkTo(x, z),
   roamFollowCam: (on) => roam && roam.debugFollowCam(on),
 };
+
+function formatContactTable(report) {
+  const lines = [
+    "part        gap_mm   state         surface",
+    "----------------------------------------------",
+  ];
+  for (const row of report.parts) {
+    const gap = row.signedGapMm == null ? "   n/a" : row.signedGapMm.toFixed(1).padStart(7);
+    lines.push(
+      `${row.part.padEnd(10)} ${gap}  ${String(row.state).padEnd(12)} ${row.surfaceId || "-"}`
+    );
+  }
+  return lines.join("\n");
+}
+
+function ensurePhysicsHud() {
+  if (physicsHud) return physicsHud;
+  physicsHud = document.createElement("pre");
+  physicsHud.id = "physics-contact-hud";
+  physicsHud.setAttribute("aria-hidden", "true");
+  document.body.appendChild(physicsHud);
+  return physicsHud;
+}
+
+function refreshPhysicsHud() {
+  if (!bodyProxies?.isShowing()) {
+    if (physicsHud) physicsHud.hidden = true;
+    return;
+  }
+  const hud = ensurePhysicsHud();
+  hud.hidden = false;
+  const report = window.__physicsDebug.getContactReport();
+  hud.textContent = `Phase 1 contact  shadows=${report.contactShadows ? "on" : "off"}\n${formatContactTable(report)}`;
+}
+
+function installPhysicsDebug() {
+  ensurePhysicsHud().hidden = true;
+  window.__physicsDebug = {
+    getContactReport() {
+      if (!bodyProxies || !contactWorld) return null;
+      bodyProxies.update();
+      const proxies = bodyProxies.getSnapshot();
+      const parts = contactWorld.evaluateBodyContacts(proxies);
+      const skinned = bodyProxies.measureSkinnedBottoms();
+      const ids = contactWorld.defaultSurfaceIds();
+      const skinnedParts = {};
+      for (const [part, sample] of Object.entries(skinned)) {
+        if (!sample.n) continue;
+        const support = contactWorld.querySupportAt(sample.x, sample.z, sample.y + 1.6, ids);
+        const gapMm = support ? (sample.y - support.y) * 1000 : null;
+        skinnedParts[part] = {
+          bottomY: sample.y,
+          surfaceY: support?.y ?? null,
+          signedGapMm: gapMm,
+          surfaceId: support?.surfaceId ?? null,
+          state: gapMm == null ? "floating" : gapMm > 8 ? "floating" : gapMm < -8 ? "penetrating" : "contact",
+        };
+      }
+      return {
+        pose: roam ? roam.getState() : null,
+        surfaces: ids,
+        contactShadows: contactWorld.getContactShadows(),
+        showProxies: bodyProxies.isShowing(),
+        calibration: bodyProxies.calibration,
+        parts,
+        skinned: skinnedParts,
+        feet: contactWorld.queryFootContacts(proxies),
+        soles: contactWorld.querySoleContacts(bodyProxies.getSoleAnchors()),
+        stairs: roam && !roam.getState().insideCabin
+          ? contactWorld.detectStairs(roam.getState().boy[0], roam.getState().boy[2])
+          : null,
+        physics: contactWorld.getLastStep(),
+      };
+    },
+    setShowProxies(on) {
+      bodyProxies?.setShowProxies(on);
+      if (on) {
+        bodyProxies.update();
+        refreshPhysicsHud();
+      } else if (physicsHud) {
+        physicsHud.hidden = true;
+      }
+    },
+    setContactShadows(on) {
+      contactWorld?.setContactShadows(on);
+    },
+    querySupportAt(x, z, refY, filter) {
+      return contactWorld?.querySupportAt(x, z, refY, filter) || null;
+    },
+    getProxies() {
+      return bodyProxies?.getSnapshot() || null;
+    },
+    listSurfaces() {
+      return contactWorld?.listSurfaceIds() || [];
+    },
+    getFootContacts() {
+      if (!bodyProxies || !contactWorld) return null;
+      return contactWorld.queryFootContacts(bodyProxies.update());
+    },
+    detectStairs(x, z) {
+      return contactWorld?.detectStairs(x, z) || null;
+    },
+    getBoneAudit() {
+      return boneAudit;
+    },
+    getSoleAnchors() {
+      return bodyProxies?.getSoleAnchors() || null;
+    },
+    getSoleContacts() {
+      if (!bodyProxies || !contactWorld) return null;
+      bodyProxies.update();
+      return contactWorld.querySoleContacts(bodyProxies.getSoleAnchors());
+    },
+    runJointCapabilityTests() {
+      return jointHarness?.runCapabilityTests() || null;
+    },
+    measureCurrentPose(label) {
+      return jointHarness?.measureCurrentPose(label) || null;
+    },
+    getSeatedContactReport() {
+      const report = window.__physicsDebug.getContactReport();
+      const pose = jointHarness?.measureCurrentPose("seated");
+      const seatIds = report?.pose?.insideCabin ? ["cabin_chair"] : ["bench"];
+      const boy = report?.pose?.boy || [0, 0, 0];
+      const seat = contactWorld?.sampleSeat(boy[0], boy[2], seatIds[0]);
+      return {
+        seatHeightM: seat?.y ?? null,
+        seatSurface: seat?.surfaceId ?? null,
+        pelvis: report.parts.find((p) => p.part === "pelvis"),
+        thighL: report.parts.find((p) => p.part === "thighL"),
+        thighR: report.parts.find((p) => p.part === "thighR"),
+        calfL: report.parts.find((p) => p.part === "calfL"),
+        calfR: report.parts.find((p) => p.part === "calfR"),
+        footL: report.feet?.footL,
+        footR: report.feet?.footR,
+        soles: report.soles,
+        pose,
+      };
+    },
+  };
+}
