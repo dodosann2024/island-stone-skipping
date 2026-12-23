@@ -72,27 +72,27 @@ export function createRoamSystem(ctx) {
       id: "campfire",
       label: "坐在篝火旁",
       hint: "在横木上坐下暖手",
-      pos: new THREE.Vector3(-6.05, 0.58, 5.78),
+      pos: new THREE.Vector3(-5.84, 0.52, 5.91),
       approach: new THREE.Vector3(-5.35, 0.22, 6.35),
       radius: 2.15,
-      yaw: Math.atan2(-4.2 - -6.05, 7.0 - 5.78),
+      yaw: Math.atan2(-4.2 - -5.92, 7.0 - 5.94),
       kind: "sitWarm",
     },
     {
       id: "lounge",
       label: "躺上躺椅",
       hint: "躺着看海",
-      pos: new THREE.Vector3(5.4, 0.42, 6.9),
+      pos: new THREE.Vector3(5.42, 0.50, 6.78),
       approach: new THREE.Vector3(5.85, 0.22, 7.55),
       radius: 1.85,
-      yaw: -0.28 + Math.PI,
+      yaw: -0.28,
       kind: "lounge",
     },
     {
       id: "bench",
       label: "坐上木长椅",
       hint: "望向栈桥与潟湖",
-      pos: new THREE.Vector3(2.75, 0.64, 7.42),
+      pos: new THREE.Vector3(2.71, 0.64, 7.80),
       approach: new THREE.Vector3(2.75, 0.22, 8.25),
       radius: 1.85,
       yaw: -0.18,
@@ -140,6 +140,16 @@ export function createRoamSystem(ctx) {
       radius: 1.6,
       yaw: 0.2,
       kind: "bed",
+    },
+    {
+      id: "chair",
+      label: "坐在木椅上",
+      hint: "在桌边歇一会儿",
+      pos: cabinInterior.spots.chair.clone(),
+      approach: cabinInterior.spots.chair.clone(),
+      radius: 1.35,
+      yaw: Math.PI,
+      kind: "chair",
     },
     {
       id: "exitCabin",
@@ -209,19 +219,25 @@ export function createRoamSystem(ctx) {
     if (spine) spine.rotation.y += Math.sin(elapsed * 8.2) * 0.05 * speed01;
   }
 
-  function applySitPose(warm, elapsed) {
+  function applySitPose(warm, elapsed, drop = 0.16, thigh = 1.42, shin = -1.22) {
     const pelvis = bone("Pelvis");
-    if (pelvis) pelvis.position.y -= 0.20;
+    if (pelvis) pelvis.position.y -= drop;
     const thighL = bone("ThighL");
     const thighR = bone("ThighR");
     const shinL = bone("ShinL");
     const shinR = bone("ShinR");
-    if (thighL) thighL.rotation.x -= 1.22;
-    if (thighR) thighR.rotation.x -= 1.22;
-    if (shinL) shinL.rotation.x += 1.32;
-    if (shinR) shinR.rotation.x += 1.32;
+    const footL = bone("FootL");
+    const footR = bone("FootR");
+    // Thighs forward over the seat edge. Negative shin.x drops the calves;
+    // positive shin.x folded the feet up onto the seat.
+    if (thighL) thighL.rotation.x -= thigh;
+    if (thighR) thighR.rotation.x -= thigh;
+    if (shinL) shinL.rotation.x += shin;
+    if (shinR) shinR.rotation.x += shin;
+    if (footL) footL.rotation.x += 0.42;
+    if (footR) footR.rotation.x += 0.42;
     const spine = bone("Spine");
-    if (spine) spine.rotation.x += 0.10;
+    if (spine) spine.rotation.x += warm ? 0.04 : -0.10;
     if (warm) {
       const sway = Math.sin(elapsed * 2.1) * 0.08;
       const armL = bone("UpperArmL");
@@ -251,7 +267,7 @@ export function createRoamSystem(ctx) {
   function applyLoungePose(elapsed) {
     const pelvis = bone("Pelvis");
     if (pelvis) {
-      pelvis.position.y -= 0.10;
+      pelvis.position.y -= 0.02;
       pelvis.rotation.x -= 0.92;
     }
     const spine = bone("Spine");
@@ -262,10 +278,11 @@ export function createRoamSystem(ctx) {
     const thighR = bone("ThighR");
     const shinL = bone("ShinL");
     const shinR = bone("ShinR");
+    // Legs follow the seat: thighs nearly along the fabric, calves relaxed
     if (thighL) thighL.rotation.x -= 0.22;
     if (thighR) thighR.rotation.x -= 0.22;
-    if (shinL) shinL.rotation.x += 0.18;
-    if (shinR) shinR.rotation.x += 0.18;
+    if (shinL) shinL.rotation.x -= 0.18;
+    if (shinR) shinR.rotation.x -= 0.18;
     const armL = bone("UpperArmL");
     const armR = bone("UpperArmR");
     if (armL) {
@@ -286,9 +303,29 @@ export function createRoamSystem(ctx) {
   }
 
   function applyLiePose(elapsed) {
-    applyLoungePose(elapsed);
     const pelvis = bone("Pelvis");
-    if (pelvis) pelvis.rotateX(-0.25);
+    if (pelvis) {
+      pelvis.position.y -= 0.02;
+      pelvis.rotation.x -= 1.42;
+    }
+    const spine = bone("Spine");
+    const chest = bone("Chest");
+    if (spine) spine.rotation.x -= 0.08;
+    if (chest) chest.rotation.x -= 0.04;
+    const thighL = bone("ThighL");
+    const thighR = bone("ThighR");
+    const shinL = bone("ShinL");
+    const shinR = bone("ShinR");
+    if (thighL) thighL.rotation.x -= 0.04;
+    if (thighR) thighR.rotation.x -= 0.04;
+    if (shinL) shinL.rotation.x += 0.04;
+    if (shinR) shinR.rotation.x += 0.04;
+    const armL = bone("UpperArmL");
+    const armR = bone("UpperArmR");
+    if (armL) armL.rotation.z += 0.28;
+    if (armR) armR.rotation.z -= 0.28;
+    const head = bone("Head");
+    if (head) head.rotation.y += Math.sin(elapsed * 0.6) * 0.04;
   }
 
   function blocked(x, z, y) {
@@ -371,6 +408,8 @@ export function createRoamSystem(ctx) {
     facility = null;
     lookout = false;
     exitingPose = false;
+    const boyStand = getBoy();
+    if (boyStand) boyStand.rotation.x = 0;
     const mixer = getMixer();
     if (mixer) {
       playClip("Idle", 0.2, THREE.LoopRepeat, false, 1.0, 1.0);
@@ -390,12 +429,12 @@ export function createRoamSystem(ctx) {
     boy.rotation.y = yaw;
     camera.position.set(
       CABIN_INTERIOR_ORIGIN.x + 1.55,
-      CABIN_INTERIOR_ORIGIN.y + 1.85,
-      CABIN_INTERIOR_ORIGIN.z + 2.05
+      CABIN_INTERIOR_ORIGIN.y + 2.05,
+      CABIN_INTERIOR_ORIGIN.z + 2.35
     );
     controls.target.set(
-      CABIN_INTERIOR_ORIGIN.x - 0.35,
-      CABIN_INTERIOR_ORIGIN.y + 0.95,
+      CABIN_INTERIOR_ORIGIN.x - 0.2,
+      CABIN_INTERIOR_ORIGIN.y + 1.0,
       CABIN_INTERIOR_ORIGIN.z - 0.35
     );
     controls.update();
@@ -429,8 +468,11 @@ export function createRoamSystem(ctx) {
       return true;
     }
     if (pose !== "stand" && pose !== "walk" && pose !== "cabin") {
-      standUp();
-      return true;
+      // Bed rest toggles between lying and sitting instead of only standing up.
+      if (!(f.kind === "bed" && facility && facility.id === "bed")) {
+        standUp();
+        return true;
+      }
     }
     if (f.kind === "cabin") {
       ctx.fadeThen && ctx.fadeThen(() => enterCabin());
@@ -470,22 +512,28 @@ export function createRoamSystem(ctx) {
       yaw = f.yaw;
     } else if (f.kind === "lounge") {
       pose = "lounge";
-      boyPos.set(f.pos.x, groundY(f.pos.x, f.pos.z) + 0.22, f.pos.z);
+      boyPos.set(f.pos.x, f.pos.y, f.pos.z);
       yaw = f.yaw;
     } else if (f.kind === "bed") {
       pose = pose === "lie" ? "sit" : "lie";
       if (pose === "lie") {
         boyPos.copy(cabinInterior.spots.bedLie);
-        boyPos.y = CABIN_INTERIOR_ORIGIN.y + 0.50;
-        yaw = Math.PI * 0.5;
+        boyPos.y = CABIN_INTERIOR_ORIGIN.y + 0.34;
+        yaw = Math.PI;
       } else {
         boyPos.copy(cabinInterior.spots.bedSit);
-        boyPos.y = CABIN_INTERIOR_ORIGIN.y + 0.08;
-        yaw = 0.4;
+        boyPos.y = CABIN_INTERIOR_ORIGIN.y + 0.46;
+        yaw = 0.05;
       }
+    } else if (f.kind === "chair") {
+      pose = "sit";
+      boyPos.copy(cabinInterior.spots.chair);
+      boyPos.y = CABIN_INTERIOR_ORIGIN.y + 0.40;
+      yaw = Math.PI;
     }
     boy.position.copy(boyPos);
     boy.rotation.y = yaw;
+    boy.rotation.x = 0;
     audio.playUiChime();
     ctx.onPoseChange && ctx.onPoseChange(pose, f);
     return true;
@@ -717,12 +765,13 @@ export function createRoamSystem(ctx) {
 
     boy.position.copy(boyPos);
     boy.rotation.y = yaw;
+    boy.rotation.x = 0;
 
     // camera follow
     if (followCam && !lookout) {
       if (insideCabin) {
-        tgtGoal.set(CABIN_INTERIOR_ORIGIN.x - 0.35, CABIN_INTERIOR_ORIGIN.y + 0.95, CABIN_INTERIOR_ORIGIN.z - 0.35);
-        camGoal.set(CABIN_INTERIOR_ORIGIN.x + 1.55, CABIN_INTERIOR_ORIGIN.y + 1.85, CABIN_INTERIOR_ORIGIN.z + 2.05);
+        tgtGoal.set(CABIN_INTERIOR_ORIGIN.x - 0.2, CABIN_INTERIOR_ORIGIN.y + 1.0, CABIN_INTERIOR_ORIGIN.z - 0.35);
+        camGoal.set(CABIN_INTERIOR_ORIGIN.x + 1.55, CABIN_INTERIOR_ORIGIN.y + 2.05, CABIN_INTERIOR_ORIGIN.z + 2.35);
         controls.target.lerp(tgtGoal, Math.min(1, dt * 3.2));
         camera.position.lerp(camGoal, Math.min(1, dt * 2.4));
       } else if (resting) {
@@ -777,11 +826,11 @@ export function createRoamSystem(ctx) {
       return true;
     }
     if (pose === "sit") {
-      applySitPose(false, elapsed);
+      applySitPose(false, elapsed, insideCabin ? 0.10 : 0.12, 1.42, -1.22);
       return true;
     }
     if (pose === "warm") {
-      applySitPose(true, elapsed);
+      applySitPose(true, elapsed, 0.12, 1.38, -1.18);
       return true;
     }
     if (pose === "lounge") {
