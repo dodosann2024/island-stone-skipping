@@ -112,7 +112,7 @@ export function createRoamSystem(ctx) {
       id: "bench",
       label: "坐上木长椅",
       hint: "望向栈桥与潟湖",
-      pos: new THREE.Vector3(2.70, 0.632, 7.78),
+      pos: new THREE.Vector3(2.676, 0.632, 7.912),
       approach: new THREE.Vector3(2.75, 0.22, 8.25),
       radius: 1.85,
       yaw: -0.18,
@@ -303,10 +303,15 @@ export function createRoamSystem(ctx) {
     const thighR = bone("ThighR");
     const shinL = bone("ShinL");
     const shinR = bone("ShinR");
-    if (thighL) thighL.rotation.x -= 0.18 * blend;
-    if (thighR) thighR.rotation.x -= 0.18 * blend;
-    if (shinL) shinL.rotation.x -= 0.10 * blend;
-    if (shinR) shinR.rotation.x -= 0.10 * blend;
+    if (thighL) thighL.rotation.x -= 0.52 * blend;
+    if (thighR) thighR.rotation.x -= 0.52 * blend;
+    // Keep the calves and sandals on top of the sling instead of dropping through it.
+    if (shinL) shinL.rotation.x += 0.34 * blend;
+    if (shinR) shinR.rotation.x += 0.34 * blend;
+    const footL = bone("FootL");
+    const footR = bone("FootR");
+    if (footL) footL.rotation.x += 0.58 * blend;
+    if (footR) footR.rotation.x += 0.58 * blend;
     const armL = bone("UpperArmL");
     const armR = bone("UpperArmR");
     if (armL) {
@@ -431,8 +436,8 @@ export function createRoamSystem(ctx) {
       loungeDeformer.setAnchors([
         { x: pelvis.x, z: pelvis.z, r: 0.32, w: 0.085 },
         { x: chest.x, z: chest.z, r: 0.30, w: 0.072 },
-        { x: footL.x, z: footL.z, r: 0.20, w: 0.040 },
-        { x: footR.x, z: footR.z, r: 0.20, w: 0.040 },
+        { x: footL.x, z: footL.z, r: 0.16, w: 0.008 },
+        { x: footR.x, z: footR.z, r: 0.16, w: 0.008 },
       ]);
     }
   }
@@ -477,7 +482,7 @@ export function createRoamSystem(ctx) {
       if (Math.abs(lx) > 2.78 || lz < -2.28 || lz > 2.28) return true;
       // bed / table / shelf / chair, padded by the boy radius
       if (lx < -0.72 && lx > -2.92 && lz < 0.58 && lz > -2.22) return true;
-      if (lx > 0.58 && lx < 2.18 && lz > -0.28 && lz < 0.98) return true;
+      if (lx > 0.58 && lx < 2.18 && lz > -0.38 && lz < 0.88) return true;
       if (lx > 1.02 && lx < 1.68 && lz > 0.72 && lz < 1.42) return true;
       if (lx > 1.95 && lz < -1.42) return true;
       return false;
@@ -696,7 +701,7 @@ export function createRoamSystem(ctx) {
       pose = pose === "lie" ? "sit" : "lie";
       if (pose === "lie") {
         restTo.copy(cabinInterior.spots.bedLie);
-        restTo.y = CABIN_INTERIOR_ORIGIN.y + 0.074;
+        restTo.y = CABIN_INTERIOR_ORIGIN.y + 0.118;
         targetYaw = 0;
       } else {
         restTo.copy(cabinInterior.spots.bedSit);
