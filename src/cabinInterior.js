@@ -308,34 +308,39 @@ export function createCabinInterior(scene) {
     new THREE.MeshStandardMaterial({ color: 0xf4ecdc, roughness: 0.92 })
   );
   mattress.position.y = 0.42;
+  mattress.name = "bed_mattress";
   bed.add(mattress);
   const quilt = new THREE.Mesh(
     new THREE.BoxGeometry(1.72, 0.07, 1.5),
     new THREE.MeshStandardMaterial({ map: quiltTexture(), roughness: 0.9 })
   );
   quilt.position.set(0, 0.53, 0.28);
+  quilt.name = "bed_quilt";
   bed.add(quilt);
   const blanket = new THREE.Mesh(
     new THREE.BoxGeometry(0.7, 0.08, 0.42),
     new THREE.MeshStandardMaterial({ color: 0xf3e2c4, roughness: 0.92 })
   );
   blanket.position.set(0.42, 0.58, 0.72);
+  blanket.name = "bed_blanket";
   bed.add(blanket);
   const pillowMat = new THREE.MeshStandardMaterial({ color: 0xfff7ea, roughness: 0.9 });
   const pillowA = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.14, 0.36), pillowMat);
   pillowA.position.set(-0.28, 0.54, -0.82);
+  pillowA.name = "bed_pillow_a";
   bed.add(pillowA);
   const pillowB = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.13, 0.34), pillowMat);
   pillowB.position.set(0.32, 0.53, -0.8);
+  pillowB.name = "bed_pillow_b";
   bed.add(pillowB);
   bed.position.set(-1.85, 0, -0.85);
   group.add(bed);
 
   // Table setting
   const table = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.08, 0.82), woodMat);
-  table.position.set(1.35, 0.78, 0.28);
+  table.position.set(1.35, 0.78, 0.18);
   group.add(table);
-  for (const [x, z] of [[0.88, 0.0], [1.82, 0.0], [0.88, 0.56], [1.82, 0.56]]) {
+  for (const [x, z] of [[0.88, -0.10], [1.82, -0.10], [0.88, 0.46], [1.82, 0.46]]) {
     const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.74, 0.08), trimMat);
     leg.position.set(x, 0.37, z);
     group.add(leg);
@@ -344,7 +349,7 @@ export function createCabinInterior(scene) {
     new THREE.CylinderGeometry(0.07, 0.055, 0.12, 14),
     new THREE.MeshStandardMaterial({ color: 0xf7f1e6, roughness: 0.35 })
   );
-  cup.position.set(1.12, 0.88, 0.22);
+  cup.position.set(1.12, 0.88, 0.12);
   group.add(cup);
   const steamBits = [];
   for (let i = 0; i < 3; i++) {
@@ -352,7 +357,7 @@ export function createCabinInterior(scene) {
       new THREE.SphereGeometry(0.035, 8, 6),
       new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.28, depthWrite: false })
     );
-    wisp.position.set(1.12, 1.0 + i * 0.06, 0.22);
+    wisp.position.set(1.12, 1.0 + i * 0.06, 0.12);
     group.add(wisp);
     steamBits.push(wisp);
   }
@@ -360,12 +365,12 @@ export function createCabinInterior(scene) {
     new THREE.BoxGeometry(0.28, 0.02, 0.36),
     new THREE.MeshStandardMaterial({ color: 0xf3ead2, roughness: 0.85 })
   );
-  notebook.position.set(1.52, 0.83, 0.34);
+  notebook.position.set(1.52, 0.83, 0.24);
   notebook.rotation.y = 0.3;
   group.add(notebook);
 
   const lantern = new THREE.PointLight(0xffc078, 2.2, 7.2, 1.55);
-  lantern.position.set(1.7, 1.2, 0.12);
+  lantern.position.set(1.7, 1.2, 0.02);
   group.add(lantern);
   const lanternGlass = new THREE.Mesh(
     new THREE.CylinderGeometry(0.08, 0.09, 0.2, 12),
@@ -378,13 +383,13 @@ export function createCabinInterior(scene) {
       opacity: 0.85,
     })
   );
-  lanternGlass.position.set(1.7, 0.96, 0.12);
+  lanternGlass.position.set(1.7, 0.96, 0.02);
   group.add(lanternGlass);
   const lanternCap = new THREE.Mesh(
     new THREE.CylinderGeometry(0.1, 0.1, 0.04, 10),
     new THREE.MeshStandardMaterial({ color: 0xc9a25a, metalness: 0.6, roughness: 0.3 })
   );
-  lanternCap.position.set(1.7, 1.08, 0.12);
+  lanternCap.position.set(1.7, 1.08, 0.02);
   group.add(lanternCap);
 
   // Chair
@@ -521,17 +526,49 @@ export function createCabinInterior(scene) {
 
   const spots = {
     bedSit: new THREE.Vector3(-1.85, 0.08, 0.18).add(CABIN_INTERIOR_ORIGIN),
-    bedLie: new THREE.Vector3(-1.85, 0.198, -0.96).add(CABIN_INTERIOR_ORIGIN),
-    chair: new THREE.Vector3(1.35, 0.08, 1.02).add(CABIN_INTERIOR_ORIGIN),
+    bedLie: new THREE.Vector3(-1.85, 0.118, -0.96).add(CABIN_INTERIOR_ORIGIN),
+    chair: new THREE.Vector3(1.35, 0.08, 0.93).add(CABIN_INTERIOR_ORIGIN),
     stand: new THREE.Vector3(0.0, 0.06, 1.45).add(CABIN_INTERIOR_ORIGIN),
     door: new THREE.Vector3(0.0, 0.06, 2.05).add(CABIN_INTERIOR_ORIGIN),
   };
+
+  const softRest = {
+    mattress: { y: mattress.position.y, sy: 1 },
+    quilt: { y: quilt.position.y, sy: 1 },
+    blanket: { y: blanket.position.y, sy: 1 },
+    pillowA: { y: pillowA.position.y, sy: 1 },
+    pillowB: { y: pillowB.position.y, sy: 1 },
+  };
+  let bedLoad = 0;
+  let bedLoadTarget = 0;
+
+  function applyBedLoad(amount) {
+    const a = THREE.MathUtils.clamp(amount, 0, 1);
+    mattress.scale.y = 1 - 0.16 * a;
+    mattress.position.y = softRest.mattress.y - 0.012 * a;
+    quilt.scale.y = 1 - 0.46 * a;
+    quilt.position.y = softRest.quilt.y - 0.024 * a;
+    blanket.scale.y = 1 - 0.22 * a;
+    blanket.position.y = softRest.blanket.y - 0.012 * a;
+    pillowA.scale.y = 1 - 0.42 * a;
+    pillowA.position.y = softRest.pillowA.y - 0.028 * a;
+    pillowB.scale.y = 1 - 0.36 * a;
+    pillowB.position.y = softRest.pillowB.y - 0.024 * a;
+  }
 
   return {
     group,
     spots,
     origin: CABIN_INTERIOR_ORIGIN,
+    setBedLoad(on) {
+      bedLoadTarget = on ? 1 : 0;
+    },
+    getBedLoad: () => bedLoad,
+    supportRoot: group,
     update(elapsed) {
+      bedLoad = THREE.MathUtils.lerp(bedLoad, bedLoadTarget, 0.12);
+      if (Math.abs(bedLoad - bedLoadTarget) < 0.01) bedLoad = bedLoadTarget;
+      applyBedLoad(bedLoad);
       steamBits.forEach((wisp, i) => {
         const t = (elapsed * 0.45 + i * 0.33) % 1;
         wisp.position.y = 0.98 + t * 0.28;
