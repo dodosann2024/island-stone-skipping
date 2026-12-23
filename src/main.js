@@ -4,15 +4,18 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import {
   createSkyDome,
-  createWatercolorOcean,
   loadWatercolorSeaTexture,
   createAmbientLife,
   enhanceGhibliMaterial,
 } from "./world.js";
+import { createCoastalOcean, createSandySeabed, bakeShoreMaps } from "./ocean.js";
 import { SkippingSystem } from "./skipping.js";
 import { TargetRingManager } from "./targets.js";
 import { loadModularIsland, MODULAR_PIER_SPOT } from "./islandModular.js";
 import { GameAudio } from "./audio.js";
+import { buildWalkMap } from "./walkmap.js";
+import { createCabinInterior } from "./cabinInterior.js";
+import { createRoamSystem } from "./roam.js";
 
 // --- Exact Pier Standing Coordinates on the 26m Modular Island Pier ---
 const PIER_SPOT = MODULAR_PIER_SPOT.clone();
@@ -64,6 +67,16 @@ const btnSound = document.getElementById("btn-sound");
 const iconSoundOn = document.getElementById("icon-sound-on");
 const iconSoundOff = document.getElementById("icon-sound-off");
 const camPillBtns = Array.from(document.querySelectorAll(".pill-btn"));
+const roamUi = document.getElementById("roam-ui");
+const joystickEl = document.getElementById("joystick");
+const joystickKnob = document.getElementById("joystick-knob");
+const interactPill = document.getElementById("interact-pill");
+const interactPillMain = document.getElementById("interact-pill-main");
+const interactPillSub = document.getElementById("interact-pill-sub");
+const cabinExitBtn = document.getElementById("cabin-exit");
+const fadeVeil = document.getElementById("fade-veil");
+const hudBottom = document.querySelector(".hud-bottom");
+const desktopHint = document.getElementById("desktop-hint");
 
 // --- Audio & Persistent Scores ---
 const audio = new GameAudio();
@@ -141,7 +154,9 @@ const seaTex = loadWatercolorSeaTexture(Math.min(8, renderer.capabilities.getMax
 const sky = createSkyDome(sunDir, seaTex);
 scene.add(sky.mesh);
 
-const ocean = createWatercolorOcean(sunDir, seaTex);
+const seabed = createSandySeabed();
+scene.add(seabed.mesh);
+const ocean = createCoastalOcean(sunDir);
 scene.add(ocean.mesh);
 
 const ambientLife = createAmbientLife(scene);
@@ -156,6 +171,10 @@ let mixer = null;
 const actions = {};
 const bones = {}; // Named bone references for power-scaled procedural coil & follow-through
 let activeAction = null;
+let roam = null;
+let cabinInterior = null;
+let walkMap = null;
+let roamMode = false;
 
 let gameState = "idle"; // idle | charging | throwing | watching | celebrating
 let aimYaw = 0.0;
@@ -184,12 +203,61 @@ controls.addEventListener("start", () => {
   returnPresetTimer = -1;
 });
 
+function setRoamUiVisible(on) {
+  roamMode = on;
+  document.body.classList.toggle("roam-mode", on);
+  roamUi.hidden = !on;
+  if (hudBottom) hudBottom.style.display = on ? "none" : "";
+  if (desktopHint) desktopHint.style.display = on ? "none" : "";
+  if (!on) {
+    interactPill.hidden = true;
+    cabinExitBtn.hidden = true;
+  }
+  syncHandPebble();
+}
+
+function syncHandPebble() {
+  if (!handPebble) return;
+  // Free-roam and rest poses keep empty hands; the pebble returns for 背后瞄准.
+  handPebble.visible = !roamMode && gameState !== "throwing";
+}
+
+function fadeThen(fn) {
+  fadeVeil.classList.add("show");
+  setTimeout(() => {
+    fn();
+    setTimeout(() => fadeVeil.classList.remove("show"), 40);
+  }, 280);
+}
+
 function setCameraPreset(name, instant = false) {
   if (name !== "aim" && name !== "hero" && name !== "top") return;
   activePreset = name;
   camPillBtns.forEach((b) => b.classList.toggle("active", b.dataset.cam === name));
   followStoneActive = false;
   returnPresetTimer = -1;
+
+  if (name === "hero") {
+    setRoamUiVisible(true);
+    if (roam) roam.setEnabled(true);
+    if (boyRoot) {
+      const back = new THREE.Vector3(boyRoot.position.x - 3.6, boyRoot.position.y + 2.4, boyRoot.position.z - 4.4);
+      camera.position.copy(back);
+      controls.target.set(boyRoot.position.x, boyRoot.position.y + 1.15, boyRoot.position.z);
+      controls.update();
+    }
+    camGlide = null;
+    return;
+  }
+
+  if (roam) roam.setEnabled(false);
+  setRoamUiVisible(false);
+  if (name === "aim" && roam) roam.placeOnPier();
+  if (name === "aim" && boyRoot) {
+    boyRoot.position.copy(PIER_SPOT);
+    boyRoot.rotation.y = 0;
+    aimYaw = 0;
+  }
 
   const p = getCamPreset(name);
   if (instant) {
@@ -332,6 +400,7 @@ const skipping = new SkippingSystem(scene, {
       audio.playCelebrate();
       showBanner(`${skips} 连跳 · ${Math.round(dist)} 米！漂亮！`);
       gameState = "celebrating";
+      syncHandPebble();
     } else {
       if (skips > 0) {
         showBanner(`${skips} 连跳 · ${Math.round(dist)} 米`);
@@ -339,8 +408,8 @@ const skipping = new SkippingSystem(scene, {
         showBanner("落水啦，再试一次！");
       }
       playClip("Idle", 0.25, THREE.LoopRepeat, false, 1.0, 1.0);
-      if (handPebble) handPebble.visible = true;
       gameState = "idle";
+      syncHandPebble();
       updatePowerUI(0, false);
     }
 
@@ -593,6 +662,7 @@ throwPad.addEventListener("pointercancel", handlePadEnd);
 // --- Desktop Keyboard Support ---
 const keysDown = new Set();
 window.addEventListener("keydown", (e) => {
+  if (roamMode) return;
   if (e.code === "Space" && !e.repeat) {
     e.preventDefault();
     startCharging();
@@ -602,6 +672,7 @@ window.addEventListener("keydown", (e) => {
 
 window.addEventListener("keyup", (e) => {
   keysDown.delete(e.code);
+  if (roamMode) return;
   if (e.code === "Space") {
     e.preventDefault();
     releaseThrow();
@@ -665,17 +736,25 @@ async function initAssets() {
         }
       }
       if (obj.isBone) {
-        if (obj.name === "Hand.R") handRBone = obj;
-        if (obj.name === "Pelvis") bones.Pelvis = obj;
-        if (obj.name === "Spine") bones.Spine = obj;
-        if (obj.name === "Chest") bones.Chest = obj;
-        if (obj.name === "UpperArm.R") bones.UpperArmR = obj;
-        if (obj.name === "Forearm.R") bones.ForearmR = obj;
-        if (obj.name === "UpperArm.L") bones.UpperArmL = obj;
-        if (obj.name === "Thigh.L") bones.ThighL = obj;
-        if (obj.name === "Thigh.R") bones.ThighR = obj;
-        if (obj.name === "Shin.L") bones.ShinL = obj;
-        if (obj.name === "Shin.R") bones.ShinR = obj;
+        const boneKey = obj.name.replace(/\./g, "");
+        if (boneKey === "HandR") handRBone = obj;
+        if (boneKey === "Pelvis") bones.Pelvis = obj;
+        if (boneKey === "Spine") bones.Spine = obj;
+        if (boneKey === "Chest") bones.Chest = obj;
+        if (boneKey === "Neck") bones.Neck = obj;
+        if (boneKey === "Head") bones.Head = obj;
+        if (boneKey === "UpperArmR") bones.UpperArmR = obj;
+        if (boneKey === "ForearmR") bones.ForearmR = obj;
+        if (boneKey === "HandR") bones.HandR = obj;
+        if (boneKey === "UpperArmL") bones.UpperArmL = obj;
+        if (boneKey === "ForearmL") bones.ForearmL = obj;
+        if (boneKey === "HandL") bones.HandL = obj;
+        if (boneKey === "ThighL") bones.ThighL = obj;
+        if (boneKey === "ThighR") bones.ThighR = obj;
+        if (boneKey === "ShinL") bones.ShinL = obj;
+        if (boneKey === "ShinR") bones.ShinR = obj;
+        if (boneKey === "FootL") bones.FootL = obj;
+        if (boneKey === "FootR") bones.FootR = obj;
       }
     });
     boyRoot.add(boyScene);
@@ -701,12 +780,75 @@ async function initAssets() {
     mixer.addEventListener("finished", (e) => {
       if (e.action === actions.Celebrate) {
         playClip("Idle", 0.25, THREE.LoopRepeat, false, 1.0, 1.0);
-        if (handPebble) handPebble.visible = true;
         gameState = "idle";
+        syncHandPebble();
         updatePowerUI(0, false);
       }
     });
     playClip("Idle", 0.01, THREE.LoopRepeat, false, 1.0, 1.0);
+
+    const shore = bakeShoreMaps(modularIsland.group);
+    ocean.setShoreMaps(shore.sdfTex, shore.heightTex);
+    walkMap = buildWalkMap(modularIsland.islandBase, modularIsland.pier);
+    cabinInterior = createCabinInterior(scene);
+    roam = createRoamSystem({
+      scene,
+      camera,
+      controls,
+      canvas: renderer.domElement,
+      walkMap,
+      cabinInterior,
+      modularIsland,
+      audio,
+      pierSpot: PIER_SPOT,
+      getBoy: () => boyRoot,
+      getBones: () => bones,
+      getMixer: () => mixer,
+      getActions: () => actions,
+      playClip,
+      fadeThen,
+      onPrompt(info) {
+        if (!roamMode) {
+          interactPill.hidden = true;
+          return;
+        }
+        if (!info) {
+          interactPill.hidden = true;
+          return;
+        }
+        interactPill.hidden = false;
+        interactPillMain.textContent = info.label;
+        interactPillSub.textContent = info.hint || "点击互动";
+      },
+      onCabinChange(inside) {
+        cabinExitBtn.hidden = !inside;
+        modularIsland.group.visible = !inside;
+        seabed.mesh.visible = !inside;
+        ocean.mesh.visible = !inside;
+        sky.mesh.visible = !inside;
+        scene.background = new THREE.Color(inside ? 0xe8c89a : 0xccecf0);
+        scene.fog = inside ? new THREE.FogExp2(0xe8c89a, 0.002) : new THREE.FogExp2(0xdcf1ef, 0.0044);
+      },
+      onStartSkipping() {
+        setCameraPreset("aim");
+      },
+      onLookout() {},
+      onEnabledChange() {},
+      onPoseChange() {},
+    });
+
+    interactPill.addEventListener("click", () => {
+      if (!roam) return;
+      const st = roam.getState();
+      if (st.pose === "sit" || st.pose === "warm" || st.pose === "lounge" || st.pose === "lie") {
+        roam.standUp();
+      } else {
+        roam.interact();
+      }
+    });
+    cabinExitBtn.addEventListener("click", () => {
+      if (roam) roam.debugInteract("exitCabin");
+    });
 
     loadingFill.style.width = "100%";
     loadingText.textContent = "准备就绪！";
@@ -774,8 +916,8 @@ const postMaterial = new THREE.ShaderMaterial({
     uNear: { value: camera.near },
     uFar: { value: camera.far },
     uExposure: { value: renderer.toneMappingExposure },
-    uInkStrength: { value: 1.0 },
-    uPaperStrength: { value: 0.085 },
+    uInkStrength: { value: 0.82 },
+    uPaperStrength: { value: 0.07 },
     uPaperScale: { value: 1.0 },
     uInvViewProj: { value: new THREE.Matrix4() },
   },
@@ -888,6 +1030,13 @@ const postMaterial = new THREE.ShaderMaterial({
       float aboveWater = smoothstep(0.03, 0.18, wpC.y);
       depthEdge *= aboveWater;
 
+      // Keep watercolor ink off the water surface so reflections and sparkle stay clean
+      float waterBand = 1.0 - smoothstep(0.02, 0.22, abs(wpC.y));
+      float tealish = smoothstep(-0.02, 0.14, col.b - col.r * 0.85);
+      float waterMask = waterBand * tealish;
+      depthEdge *= 1.0 - waterMask;
+      lumEdge *= 1.0 - waterMask * 0.92;
+
       // fade lines with distance: far ocean / horizon / sky never get noisy lines
       float distFade = 1.0 - smoothstep(26.0, 70.0, dC);
       float skyMask = step(dC, uFar * 0.5); // background (sky dome writes no depth => far) excluded
@@ -963,10 +1112,26 @@ function resizePostTarget() {
 
 function renderWatercolorFrame() {
   camera.updateMatrixWorld();
-  postMaterial.uniforms.uInvViewProj.value.multiplyMatrices(
-    camera.matrixWorld,
-    camera.projectionMatrixInverse
-  );
+  invViewProj.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse);
+  postMaterial.uniforms.uInvViewProj.value.copy(invViewProj);
+
+  // Opaque refraction / depth pass for coastal water optics
+  const oceanWasVisible = ocean.mesh.visible;
+  if (oceanWasVisible) {
+    ocean.mesh.visible = false;
+    renderer.setRenderTarget(refractTarget);
+    renderer.render(scene, camera);
+    renderer.setRenderTarget(null);
+    ocean.mesh.visible = true;
+    ocean.setFrameState({
+      camera,
+      depthTex: refractDepthTexture,
+      refractTex: refractTarget.texture,
+      resolution: drawSize,
+      invViewProj,
+    });
+  }
+
   // Pass A: scene into the linear RT purely to capture a clean depth texture.
   renderer.setRenderTarget(postTarget);
   renderer.render(scene, camera);
@@ -979,7 +1144,31 @@ function renderWatercolorFrame() {
   renderer.render(postScene, postCamera);
 }
 
+const refractDepthTexture = new THREE.DepthTexture(1, 1);
+refractDepthTexture.type = THREE.UnsignedIntType;
+refractDepthTexture.minFilter = THREE.NearestFilter;
+refractDepthTexture.magFilter = THREE.NearestFilter;
+const refractTarget = new THREE.WebGLRenderTarget(1, 1, {
+  type: THREE.HalfFloatType,
+  depthBuffer: true,
+  depthTexture: refractDepthTexture,
+  minFilter: THREE.LinearFilter,
+  magFilter: THREE.LinearFilter,
+});
+refractTarget.texture.colorSpace = THREE.LinearSRGBColorSpace;
+const invViewProj = new THREE.Matrix4();
+const drawSize = new THREE.Vector2(1, 1);
+
+function resizeRefractTarget() {
+  const pr = renderer.getPixelRatio();
+  const w = Math.max(1, Math.floor(window.innerWidth * pr));
+  const h = Math.max(1, Math.floor(window.innerHeight * pr));
+  refractTarget.setSize(w, h);
+  drawSize.set(w, h);
+}
+
 resizePostTarget();
+resizeRefractTarget();
 
 // --- Resize Handling ---
 window.addEventListener("resize", () => {
@@ -989,6 +1178,7 @@ window.addEventListener("resize", () => {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
   resizePostTarget();
+  resizeRefractTarget();
 });
 
 // --- Main Loop ---
@@ -1016,24 +1206,31 @@ function animate() {
 
   sky.update(elapsed);
   ocean.update(elapsed);
+  seabed.update(elapsed);
   ambientLife.update(elapsed);
   if (modularIsland) modularIsland.update(elapsed, dt);
+  if (cabinInterior) cabinInterior.update(elapsed);
   targetRings.update(dt, elapsed);
 
-  // Keyboard aiming while idle or charging
-  if (keysDown.has("KeyA") || keysDown.has("ArrowLeft")) {
-    aimYaw = THREE.MathUtils.clamp(aimYaw + 1.35 * dt, -AIM_YAW_LIMIT, AIM_YAW_LIMIT);
-  }
-  if (keysDown.has("KeyD") || keysDown.has("ArrowRight")) {
-    aimYaw = THREE.MathUtils.clamp(aimYaw - 1.35 * dt, -AIM_YAW_LIMIT, AIM_YAW_LIMIT);
-  }
+  if (roamMode && roam) {
+    roam.update(dt, elapsed);
+    skipping.updateAimPreview(false, PIER_SPOT, aimYaw, 0, false, elapsed);
+  } else {
+    // Keyboard aiming while idle or charging
+    if (keysDown.has("KeyA") || keysDown.has("ArrowLeft")) {
+      aimYaw = THREE.MathUtils.clamp(aimYaw + 1.35 * dt, -AIM_YAW_LIMIT, AIM_YAW_LIMIT);
+    }
+    if (keysDown.has("KeyD") || keysDown.has("ArrowRight")) {
+      aimYaw = THREE.MathUtils.clamp(aimYaw - 1.35 * dt, -AIM_YAW_LIMIT, AIM_YAW_LIMIT);
+    }
 
-  if (boyRoot) {
-    boyRoot.rotation.y = THREE.MathUtils.lerp(boyRoot.rotation.y, aimYaw, Math.min(1, dt * 10));
+    if (boyRoot) {
+      boyRoot.rotation.y = THREE.MathUtils.lerp(boyRoot.rotation.y, aimYaw, Math.min(1, dt * 10));
+    }
   }
 
   // Charging gauge progression (~1.1s to full, then gentle oscillation)
-  if (gameState === "charging") {
+  if (!roamMode && gameState === "charging") {
     chargeTime += dt;
     if (chargeTime <= 1.1) {
       chargePower = THREE.MathUtils.clamp(chargeTime / 1.1, 0.06, 1.0);
@@ -1045,7 +1242,7 @@ function animate() {
     const isSweet = chargePower >= SWEET_MIN && chargePower <= SWEET_MAX;
     updatePowerUI(chargePower, true);
     skipping.updateAimPreview(true, getReleaseOrigin(), aimYaw, chargePower, isSweet, elapsed);
-  } else {
+  } else if (!roamMode) {
     skipping.updateAimPreview(false, PIER_SPOT, aimYaw, 0, false, elapsed);
   }
 
@@ -1054,7 +1251,11 @@ function animate() {
   if (followThroughBoost > 0) {
     followThroughBoost = Math.max(0, followThroughBoost - dt * 2.4);
   }
-  applyPowerScaledPose(elapsed);
+  if (roamMode && roam && roam.applyPose(elapsed)) {
+    // procedural free-roam pose owns the skeleton this frame
+  } else {
+    applyPowerScaledPose(elapsed);
+  }
 
   // Synced Throw release timing (adapts to power-scaled throwTimeScale!)
   if (gameState === "throwing" && pendingThrow) {
@@ -1131,6 +1332,49 @@ function animate() {
 
 animate();
 
+// --- Virtual joystick (mobile free-roam) ---
+(() => {
+  if (!joystickEl) return;
+  let pid = null;
+  const setKnob = (dx, dy) => {
+    joystickKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+  };
+  const updateJoy = (e) => {
+    const rect = joystickEl.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    let dx = e.clientX - cx;
+    let dy = e.clientY - cy;
+    const max = rect.width * 0.32;
+    const len = Math.hypot(dx, dy) || 1;
+    if (len > max) {
+      dx = (dx / len) * max;
+      dy = (dy / len) * max;
+    }
+    setKnob(dx, dy);
+    if (roam) roam.setJoystick(dx / max, dy / max, true);
+  };
+  joystickEl.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+    pid = e.pointerId;
+    try { joystickEl.setPointerCapture(e.pointerId); } catch {}
+    updateJoy(e);
+  });
+  joystickEl.addEventListener("pointermove", (e) => {
+    if (pid !== e.pointerId) return;
+    e.stopPropagation();
+    updateJoy(e);
+  });
+  const endJoy = (e) => {
+    if (pid !== e.pointerId) return;
+    pid = null;
+    setKnob(0, 0);
+    if (roam) roam.setJoystick(0, 0, false);
+  };
+  joystickEl.addEventListener("pointerup", endJoy);
+  joystickEl.addEventListener("pointercancel", endJoy);
+})();
+
 // --- Debug / Verification Hook ---
 window.__GAME__ = {
   isReady: () => Boolean(boyRoot && mixer && loadingVeil.classList.contains("hidden")),
@@ -1173,5 +1417,11 @@ window.__GAME__ = {
     chargePower,
     hasStone: Boolean(skipping.activeStone),
     camPos: camera.position.toArray(),
+    roam: roam ? roam.getState() : null,
+    preset: activePreset,
   }),
+  roamTeleport: (x, z, yaw = 0) => roam && roam.debugTeleport(x, z, yaw),
+  roamInteract: (id) => roam && roam.debugInteract(id),
+  roamStand: () => roam && roam.standUp(),
+  roamWalkTo: (x, z) => roam && roam.debugWalkTo(x, z),
 };
