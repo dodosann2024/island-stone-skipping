@@ -223,6 +223,7 @@ export function alignFootToGround(bones, side, yaw, bodyProxies, pitchBias = 0, 
   if (_footDir.lengthSq() > 1e-8) {
     _footDir.normalize();
     _desiredFoot.set(Math.sin(yaw), 0, Math.cos(yaw));
+    if (_footDir.dot(_desiredFoot) < 0) _footDir.negate();
     const yawDot = clamp(_footDir.dot(_desiredFoot), -1, 1);
     if (yawDot < 0.999) {
       _deltaQ.setFromUnitVectors(_footDir, _desiredFoot);
@@ -230,23 +231,71 @@ export function alignFootToGround(bones, side, yaw, bodyProxies, pitchBias = 0, 
     }
   }
 
-  // Flatten heel vs toe on the ground plane.
+  // Level the heel-ball support plane on flat ground, then trim pitch so
+  // heel, ball, and toe all sit within a few millimetres of that plane.
   bodyProxies.update();
   const flat = bodyProxies.getSoleAnchors();
   const heelY = flat[`heel${side}`].y;
+  const ballY = flat[`ball${side}`].y;
   const toeY = flat[`toe${side}`].y;
-  const soleLen = Math.max(0.04, flat[`heel${side}`].distanceTo(flat[`toe${side}`]));
-  const pitch = Math.atan2(toeY - heelY, soleLen);
+  const supportLen = Math.max(0.03, flat[`heel${side}`].distanceTo(flat[`ball${side}`]));
+  const pitch = Math.atan2(ballY - heelY, supportLen);
   _right.set(Math.cos(yaw), 0, -Math.sin(yaw));
-  if (Math.abs(pitch) > 0.004) {
+  if (Math.abs(pitch) > 0.003) {
     _q.setFromAxisAngle(_right, pitch);
     rotateBoneWorld(foot, _q);
     bodyProxies.update();
     const after = bodyProxies.getSoleAnchors();
-    const heel2 = after[`heel${side}`].y;
-    const toe2 = after[`toe${side}`].y;
-    if (Math.abs(heel2 - toe2) > Math.abs(heelY - toeY) + 0.002) {
+    if (Math.abs(after[`ball${side}`].y - after[`heel${side}`].y) > Math.abs(ballY - heelY) + 0.0015) {
       _q.setFromAxisAngle(_right, -2 * pitch);
+      rotateBoneWorld(foot, _q);
+    }
+  }
+  bodyProxies.update();
+  const leveled = bodyProxies.getSoleAnchors();
+  const heel2 = leveled[`heel${side}`].y;
+  const ball2 = leveled[`ball${side}`].y;
+  const toe2 = leveled[`toe${side}`].y;
+  const toeLen = Math.max(0.03, leveled[`ball${side}`].distanceTo(leveled[`toe${side}`]));
+  const toePitch = Math.atan2(toe2 - (heel2 + ball2) * 0.5, toeLen);
+  if (Math.abs(toePitch) > 0.01) {
+    _q.setFromAxisAngle(_right, clamp(toePitch, -0.08, 0.08));
+    rotateBoneWorld(foot, _q);
+    bodyProxies.update();
+    const check = bodyProxies.getSoleAnchors();
+    const span = Math.max(check[`heel${side}`].y, check[`ball${side}`].y, check[`toe${side}`].y)
+      - Math.min(check[`heel${side}`].y, check[`ball${side}`].y, check[`toe${side}`].y);
+    const prevSpan = Math.max(heel2, ball2, toe2) - Math.min(heel2, ball2, toe2);
+    if (span > prevSpan + 0.001) {
+      _q.setFromAxisAngle(_right, -clamp(toePitch, -0.08, 0.08));
+      rotateBoneWorld(foot, _q);
+    }
+  }
+  // If the toe is still the high point, plantarflex a few degrees and keep the better pose.
+  bodyProxies.update();
+  const pre = bodyProxies.getSoleAnchors();
+  const toeHigh = pre[`toe${side}`].y - Math.min(pre[`heel${side}`].y, pre[`ball${side}`].y);
+  if (toeHigh > 0.004) {
+    _right.set(Math.cos(yaw), 0, -Math.sin(yaw));
+    const mag = Math.min(0.16, toeHigh * 6.0);
+    let bestSign = -1;
+    let bestScore = toeHigh;
+    for (const sign of [-1, 1]) {
+      _q.setFromAxisAngle(_right, sign * mag);
+      rotateBoneWorld(foot, _q);
+      bodyProxies.update();
+      const post = bodyProxies.getSoleAnchors();
+      const score = Math.max(post[`heel${side}`].y, post[`ball${side}`].y, post[`toe${side}`].y)
+        - Math.min(post[`heel${side}`].y, post[`ball${side}`].y, post[`toe${side}`].y);
+      if (score < bestScore) {
+        bestScore = score;
+        bestSign = sign;
+      }
+      _q.setFromAxisAngle(_right, -sign * mag);
+      rotateBoneWorld(foot, _q);
+    }
+    if (bestScore < toeHigh - 0.0004) {
+      _q.setFromAxisAngle(_right, bestSign * mag);
       rotateBoneWorld(foot, _q);
     }
   }

@@ -14,20 +14,24 @@ import {
  */
 
 export const FIXED_DT = 1 / 60;
-const MAX_SPEED = 2.55;
-const SLOW_SPEED = 1.12;
-const ACCEL = 5.4;
-const DECEL = 7.2;
-const SUDDEN_DECEL = 14.5;
-const YAW_RATE = 7.4;
-const TURN_STEP_YAW = 0.42;
-const STANCE_DUTY = 0.54;
-const LIFT_END = 0.70;
-const SWING_END = 0.88;
-const PLANT_END = 0.97;
-const CONTACT_GAP_M = 0.008;
-const LOCK_RELEASE_REACH = 0.985;
-const TELEMETRY_CAP = 4800;
+const MAX_SPEED = 1.05;
+const FAST_SPEED = 1.38;
+const SLOW_SPEED = 0.58;
+const ACCEL = 2.4;
+const DECEL = 3.2;
+const SUDDEN_DECEL = 6.5;
+const YAW_RATE = 3.6;
+const PIVOT_STEP = THREE.MathUtils.degToRad(40);
+const STANCE_DUTY = 0.55;
+const LIFT_END = 0.68;
+const SWING_END = 0.86;
+const PLANT_END = 0.96;
+const CONTACT_GAP_M = 0.005;
+const PLANT_AHEAD = 0.090;
+const SAFE_HORIZ = 0.100;
+const PELVIS_DROP_MAX = 0.018;
+const PELVIS_RISE_MAX = 0.005;
+const TELEMETRY_CAP = 8000;
 
 const PHASES = ["stance", "lift", "swing_forward", "plant_descent", "contact_confirm"];
 
@@ -112,8 +116,12 @@ export function createLocomotion(ctx) {
   let headingZ = 1;
   let distance = 0;
   let gaitDistance = 0;
-  let cycleLength = 1.16;
-  let stepLength = 0.58;
+  let cycleLength = 0.34;
+  let stepLength = 0.17;
+  let pivotYawAccum = 0;
+  let pivotSide = "L";
+  let standPelvisY = 0;
+  let liftAge = { L: 0, R: 0 };
   let suddenStop = false;
   let turnInPlace = false;
   let turnRemaining = 0;
@@ -195,7 +203,8 @@ export function createLocomotion(ctx) {
     }
     b.Pelvis.getWorldPosition(_hip);
     if (!hipStandCaptured) {
-      hipStandY = Math.max(0.34, _hip.y - boy.position.y - 0.030);
+      hipStandY = Math.max(0.34, _hip.y - boy.position.y);
+      standPelvisY = _hip.y;
       hipStandCaptured = true;
     }
     bindLens = measureLens(b);
@@ -266,8 +275,24 @@ export function createLocomotion(ctx) {
   }
 
   function updateStride(spd) {
-    stepLength = clamp(0.18 + Math.max(spd, 0.6) * 0.02, 0.18, 0.24);
+    // Full stride stays inside the upright reach cone of the 0.316 m legs.
+    stepLength = clamp(0.155 + Math.max(spd, 0.4) * 0.012, 0.155, 0.180);
     cycleLength = stepLength * 2;
+  }
+
+  function horizReachLimit(side) {
+    const b = bones();
+    b[`Thigh${side}`].getWorldPosition(_hip);
+    const ankleY = feet[side].lockedWorldPos.y + ankleSole[side];
+    const vert = Math.max(0.04, _hip.y - ankleY);
+    const leg = lengths[side].thigh + lengths[side].shin;
+    const reach = Math.sqrt(Math.max(0.0004, leg * leg - vert * vert));
+    return Math.min(SAFE_HORIZ, reach);
+  }
+
+  function horizHipToLock(side) {
+    bones()[`Thigh${side}`].getWorldPosition(_hip);
+    return Math.hypot(_hip.x - feet[side].lockedWorldPos.x, _hip.z - feet[side].lockedWorldPos.z);
   }
 
   function lateralSign(side) {
@@ -289,7 +314,7 @@ export function createLocomotion(ctx) {
   }
 
   function predictFoothold(side, boyPos, faceYaw, spd) {
-    const lead = stepLength * (0.52 + clamp(spd / MAX_SPEED, 0, 1) * 0.18);
+    const lead = clamp(PLANT_AHEAD * (0.92 + clamp(spd / MAX_SPEED, 0, 1.2) * 0.08), 0.080, 0.095);
     hipPlantXZ(side, faceYaw, lead);
     _plant.y = groundAt(_plant.x, _plant.z, boyPos.y);
     return _plant.clone();
@@ -351,14 +376,15 @@ export function createLocomotion(ctx) {
   function pelvisTargetY(boyPos, supportY) {
     const moving = speed > 0.05;
     const g = gaitPhase01();
-    pelvisBob = moving ? Math.sin(g * Math.PI * 2) * 0.012 * clamp(speed / MAX_SPEED, 0.2, 1) : 0;
+    pelvisBob = moving ? Math.sin(g * Math.PI * 2) * 0.006 * clamp(speed / MAX_SPEED, 0.25, 1) : 0;
     const stanceL = feet.L.phase === "stance" || feet.L.locked;
     const stanceR = feet.R.phase === "stance" || feet.R.locked;
     pelvisShift = 0;
-    if (stanceL && !stanceR) pelvisShift = -0.018;
-    if (stanceR && !stanceL) pelvisShift = 0.018;
-    const walkDrop = moving ? 0.046 : 0;
-    return supportY + hipStandY - 0.012 - walkDrop + pelvisBob;
+    if (stanceL && !stanceR) pelvisShift = -0.008;
+    if (stanceR && !stanceL) pelvisShift = 0.008;
+    const stand = supportY + hipStandY;
+    const bob = clamp(pelvisBob, -PELVIS_DROP_MAX, PELVIS_RISE_MAX);
+    return stand + bob;
   }
 
   function swingSole(foot, boyPos, faceYaw, u) {
@@ -399,14 +425,15 @@ export function createLocomotion(ctx) {
     const lengthsSide = lengths[side];
     let ankle = ankleTargetFromSole(soleTarget, b, side, px);
     const bindN = bindSoleNormals?.[side] || null;
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 7; i++) {
       solveLegIk(b, side, ankle, faceYaw, lengthsSide);
       alignFootToGround(b, side, faceYaw, px, 0, bindN);
       px.update();
       const anchors = px.getSoleAnchors();
       const ball = anchors[`ball${side}`];
+      const heel = anchors[`heel${side}`];
       const sole = lowestSole(anchors, side);
-      const ground = groundAt(soleTarget.x, soleTarget.z, soleTarget.y);
+      const ground = groundAt(sole.x, sole.z, soleTarget.y);
       const errX = soleTarget.x - ball.x;
       const errZ = soleTarget.z - ball.z;
       const errY = ground - sole.y;
@@ -422,7 +449,7 @@ export function createLocomotion(ctx) {
     px.update();
     const anchors = px.getSoleAnchors();
     const sole = lowestSole(anchors, side);
-    const ground = groundAt(soleTarget.x, soleTarget.z, soleTarget.y);
+    const ground = groundAt(sole.x, sole.z, soleTarget.y);
     const errY = ground - sole.y;
     if (Math.abs(errY) > 0.001) {
       b[`Foot${side}`].getWorldPosition(_v);
@@ -464,7 +491,8 @@ export function createLocomotion(ctx) {
       else if (minGap > 0.0015) dy = -minGap;
       else break;
       boy.position.y += dy;
-      boy.position.y = Math.max(lastSupportY - 0.18, Math.min(lastSupportY + 0.04, boy.position.y));
+      boy.position.y += 0;
+      // Keep the root near standing height; pelvis clamp happens after this settle.
       boyPos.y = boy.position.y;
       boy.updateMatrixWorld(true);
       for (const side of ["L", "R"]) {
@@ -480,7 +508,7 @@ export function createLocomotion(ctx) {
   function reachLimitedTarget(side, desired, boy) {
     const b = bones();
     b[`Thigh${side}`].getWorldPosition(_hip);
-    const maxReach = (lengths[side].thigh + lengths[side].shin) * LOCK_RELEASE_REACH;
+    const maxReach = (lengths[side].thigh + lengths[side].shin) * 0.985;
     _v.subVectors(desired, _hip);
     const dist = _v.length();
     if (dist <= maxReach) return desired;
@@ -502,7 +530,11 @@ export function createLocomotion(ctx) {
     b.Pelvis.getWorldPosition(_hip);
     const dy = targetPelvis - _hip.y;
     boy.position.y += dy;
-    boy.position.y = Math.max(supportY - 0.18, Math.min(supportY + 0.04, boy.position.y));
+    b.Pelvis.getWorldPosition(_hip);
+    const stand = supportY + hipStandY;
+    const pelvisDelta = _hip.y - stand;
+    if (pelvisDelta < -PELVIS_DROP_MAX) boy.position.y += -PELVIS_DROP_MAX - pelvisDelta;
+    if (pelvisDelta > PELVIS_RISE_MAX) boy.position.y -= pelvisDelta - PELVIS_RISE_MAX;
     boyPos.y = boy.position.y;
     boy.updateMatrixWorld(true);
 
@@ -541,19 +573,19 @@ export function createLocomotion(ctx) {
       }
     }
     settleRootToStanceSoles(boy, boyPos);
-    for (let k = 0; k < 8; k++) {
-      boy.updateMatrixWorld(true);
-      let extra = 0;
-      for (const side of ["L", "R"]) {
-        if (!feet[side].locked) continue;
-        bones()[`Thigh${side}`].getWorldPosition(_hip);
-        const ankleTarget = feet[side].lockedWorldPos.clone();
-        ankleTarget.y += ankleSole[side];
-        const need = _hip.distanceTo(ankleTarget) - (lengths[side].thigh + lengths[side].shin) * 0.96;
-        extra = Math.max(extra, need);
-      }
-      if (extra <= 0.001) break;
-      boy.position.y -= Math.min(0.018, extra + 0.002);
+    // Use the allowed 18 mm pelvis budget only when a locked ankle is out of reach.
+    boy.updateMatrixWorld(true);
+    let reachDrop = 0;
+    for (const side of ["L", "R"]) {
+      if (!feet[side].locked) continue;
+      bones()[`Thigh${side}`].getWorldPosition(_hip);
+      const ankleTarget = feet[side].lockedWorldPos.clone();
+      ankleTarget.y += ankleSole[side];
+      const need = _hip.distanceTo(ankleTarget) - (lengths[side].thigh + lengths[side].shin) * 0.985;
+      reachDrop = Math.max(reachDrop, need);
+    }
+    if (reachDrop > 0.001) {
+      boy.position.y -= Math.min(PELVIS_DROP_MAX, reachDrop);
       boyPos.y = boy.position.y;
       boy.updateMatrixWorld(true);
       for (const side of ["L", "R"]) {
@@ -563,34 +595,11 @@ export function createLocomotion(ctx) {
         plantFoot(side, target, feet[side].lockedYaw, boy);
       }
     }
-    // Keep a reachable stance without ratcheting the root into the ground.
-    const floorY = lastSupportY - (locoState === "Idle" ? 0.05 : 0.10);
-    if (boy.position.y < floorY) {
-      boy.position.y = floorY;
-      boyPos.y = boy.position.y;
-    }
-    for (let k = 0; k < 3; k++) {
-      px.update();
-      const liveNow = px.getSoleAnchors();
-      let maxDrift = 0;
-      for (const side of ["L", "R"]) {
-        if (!feet[side].locked) continue;
-        const ball = liveNow[`ball${side}`];
-        maxDrift = Math.max(maxDrift, Math.hypot(ball.x - feet[side].lockedWorldPos.x, ball.z - feet[side].lockedWorldPos.z));
-      }
-      if (maxDrift <= 0.004) break;
-      boy.position.y -= 0.012;
-      boy.position.y = Math.max(lastSupportY - 0.18, boy.position.y);
-      boyPos.y = boy.position.y;
-      boy.updateMatrixWorld(true);
-      for (const side of ["L", "R"]) {
-        if (!feet[side].locked) continue;
-        const target = feet[side].lockedWorldPos.clone();
-        target.y = groundAt(target.x, target.z, lastSupportY);
-        plantFoot(side, target, feet[side].lockedYaw, boy);
-      }
-    }
-    boy.position.y = Math.max(lastSupportY - 0.18, Math.min(lastSupportY + 0.04, boy.position.y));
+    b.Pelvis.getWorldPosition(_hip);
+    const standAfter = lastSupportY + hipStandY;
+    const deltaAfter = _hip.y - standAfter;
+    if (deltaAfter < -PELVIS_DROP_MAX) boy.position.y += -PELVIS_DROP_MAX - deltaAfter;
+    if (deltaAfter > PELVIS_RISE_MAX) boy.position.y -= deltaAfter - PELVIS_RISE_MAX;
     boyPos.y = boy.position.y;
     boy.updateMatrixWorld(true);
     px.update();
@@ -623,7 +632,8 @@ export function createLocomotion(ctx) {
           const gap = Math.abs(ball.y - ground);
           foot.contactAge += FIXED_DT;
           if (gap <= CONTACT_GAP_M || foot.contactAge > 0.05 || next === "stance") {
-            lockFoot(foot, ball, faceYaw);
+            const plant = foot.plantTarget.lengthSq() > 0 ? foot.plantTarget : ball;
+            lockFoot(foot, plant, faceYaw);
           }
         }
       } else if (foot.locked) {
@@ -640,18 +650,29 @@ export function createLocomotion(ctx) {
         const dz = ball.z - foot.lockedWorldPos.z;
         foot.stanceDriftMm = Math.hypot(dx, dz) * 1000;
         foot.lastSole.copy(ball);
-        // Out of reach: release early and re-plan instead of stretching.
-        bones()[`Thigh${side}`].getWorldPosition(_hip);
-        const ankleNeed = foot.lockedWorldPos.clone();
-        ankleNeed.y += ankleSole[side];
-        const reach = _hip.distanceTo(ankleNeed);
-        const maxReach = lengths[side].thigh + lengths[side].shin;
-        if (reach > maxReach * 1.04 && speed > 0.08) {
+        const horiz = horizHipToLock(side);
+        const limit = horizReachLimit(side);
+        if (speed > 0.08 && horiz > 0.94 * limit) {
           releaseFoot(foot, ball);
           foot.plantTarget.copy(predictFoothold(side, boyPos, faceYaw, speed));
           setPhase(foot, "lift");
+          liftAge[side] = 0;
           continue;
         }
+      }
+
+      // A foot must never stay stuck in lift if support is still under it.
+      if (!foot.locked && (foot.phase === "lift" || next === "lift")) {
+        liftAge[side] += FIXED_DT;
+        if (liftAge[side] > 0.28) {
+          foot.plantTarget.copy(predictFoothold(side, boyPos, faceYaw, Math.max(speed, 0.35)));
+          setPhase(foot, "plant_descent");
+          lockFoot(foot, foot.plantTarget, faceYaw);
+          liftAge[side] = 0;
+          continue;
+        }
+      } else {
+        liftAge[side] = 0;
       }
       setPhase(foot, next);
     }
@@ -665,37 +686,60 @@ export function createLocomotion(ctx) {
     const step = Math.sign(turnRemaining) * Math.min(Math.abs(turnRemaining), YAW_RATE * dt);
     yaw += step;
     turnRemaining -= step;
-    desiredYaw = yaw;
-    // Alternate step-turns: unlock the outside foot, swing, re-plant.
-    const swingSide = feet.L.locked && !feet.R.locked ? "R"
-      : feet.R.locked && !feet.L.locked ? "L"
-      : (Math.abs(turnRemaining) > 0 ? "L" : null);
-    if (swingSide && feet[swingSide].locked && Math.abs(step) > 1e-4) {
-      const other = swingSide === "L" ? "R" : "L";
-      if (feet[other].locked) {
-        releaseFoot(feet[swingSide], feet[swingSide].lastSole);
-        feet[swingSide].plantTarget.copy(idlePlant(swingSide, boyPos, yaw));
-        setPhase(feet[swingSide], "swing_forward");
-        feet[swingSide].phaseU = 0;
-      }
+    pivotYawAccum += Math.abs(step);
+    locoState = "Start";
+
+    const swingSide = pivotSide;
+    const plantSide = swingSide === "L" ? "R" : "L";
+    const swing = feet[swingSide];
+    const planted = feet[plantSide];
+    if (!planted.locked) {
+      lockFoot(planted, planted.lastSole.lengthSq() ? planted.lastSole : idlePlant(plantSide, boyPos, yaw), yaw);
+      setPhase(planted, "stance");
+    } else {
+      setPhase(planted, "stance");
     }
-    for (const side of ["L", "R"]) {
-      const foot = feet[side];
-      if (!foot.locked) {
-        foot.phaseU = Math.min(1, foot.phaseU + dt * 4.2);
-        if (foot.phaseU > 0.55) setPhase(foot, "plant_descent");
-        if (foot.phaseU >= 1) {
-          lockFoot(foot, foot.plantTarget, yaw);
-          setPhase(foot, "stance");
-        }
-      } else {
-        foot.lockedYaw = angLerp(foot.lockedYaw, yaw, 0.18);
-      }
+
+    const stepIndex = Math.floor((Math.abs(yaw - (desiredYaw - turnRemaining - step)) ) / PIVOT_STEP);
+    const u = (pivotYawAccum % PIVOT_STEP) / PIVOT_STEP;
+    const activeSwing = (Math.floor(pivotYawAccum / PIVOT_STEP) % 2 === 0) ? "L" : "R";
+    pivotSide = activeSwing;
+    const swingFoot = feet[activeSwing];
+    const stanceFoot = feet[activeSwing === "L" ? "R" : "L"];
+    if (!stanceFoot.locked) lockFoot(stanceFoot, idlePlant(stanceFoot.side, boyPos, yaw), yaw);
+    setPhase(stanceFoot, "stance");
+    swingFoot.plantTarget.copy(idlePlant(activeSwing, boyPos, yaw));
+    if (u < 0.18) {
+      if (swingFoot.locked) releaseFoot(swingFoot, swingFoot.lastSole);
+      swingFoot.phaseU = u / 0.18;
+      setPhase(swingFoot, "lift");
+    } else if (u < 0.58) {
+      if (swingFoot.locked) releaseFoot(swingFoot, swingFoot.lastSole);
+      swingFoot.phaseU = (u - 0.18) / 0.40;
+      setPhase(swingFoot, "swing_forward");
+    } else if (u < 0.84) {
+      swingFoot.phaseU = (u - 0.58) / 0.26;
+      setPhase(swingFoot, "plant_descent");
+    } else {
+      swingFoot.phaseU = (u - 0.84) / 0.16;
+      setPhase(swingFoot, "contact_confirm");
+      lockFoot(swingFoot, swingFoot.plantTarget, yaw);
+      setPhase(swingFoot, "stance");
     }
-    if (Math.abs(turnRemaining) < 0.02 && bothPlanted()) {
-      turnInPlace = false;
-      locoState = "Idle";
-      yaw = desiredYaw;
+
+    if (Math.abs(turnRemaining) < 0.02) {
+      yaw += turnRemaining;
+      turnRemaining = 0;
+      for (const side of ["L", "R"]) {
+        const plant = idlePlant(side, boyPos, yaw);
+        lockFoot(feet[side], plant, yaw);
+        setPhase(feet[side], "stance");
+      }
+      if (bothPlanted()) {
+        turnInPlace = false;
+        locoState = "Idle";
+        pivotYawAccum = 0;
+      }
     }
   }
 
@@ -708,9 +752,11 @@ export function createLocomotion(ctx) {
       headingX = intent.mx / inputLen;
       headingZ = intent.mz / inputLen;
       desiredYaw = Math.atan2(headingX, headingZ);
-      const scale = clamp(intent.speed01 ?? 1, 0.18, 1);
-      desiredSpeed = (scale < 0.55 ? SLOW_SPEED : MAX_SPEED) * Math.min(1, inputLen) * (scale < 0.55 ? 1 : scale);
-      if (scale < 0.55) desiredSpeed = SLOW_SPEED * Math.min(1, inputLen);
+      const scale = clamp(intent.speed01 ?? 1, 0.18, 1.2);
+      let cruise = MAX_SPEED;
+      if (scale < 0.55) cruise = SLOW_SPEED;
+      else if (scale > 1.02) cruise = FAST_SPEED;
+      desiredSpeed = cruise * Math.min(1, inputLen);
       suddenStop = false;
       turnInPlace = false;
     } else if (!turnInPlace) {
@@ -718,9 +764,11 @@ export function createLocomotion(ctx) {
     }
 
     const yawErr = angDelta(yaw, desiredYaw);
-    if (!wantMove && Math.abs(yawErr) > 0.08 && speed < 0.08) {
+    if (!turnInPlace && !wantMove && Math.abs(yawErr) > 0.08 && speed < 0.08) {
       turnInPlace = true;
       turnRemaining = yawErr;
+      pivotYawAccum = 0;
+      pivotSide = "L";
       locoState = "Start";
     }
 
@@ -758,7 +806,7 @@ export function createLocomotion(ctx) {
       updateStride(speed);
     }
 
-    if (locoState === "Start" && speed > 0.35) locoState = "Walk";
+    if (locoState === "Start" && speed > 0.22) locoState = "Walk";
     if (locoState === "Stop" && speed <= 0.03) {
       speed = 0;
       if (bothPlanted()) locoState = "Idle";
@@ -884,6 +932,9 @@ export function createLocomotion(ctx) {
     plantedOnce = false;
     restCaptured = false;
     hipStandCaptured = false;
+    pivotYawAccum = 0;
+    pivotSide = "L";
+    liftAge = { L: 0, R: 0 };
     telemetry.length = 0;
     phaseLog.length = 0;
     maxBoneStretchMm = 0;
@@ -948,6 +999,9 @@ export function createLocomotion(ctx) {
       turnRemaining = deltaYaw;
       desiredYaw = yaw + deltaYaw;
       desiredSpeed = 0;
+      pivotYawAccum = 0;
+      pivotSide = "L";
+      locoState = "Start";
     },
     /**
      * Advance locomotion at a fixed 1/60 s. `intent` is world-space move.
@@ -955,7 +1009,7 @@ export function createLocomotion(ctx) {
     step(boyPos, dt, intent, tryMove) {
       captureRest();
       const result = integrate(boyPos, dt, intent, tryMove);
-      updateFeetPhases(boyPos, yaw, intent.wantMove || speed > 0.04);
+      if (!turnInPlace) updateFeetPhases(boyPos, yaw, intent.wantMove || speed > 0.04);
       return result;
     },
     applyPose(boyPos, faceYaw) {
