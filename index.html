@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>海岛打水漂</title>
   <link rel="icon" href="data:," />
-  <script type="module" crossorigin src="./assets/index-B-qWwJiV.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-Dn9DZS9S.css">
+  <script type="module" crossorigin src="./assets/index-D6INT_nE.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-BqfPvJOw.css">
 </head>
 <body>
   <div id="canvas-root"></div>
@@ -90,8 +90,24 @@
       </div>
     </div>
 
-    <div class="desktop-hint">拖拽画面 360° 转视角 · 滚轮缩放 · 空格蓄力 · A/D 瞄准</div>
+    <div class="desktop-hint" id="desktop-hint">拖拽画面 360° 转视角 · 滚轮缩放 · 空格蓄力 · A/D 瞄准</div>
   </div>
+
+  <div id="roam-ui" class="roam-ui" hidden>
+    <div id="joystick" class="joystick" aria-label="虚拟摇杆">
+      <div class="joystick-base">
+        <div class="joystick-knob" id="joystick-knob"></div>
+      </div>
+    </div>
+    <button id="interact-pill" class="interact-pill" type="button" hidden>
+      <span class="interact-pill-main" id="interact-pill-main">互动</span>
+      <span class="interact-pill-sub" id="interact-pill-sub">靠近设施后点击</span>
+    </button>
+    <button id="cabin-exit" class="cabin-exit" type="button" hidden>走出小屋</button>
+    <div class="roam-hint" id="roam-hint">WASD 散步 · 点击地面前往 · E 互动 · 拖拽转视角</div>
+  </div>
+
+  <div id="fade-veil" class="fade-veil" aria-hidden="true"></div>
 
 </body>
 </html>
