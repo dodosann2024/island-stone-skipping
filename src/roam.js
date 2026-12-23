@@ -82,7 +82,7 @@ export function createRoamSystem(ctx) {
       id: "lounge",
       label: "躺上躺椅",
       hint: "躺着看海",
-      pos: new THREE.Vector3(5.42, 0.50, 6.78),
+      pos: new THREE.Vector3(5.36, 0.56, 6.98),
       approach: new THREE.Vector3(5.85, 0.22, 7.55),
       radius: 1.85,
       yaw: -0.28,
@@ -293,10 +293,13 @@ export function createRoamSystem(ctx) {
       armR.rotation.z -= 0.42;
       armR.rotation.x -= 0.12;
     }
+    const neck = bone("Neck");
     const head = bone("Head");
+    // Tip the face toward the sea so the hat stays in front of the backrest.
+    if (neck) neck.rotation.x -= 0.16;
     if (head) {
-      head.rotation.x += 0.12;
-      head.rotation.y += Math.sin(elapsed * 0.7) * 0.08;
+      head.rotation.x -= 0.28;
+      head.rotation.y += Math.sin(elapsed * 0.7) * 0.06;
     }
     const breath = Math.sin(elapsed * 1.6) * 0.02;
     if (chest) chest.rotation.x += breath;
@@ -518,8 +521,8 @@ export function createRoamSystem(ctx) {
       pose = pose === "lie" ? "sit" : "lie";
       if (pose === "lie") {
         boyPos.copy(cabinInterior.spots.bedLie);
-        boyPos.y = CABIN_INTERIOR_ORIGIN.y + 0.34;
-        yaw = Math.PI;
+        boyPos.y = CABIN_INTERIOR_ORIGIN.y + 0.15;
+        yaw = 0;
       } else {
         boyPos.copy(cabinInterior.spots.bedSit);
         boyPos.y = CABIN_INTERIOR_ORIGIN.y + 0.46;

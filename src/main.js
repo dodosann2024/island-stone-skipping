@@ -213,6 +213,13 @@ function setRoamUiVisible(on) {
     interactPill.hidden = true;
     cabinExitBtn.hidden = true;
   }
+  syncHandPebble();
+}
+
+function syncHandPebble() {
+  if (!handPebble) return;
+  // Free-roam and rest poses keep empty hands; the pebble returns for 背后瞄准.
+  handPebble.visible = !roamMode && gameState !== "throwing";
 }
 
 function fadeThen(fn) {
@@ -393,6 +400,7 @@ const skipping = new SkippingSystem(scene, {
       audio.playCelebrate();
       showBanner(`${skips} 连跳 · ${Math.round(dist)} 米！漂亮！`);
       gameState = "celebrating";
+      syncHandPebble();
     } else {
       if (skips > 0) {
         showBanner(`${skips} 连跳 · ${Math.round(dist)} 米`);
@@ -400,8 +408,8 @@ const skipping = new SkippingSystem(scene, {
         showBanner("落水啦，再试一次！");
       }
       playClip("Idle", 0.25, THREE.LoopRepeat, false, 1.0, 1.0);
-      if (handPebble) handPebble.visible = true;
       gameState = "idle";
+      syncHandPebble();
       updatePowerUI(0, false);
     }
 
@@ -772,8 +780,8 @@ async function initAssets() {
     mixer.addEventListener("finished", (e) => {
       if (e.action === actions.Celebrate) {
         playClip("Idle", 0.25, THREE.LoopRepeat, false, 1.0, 1.0);
-        if (handPebble) handPebble.visible = true;
         gameState = "idle";
+        syncHandPebble();
         updatePowerUI(0, false);
       }
     });

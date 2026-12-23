@@ -521,7 +521,7 @@ export function createCabinInterior(scene) {
 
   const spots = {
     bedSit: new THREE.Vector3(-1.85, 0.08, 0.18).add(CABIN_INTERIOR_ORIGIN),
-    bedLie: new THREE.Vector3(-1.85, 0.34, -0.55).add(CABIN_INTERIOR_ORIGIN),
+    bedLie: new THREE.Vector3(-1.85, 0.15, -1.22).add(CABIN_INTERIOR_ORIGIN),
     chair: new THREE.Vector3(1.35, 0.08, 1.08).add(CABIN_INTERIOR_ORIGIN),
     stand: new THREE.Vector3(0.0, 0.06, 1.45).add(CABIN_INTERIOR_ORIGIN),
     door: new THREE.Vector3(0.0, 0.06, 2.05).add(CABIN_INTERIOR_ORIGIN),
