@@ -66,13 +66,16 @@ export function createRoamSystem(ctx) {
   const tmp = new THREE.Vector3();
   const camGoal = new THREE.Vector3();
   const tgtGoal = new THREE.Vector3();
+  const groundRay = new THREE.Raycaster();
+  const groundOrigin = new THREE.Vector3();
+  const groundDir = new THREE.Vector3(0, -1, 0);
 
   const facilities = [
     {
       id: "campfire",
       label: "坐在篝火旁",
       hint: "在横木上坐下暖手",
-      pos: new THREE.Vector3(-5.84, 0.52, 5.91),
+      pos: new THREE.Vector3(-5.84, 0.46, 5.91),
       approach: new THREE.Vector3(-5.35, 0.22, 6.35),
       radius: 2.15,
       yaw: Math.atan2(-4.2 - -5.92, 7.0 - 5.94),
@@ -82,7 +85,7 @@ export function createRoamSystem(ctx) {
       id: "lounge",
       label: "躺上躺椅",
       hint: "躺着看海",
-      pos: new THREE.Vector3(5.36, 0.56, 6.98),
+      pos: new THREE.Vector3(5.27, 0.52, 7.20),
       approach: new THREE.Vector3(5.85, 0.22, 7.55),
       radius: 1.85,
       yaw: -0.28,
@@ -92,7 +95,7 @@ export function createRoamSystem(ctx) {
       id: "bench",
       label: "坐上木长椅",
       hint: "望向栈桥与潟湖",
-      pos: new THREE.Vector3(2.71, 0.64, 7.80),
+      pos: new THREE.Vector3(2.70, 0.68, 7.78),
       approach: new THREE.Vector3(2.75, 0.22, 8.25),
       radius: 1.85,
       yaw: -0.18,
@@ -268,21 +271,21 @@ export function createRoamSystem(ctx) {
     const pelvis = bone("Pelvis");
     if (pelvis) {
       pelvis.position.y -= 0.02;
-      pelvis.rotation.x -= 0.92;
+      // Recline, but keep the torso propped so the straw hat stays in front of the cloth.
+      pelvis.rotation.x -= 0.70;
     }
     const spine = bone("Spine");
     const chest = bone("Chest");
-    if (spine) spine.rotation.x -= 0.28;
-    if (chest) chest.rotation.x -= 0.16;
+    if (spine) spine.rotation.x -= 0.10;
+    if (chest) chest.rotation.x -= 0.04;
     const thighL = bone("ThighL");
     const thighR = bone("ThighR");
     const shinL = bone("ShinL");
     const shinR = bone("ShinR");
-    // Legs follow the seat: thighs nearly along the fabric, calves relaxed
     if (thighL) thighL.rotation.x -= 0.22;
     if (thighR) thighR.rotation.x -= 0.22;
-    if (shinL) shinL.rotation.x -= 0.18;
-    if (shinR) shinR.rotation.x -= 0.18;
+    if (shinL) shinL.rotation.x -= 0.16;
+    if (shinR) shinR.rotation.x -= 0.16;
     const armL = bone("UpperArmL");
     const armR = bone("UpperArmR");
     if (armL) {
@@ -295,11 +298,11 @@ export function createRoamSystem(ctx) {
     }
     const neck = bone("Neck");
     const head = bone("Head");
-    // Tip the face toward the sea so the hat stays in front of the backrest.
-    if (neck) neck.rotation.x -= 0.16;
+    // Tip the face toward the sea so the hat brim stays in front of the rails.
+    if (neck) neck.rotation.x += 0.10;
     if (head) {
-      head.rotation.x -= 0.28;
-      head.rotation.y += Math.sin(elapsed * 0.7) * 0.06;
+      head.rotation.x += 0.16;
+      head.rotation.y += Math.sin(elapsed * 0.7) * 0.05;
     }
     const breath = Math.sin(elapsed * 1.6) * 0.02;
     if (chest) chest.rotation.x += breath;
@@ -308,13 +311,13 @@ export function createRoamSystem(ctx) {
   function applyLiePose(elapsed) {
     const pelvis = bone("Pelvis");
     if (pelvis) {
-      pelvis.position.y -= 0.02;
+      pelvis.position.y -= 0.01;
       pelvis.rotation.x -= 1.42;
     }
     const spine = bone("Spine");
     const chest = bone("Chest");
-    if (spine) spine.rotation.x -= 0.08;
-    if (chest) chest.rotation.x -= 0.04;
+    if (spine) spine.rotation.x -= 0.04;
+    if (chest) chest.rotation.x += 0.02;
     const thighL = bone("ThighL");
     const thighR = bone("ThighR");
     const shinL = bone("ShinL");
@@ -327,43 +330,69 @@ export function createRoamSystem(ctx) {
     const armR = bone("UpperArmR");
     if (armL) armL.rotation.z += 0.28;
     if (armR) armR.rotation.z -= 0.28;
+    const neck = bone("Neck");
     const head = bone("Head");
-    if (head) head.rotation.y += Math.sin(elapsed * 0.6) * 0.04;
+    // Lift the head on the pillow so the hat brim clears the pillow and wall.
+    if (neck) neck.rotation.x += 0.16;
+    if (head) {
+      head.rotation.x += 0.22;
+      head.rotation.y += Math.sin(elapsed * 0.6) * 0.04;
+    }
+  }
+
+  function blockedByBox(x, z, cx, cz, yaw, hx, hz) {
+    const dx = x - cx;
+    const dz = z - cz;
+    const c = Math.cos(-yaw);
+    const s = Math.sin(-yaw);
+    const lx = dx * c - dz * s;
+    const lz = dx * s + dz * c;
+    return Math.abs(lx) < hx && Math.abs(lz) < hz;
   }
 
   function blocked(x, z, y) {
     if (insideCabin) {
       const lx = x - CABIN_INTERIOR_ORIGIN.x;
       const lz = z - CABIN_INTERIOR_ORIGIN.z;
-      if (Math.abs(lx) > 2.85 || lz < -2.35 || lz > 2.35) return true;
-      // bed / table / shelf
-      if (lx < -0.85 && lx > -2.85 && lz < 0.45 && lz > -2.15) return true;
-      if (lx > 0.7 && lx < 2.05 && lz > -0.15 && lz < 0.85) return true;
-      if (lx > 2.05 && lz < -1.55) return true;
+      if (Math.abs(lx) > 2.78 || lz < -2.28 || lz > 2.28) return true;
+      // bed / table / shelf / chair, padded by the boy radius
+      if (lx < -0.72 && lx > -2.92 && lz < 0.58 && lz > -2.22) return true;
+      if (lx > 0.58 && lx < 2.18 && lz > -0.28 && lz < 0.98) return true;
+      if (lx > 1.02 && lx < 1.68 && lz > 0.72 && lz < 1.42) return true;
+      if (lx > 1.95 && lz < -1.42) return true;
       return false;
     }
 
     if (y < -0.16) return true; // deep water
     // cabin walls except porch front
     const cx = 6.0, cz = 1.0, rot = -0.38;
-    const dx = x - cx, dz = z - cz;
-    const lx = dx * Math.cos(-rot) - dz * Math.sin(-rot);
-    const lz = dx * Math.sin(-rot) + dz * Math.cos(-rot);
-    if (Math.abs(lx) < 1.85 && lz > -2.35 && lz < 1.55) return true;
+    if (blockedByBox(x, z, cx, cz, rot, 2.08, 2.18)) {
+      const dx = x - cx, dz = z - cz;
+      const lz = dx * Math.sin(-rot) + dz * Math.cos(-rot);
+      if (lz < 1.72) return true;
+    }
 
-    if (dist2(x, z, -2.0, -8.0) < 1.85 * 1.85) return true;
-    if (dist2(x, z, -4.2, 7.0) < 0.95 * 0.95) return true;
-    if (dist2(x, z, -6.1, 5.75) < 0.72 * 0.72 && pose === "stand") return true;
-    if (dist2(x, z, 5.4, 6.9) < 0.62 * 0.62 && pose === "stand") return true;
-    if (dist2(x, z, 2.75, 7.55) < 0.78 * 0.78 && pose === "stand") return true;
+    if (dist2(x, z, -2.0, -8.0) < 2.35 * 2.35) return true;
+    if (dist2(x, z, -4.2, 7.0) < 1.22 * 1.22) return true;
+    if (blockedByBox(x, z, -6.1, 5.75, 0.58, 1.38, 0.62)) return true;
+    if (blockedByBox(x, z, 5.4, 6.9, -0.28, 0.82, 1.08)) return true;
+    if (blockedByBox(x, z, 2.75, 7.55, -0.18, 1.22, 0.74)) return true;
     for (const [px, pz] of PALM_SPOTS) {
-      if (dist2(x, z, px, pz) < 0.42 * 0.42) return true;
+      if (dist2(x, z, px, pz) < 0.58 * 0.58) return true;
     }
     return false;
   }
 
   function groundY(x, z) {
     if (insideCabin) return CABIN_INTERIOR_ORIGIN.y + 0.06;
+    if (modularIsland?.islandBase && modularIsland?.pier) {
+      groundOrigin.set(x, 14, z);
+      groundRay.set(groundOrigin, groundDir);
+      const hits = groundRay.intersectObjects([modularIsland.islandBase, modularIsland.pier], true);
+      for (const hit of hits) {
+        if (hit.object.isMesh) return hit.point.y;
+      }
+    }
     return walkMap.sample(x, z);
   }
 
@@ -521,17 +550,17 @@ export function createRoamSystem(ctx) {
       pose = pose === "lie" ? "sit" : "lie";
       if (pose === "lie") {
         boyPos.copy(cabinInterior.spots.bedLie);
-        boyPos.y = CABIN_INTERIOR_ORIGIN.y + 0.15;
+        boyPos.y = CABIN_INTERIOR_ORIGIN.y + 0.198;
         yaw = 0;
       } else {
         boyPos.copy(cabinInterior.spots.bedSit);
-        boyPos.y = CABIN_INTERIOR_ORIGIN.y + 0.46;
+        boyPos.y = CABIN_INTERIOR_ORIGIN.y + 0.50;
         yaw = 0.05;
       }
     } else if (f.kind === "chair") {
       pose = "sit";
       boyPos.copy(cabinInterior.spots.chair);
-      boyPos.y = CABIN_INTERIOR_ORIGIN.y + 0.40;
+      boyPos.y = CABIN_INTERIOR_ORIGIN.y + 0.45;
       yaw = Math.PI;
     }
     boy.position.copy(boyPos);
@@ -871,6 +900,9 @@ export function createRoamSystem(ctx) {
     }),
     debugWalkTo(x, z) {
       clickTarget = new THREE.Vector3(x, groundY(x, z), z);
+    },
+    debugFollowCam(on) {
+      followCam = Boolean(on);
     },
     debugTeleport(x, z, faceYaw = 0) {
       const y = groundY(x, z);

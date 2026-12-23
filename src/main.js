@@ -1424,4 +1424,5 @@ window.__GAME__ = {
   roamInteract: (id) => roam && roam.debugInteract(id),
   roamStand: () => roam && roam.standUp(),
   roamWalkTo: (x, z) => roam && roam.debugWalkTo(x, z),
+  roamFollowCam: (on) => roam && roam.debugFollowCam(on),
 };
