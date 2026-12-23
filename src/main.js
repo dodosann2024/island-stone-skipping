@@ -816,6 +816,8 @@ async function initAssets() {
       getActions: () => actions,
       playClip,
       fadeThen,
+      getBodyProxies: () => bodyProxies,
+      getContactWorld: () => contactWorld,
       onPrompt(info) {
         if (!roamMode) {
           interactPill.hidden = true;
@@ -864,6 +866,16 @@ async function initAssets() {
       roam?.setContactShadowsEnabled(on);
     });
     installPhysicsDebug();
+    const bootParams = new URLSearchParams(window.location.search);
+    if (bootParams.get("shadows") === "off") {
+      contactWorld.setContactShadows(false);
+    }
+    if (bootParams.get("proxies") === "1") {
+      bodyProxies.setShowProxies(true);
+    }
+    if (bootParams.get("roam") === "1") {
+      setCameraPreset("hero", true);
+    }
 
     interactPill.addEventListener("click", () => {
       if (!roam) return;
@@ -1295,6 +1307,7 @@ function animate() {
     });
     if (push.hits && (Math.abs(push.x) > 1e-5 || Math.abs(push.z) > 1e-5)) {
       roam.applyWorldPush(push.x, push.z);
+      roam.replantFeet?.();
       boyRoot.updateMatrixWorld(true);
       bodyProxies.update();
     }
@@ -1472,6 +1485,35 @@ window.__GAME__ = {
   roamStand: () => roam && roam.standUp(),
   roamWalkTo: (x, z) => roam && roam.debugWalkTo(x, z),
   roamFollowCam: (on) => roam && roam.debugFollowCam(on),
+  enterRoam: () => setCameraPreset("hero", true),
+  debugSimSteps: (n = 1) => {
+    if (!roam || !mixer) return null;
+    const steps = Math.max(1, Math.min(7200, n | 0));
+    for (let i = 0; i < steps; i++) {
+      roam.update(1 / 60, clock.elapsedTime + i / 60);
+      mixer.update(1 / 60);
+      roam.applyPose(clock.elapsedTime + i / 60);
+      if (boyRoot && bodyProxies && contactWorld) {
+        boyRoot.updateMatrixWorld(true);
+        const proxies = bodyProxies.update();
+        const push = contactWorld.step(1 / 60, {
+          proxies,
+          locomoting: Boolean(roam.isLocomoting()),
+          insideCabin: Boolean(roam.getState().insideCabin),
+        });
+        if (push.hits && (Math.abs(push.x) > 1e-5 || Math.abs(push.z) > 1e-5)) {
+          roam.applyWorldPush(push.x, push.z);
+          roam.replantFeet?.();
+        }
+        bodyProxies.update();
+      }
+    }
+    return roam.locomotion?.getSummary?.() || null;
+  },
+  debugSetMove: (x, z, speed01 = 1) => roam && roam.debugSetMove(x, z, speed01),
+  debugClearMove: () => roam && roam.debugClearMove(),
+  debugSuddenStop: () => roam && roam.debugSuddenStop(),
+  debugTurnInPlace: (d = Math.PI) => roam && roam.debugTurnInPlace(d),
 };
 
 function formatContactTable(report) {
@@ -1505,7 +1547,11 @@ function refreshPhysicsHud() {
   const hud = ensurePhysicsHud();
   hud.hidden = false;
   const report = window.__physicsDebug.getContactReport();
-  hud.textContent = `Phase 1 contact  shadows=${report.contactShadows ? "on" : "off"}\n${formatContactTable(report)}`;
+  const loco = window.__physicsDebug.getLocomotionState?.();
+  const locoLine = loco
+    ? `L1 ${loco.locoState}  spd=${loco.speed.toFixed(2)}  gait=${loco.gait.toFixed(2)}  L=${loco.feet.L.phase}${loco.feet.L.locked ? "*" : ""}  R=${loco.feet.R.phase}${loco.feet.R.locked ? "*" : ""}\n`
+    : "";
+  hud.textContent = `${locoLine}Phase 1 contact  shadows=${report.contactShadows ? "on" : "off"}\n${formatContactTable(report)}`;
 }
 
 function installPhysicsDebug() {
@@ -1581,6 +1627,9 @@ function installPhysicsDebug() {
     getSoleAnchors() {
       return bodyProxies?.getSoleAnchors() || null;
     },
+    getSoleNormals() {
+      return bodyProxies?.getSoleNormals() || null;
+    },
     getSoleContacts() {
       if (!bodyProxies || !contactWorld) return null;
       bodyProxies.update();
@@ -1591,6 +1640,21 @@ function installPhysicsDebug() {
     },
     measureCurrentPose(label) {
       return jointHarness?.measureCurrentPose(label) || null;
+    },
+    getLocomotionState() {
+      return roam?.locomotion?.getState?.() || null;
+    },
+    getLocomotionTelemetry() {
+      return roam?.locomotion?.getTelemetry?.() || [];
+    },
+    getLocomotionSummary() {
+      return roam?.locomotion?.getSummary?.() || null;
+    },
+    debugPlantReport() {
+      return roam?.locomotion?.debugPlantReport?.() || null;
+    },
+    clearLocomotionTelemetry() {
+      roam?.locomotion?.clearTelemetry?.();
     },
     getSeatedContactReport() {
       const report = window.__physicsDebug.getContactReport();

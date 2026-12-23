@@ -5,6 +5,7 @@ import {
   createLoungeDeformer,
   sampleSupportY,
 } from "./restContact.js";
+import { createLocomotion, FIXED_DT } from "./physics/locomotion.js";
 
 const WALK_SPEED = 2.55;
 const BOY_RADIUS = 0.32;
@@ -44,6 +45,8 @@ export function createRoamSystem(ctx) {
     getActions,
     playClip,
     pierSpot,
+    getBodyProxies,
+    getContactWorld,
   } = ctx;
 
   const restQ = {};
@@ -73,6 +76,16 @@ export function createRoamSystem(ctx) {
   let restBlendStamp = 0;
   let lastElapsed = 0;
   let walkingNow = false;
+  let locoAccum = 0;
+  let debugMove = null;
+  let debugSpeed01 = 1;
+  const locomotion = createLocomotion({
+    getBoy,
+    getBones,
+    getBodyProxies,
+    getContactWorld,
+    sampleGroundY: (x, z) => groundY(x, z),
+  });
   const restFrom = new THREE.Vector3();
   const restTo = new THREE.Vector3();
   let restFromYaw = 0;
@@ -215,29 +228,6 @@ export function createRoamSystem(ctx) {
   function bone(name) {
     const bones = getBones();
     return bones[name] || null;
-  }
-
-  function applyWalkPose(elapsed, speed01) {
-    // Additive on top of Idle so bind-pose axes stay intact
-    const swing = Math.sin(elapsed * 8.2) * 0.48 * speed01;
-    const swing2 = Math.sin(elapsed * 8.2 + Math.PI) * 0.48 * speed01;
-    const bob = Math.abs(Math.sin(elapsed * 8.2)) * 0.028 * speed01;
-    const pelvis = bone("Pelvis");
-    if (pelvis) pelvis.position.y += bob;
-    const thighL = bone("ThighL");
-    const thighR = bone("ThighR");
-    const shinL = bone("ShinL");
-    const shinR = bone("ShinR");
-    if (thighL) thighL.rotation.x += swing;
-    if (thighR) thighR.rotation.x += swing2;
-    if (shinL) shinL.rotation.x += Math.max(0.08, -swing) * 0.85;
-    if (shinR) shinR.rotation.x += Math.max(0.08, -swing2) * 0.85;
-    const armL = bone("UpperArmL");
-    const armR = bone("UpperArmR");
-    if (armL) armL.rotation.x += swing2 * 0.7;
-    if (armR) armR.rotation.x += swing * 0.7;
-    const spine = bone("Spine");
-    if (spine) spine.rotation.y += Math.sin(elapsed * 8.2) * 0.05 * speed01;
   }
 
   function restArmsOnLap(blend, elapsed, warm = false) {
@@ -664,6 +654,7 @@ export function createRoamSystem(ctx) {
     if (mixer) {
       playClip("Idle", 0.2, THREE.LoopRepeat, false, 1.0, 1.0);
     }
+    locomotion.reset(boyPos, yaw);
     ctx.onPoseChange && ctx.onPoseChange(pose, null);
   }
 
@@ -824,7 +815,8 @@ export function createRoamSystem(ctx) {
     if (!insideCabin && Math.abs(y - boyPos.y) > 0.62) return false;
     boyPos.x = nx;
     boyPos.z = nz;
-    boyPos.y = THREE.MathUtils.lerp(boyPos.y, y, Math.min(1, dt * 12));
+    // L1: root height comes from dual-foot support, not a single center sample.
+    boyPos.y = y;
     return true;
   }
 
@@ -849,6 +841,7 @@ export function createRoamSystem(ctx) {
       controls.minDistance = 2.4;
       controls.maxDistance = 16;
       playClip("Idle", 0.15, THREE.LoopRepeat, false, 1, 1);
+      locomotion.reset(boyPos, yaw);
     } else {
       standUp();
       if (insideCabin) exitCabin();
@@ -870,6 +863,7 @@ export function createRoamSystem(ctx) {
     boyPos.copy(pierSpot);
     yaw = 0;
     playClip("Idle", 0.12, THREE.LoopRepeat, false, 1, 1);
+    locomotion.reset(boyPos, yaw);
   }
 
   // Input
@@ -1019,24 +1013,47 @@ export function createRoamSystem(ctx) {
     }
 
     walkingNow = moving;
-    if (moving) {
-      pose = insideCabin ? "cabin" : "walk";
-      const len = Math.hypot(mx, mz) || 1;
-      const spd = WALK_SPEED * (insideCabin ? 0.72 : 1);
-      const nx = boyPos.x + (mx / len) * spd * dt;
-      const nz = boyPos.z + (mz / len) * spd * dt;
-      tryMove(nx, nz, dt);
-      const targetYaw = Math.atan2(mx, mz);
-      yaw = angLerp(yaw, targetYaw, Math.min(1, dt * 10));
-      stepTimer += dt * spd;
-      if (stepTimer > 0.42) {
-        stepTimer = 0;
-        lastSurface = insideCabin ? "wood" : walkMap.surfaceKind(boyPos.x, boyPos.z, boyPos.y);
-        audio.playFootstep(lastSurface);
-        if (!insideCabin && boyPos.y < 0.08 && boyPos.y > -0.14) audio.playWading();
+    if (debugMove) {
+      mx = debugMove.x;
+      mz = debugMove.z;
+      moving = Math.hypot(mx, mz) > 0.04;
+      walkingNow = moving;
+    }
+    if (!resting) {
+      locoAccum += Math.min(dt, 0.1);
+      let steps = 0;
+      const speed01 = debugMove ? debugSpeed01 : (insideCabin ? 0.72 : 1);
+      while (locoAccum >= FIXED_DT && steps < 4) {
+        const intent = {
+          mx,
+          mz,
+          speed01: moving ? speed01 : 0,
+          wantMove: moving,
+        };
+        const result = locomotion.step(boyPos, FIXED_DT, intent, tryMove);
+        yaw = result.yaw;
+        locoAccum -= FIXED_DT;
+        steps += 1;
       }
-    } else if (!resting) {
-      pose = insideCabin ? "cabin" : "stand";
+      if (steps >= 4) locoAccum = 0;
+      const loco = locomotion.getState();
+      if (loco.locoState === "Walk" || loco.locoState === "Start" || loco.speed > 0.04) {
+        pose = insideCabin ? "cabin" : "walk";
+        walkingNow = true;
+      } else if (!resting) {
+        pose = insideCabin ? "cabin" : "stand";
+        walkingNow = false;
+      }
+      const planted = (loco.feet.L.phase === "contact_confirm" || loco.feet.R.phase === "contact_confirm");
+      if (planted) {
+        stepTimer += dt;
+        if (stepTimer > 0.12) {
+          stepTimer = 0;
+          lastSurface = insideCabin ? "wood" : walkMap.surfaceKind(boyPos.x, boyPos.z, boyPos.y);
+          audio.playFootstep(lastSurface);
+          if (!insideCabin && boyPos.y < 0.08 && boyPos.y > -0.14) audio.playWading();
+        }
+      }
     }
 
     if (restBlendTarget > 0 || restBlend > 0.02) {
@@ -1107,9 +1124,15 @@ export function createRoamSystem(ctx) {
   function applyPose(elapsed) {
     if (!enabled) return false;
     const mixer = getMixer();
-    if (pose === "walk") {
-      if (mixer) mixer.update(0); // keep mixer from fighting; we'll still call mixer in main
-      applyWalkPose(elapsed, 1);
+    const resting = pose === "sit" || pose === "warm" || pose === "lounge" || pose === "lie" || restBlend > 0.02;
+    if (!resting && (pose === "walk" || pose === "stand" || pose === "cabin")) {
+      if (mixer) mixer.update(0);
+      locomotion.applyPose(boyPos, yaw);
+      const boy = getBoy();
+      if (boy) {
+        boy.position.copy(boyPos);
+        boy.rotation.y = yaw;
+      }
       return true;
     }
     const blend = easeInOut(restBlend);
@@ -1185,6 +1208,7 @@ export function createRoamSystem(ctx) {
         boy.position.copy(boyPos);
         boy.rotation.y = yaw;
       }
+      locomotion.reset(boyPos, yaw);
       camera.position.set(x - 3.2, y + 2.3, z - 3.6);
       controls.target.set(x, y + 1.1, z);
       controls.update();
@@ -1209,6 +1233,29 @@ export function createRoamSystem(ctx) {
       }
     },
     isLocomoting: () => walkingNow && (pose === "walk" || pose === "cabin" || pose === "stand"),
+    locomotion,
+    debugSetMove(x, z, speed01 = 1) {
+      debugMove = { x, z };
+      debugSpeed01 = speed01;
+    },
+    debugClearMove() {
+      debugMove = null;
+      debugSpeed01 = 1;
+    },
+    debugSuddenStop() {
+      debugMove = null;
+      locomotion.requestSuddenStop();
+    },
+    debugTurnInPlace(deltaYaw = Math.PI) {
+      debugMove = null;
+      locomotion.requestTurnInPlace(deltaYaw);
+    },
+    replantFeet() {
+      if (pose === "sit" || pose === "warm" || pose === "lounge" || pose === "lie") return;
+      locomotion.replantAfterPush(boyPos);
+      const boy = getBoy();
+      if (boy) boy.position.copy(boyPos);
+    },
     setContactShadowsEnabled(on) {
       contactShadow.setEnabled(on);
     },

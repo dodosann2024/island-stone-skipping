@@ -325,6 +325,10 @@ export function createBodyProxies(boyScene, worldScene) {
     return new THREE.Vector3().crossVectors(ball.clone().sub(heel), toe.clone().sub(heel)).normalize();
   }
   const soleBindNormal = { L: soleNormalLocal("L"), R: soleNormalLocal("R") };
+  const bindSoleWorld = {
+    L: soleBindNormal.L.clone().transformDirection(bones.FootL.matrixWorld).normalize(),
+    R: soleBindNormal.R.clone().transformDirection(bones.FootR.matrixWorld).normalize(),
+  };
 
   restoreBones(bones, snap);
   boyScene.updateMatrixWorld(true);
@@ -504,6 +508,13 @@ export function createBodyProxies(boyScene, worldScene) {
     return out;
   }
 
+  function getBindSoleNormals() {
+    return {
+      L: bindSoleWorld.L.clone(),
+      R: bindSoleWorld.R.clone(),
+    };
+  }
+
   function getSnapshot() {
     const parts = {};
     for (const id of PROXY_IDS) {
@@ -582,6 +593,7 @@ export function createBodyProxies(boyScene, worldScene) {
     measureSkinnedBottoms,
     getSoleAnchors,
     getSoleNormals,
+    getBindSoleNormals,
     soleCalibration: {
       note: "Virtual heel/ball/toe anchors fitted to sole vertices. Not toe bones.",
       L: {
