@@ -239,6 +239,36 @@ export function createRoamSystem(ctx) {
     if (spine) spine.rotation.y += Math.sin(elapsed * 8.2) * 0.05 * speed01;
   }
 
+  function restArmsOnLap(blend, elapsed, warm = false) {
+    const armL = bone("UpperArmL");
+    const armR = bone("UpperArmR");
+    const foreL = bone("ForearmL");
+    const foreR = bone("ForearmR");
+    const handL = bone("HandL");
+    const handR = bone("HandR");
+    const sway = warm ? Math.sin(elapsed * 1.7) * 0.025 : 0;
+    // Keep the upper arms close to the ribs and fold the elbows so the
+    // hands settle onto the thighs instead of hovering in front of the chest.
+    if (armL) {
+      armL.rotation.x -= (0.42 + sway) * blend;
+      armL.rotation.z += 0.08 * blend;
+    }
+    if (armR) {
+      armR.rotation.x -= (0.42 - sway) * blend;
+      armR.rotation.z -= 0.08 * blend;
+    }
+    if (foreL) {
+      foreL.rotation.x -= 0.96 * blend;
+      foreL.rotation.y += 0.12 * blend;
+    }
+    if (foreR) {
+      foreR.rotation.x -= 0.96 * blend;
+      foreR.rotation.y -= 0.12 * blend;
+    }
+    if (handL) handL.rotation.x += 0.18 * blend;
+    if (handR) handR.rotation.x += 0.18 * blend;
+  }
+
   function applySitPose(warm, elapsed, drop = 0.16, thigh = 1.42, shin = -1.22, blend = 1) {
     const pelvis = bone("Pelvis");
     if (pelvis) pelvis.position.y -= drop * blend;
@@ -254,116 +284,152 @@ export function createRoamSystem(ctx) {
     if (thighR) thighR.rotation.x -= thigh * blend;
     if (shinL) shinL.rotation.x += shin * blend;
     if (shinR) shinR.rotation.x += shin * blend;
-    if (footL) footL.rotation.x += 0.28 * blend;
-    if (footR) footR.rotation.x += 0.28 * blend;
+    if (footL) footL.rotation.x += 0.22 * blend;
+    if (footR) footR.rotation.x += 0.22 * blend;
     const spine = bone("Spine");
-    if (spine) spine.rotation.x += (warm ? 0.08 : -0.04) * blend;
+    if (spine) spine.rotation.x += (warm ? 0.06 : -0.03) * blend;
+    restArmsOnLap(blend, elapsed, warm);
     if (warm) {
-      const sway = Math.sin(elapsed * 2.1) * 0.08;
-      const armL = bone("UpperArmL");
-      const armR = bone("UpperArmR");
-      const foreL = bone("ForearmL");
-      const foreR = bone("ForearmR");
-      if (armL) {
-        armL.rotation.x -= (0.72 + sway) * blend;
-        armL.rotation.z += 0.22 * blend;
-      }
-      if (armR) {
-        armR.rotation.x -= (0.72 - sway) * blend;
-        armR.rotation.z -= 0.22 * blend;
-      }
-      if (foreL) foreL.rotation.x -= 0.48 * blend;
-      if (foreR) foreR.rotation.x -= 0.48 * blend;
       const head = bone("Head");
-      if (head) head.rotation.x += (0.10 + Math.sin(elapsed * 1.3) * 0.03) * blend;
-    } else {
-      const armL = bone("UpperArmL");
-      const armR = bone("UpperArmR");
-      if (armL) armL.rotation.x -= 0.34 * blend;
-      if (armR) armR.rotation.x -= 0.34 * blend;
-      const handL = bone("HandL");
-      const handR = bone("HandR");
-      if (handL) handL.rotation.x += 0.12 * blend;
-      if (handR) handR.rotation.x += 0.12 * blend;
+      if (head) head.rotation.x += (0.08 + Math.sin(elapsed * 1.3) * 0.03) * blend;
     }
   }
 
   function applyLoungePose(elapsed, blend = 1) {
+    const sit = easeInOut(THREE.MathUtils.clamp(blend / 0.34, 0, 1));
+    const recline = easeInOut(THREE.MathUtils.clamp((blend - 0.22) / 0.56, 0, 1));
+    const settle = easeInOut(THREE.MathUtils.clamp((blend - 0.72) / 0.28, 0, 1));
     const pelvis = bone("Pelvis");
     if (pelvis) {
-      pelvis.position.y -= 0.04 * blend;
-      // Recline onto the sling, keeping the torso propped so the straw hat stays in front of the cloth.
-      pelvis.rotation.x -= 0.78 * blend;
+      pelvis.position.y -= 0.05 * sit + 0.02 * recline + 0.01 * settle;
+      pelvis.rotation.x -= 0.28 * sit + 0.58 * recline;
     }
     const spine = bone("Spine");
     const chest = bone("Chest");
-    if (spine) spine.rotation.x -= 0.14 * blend;
-    if (chest) chest.rotation.x -= 0.06 * blend;
+    if (spine) spine.rotation.x -= 0.12 * recline;
+    if (chest) chest.rotation.x -= 0.06 * recline;
     const thighL = bone("ThighL");
     const thighR = bone("ThighR");
     const shinL = bone("ShinL");
     const shinR = bone("ShinR");
-    if (thighL) thighL.rotation.x -= 0.52 * blend;
-    if (thighR) thighR.rotation.x -= 0.52 * blend;
-    // Keep the calves and sandals on top of the sling instead of dropping through it.
-    if (shinL) shinL.rotation.x += 0.34 * blend;
-    if (shinR) shinR.rotation.x += 0.34 * blend;
+    if (thighL) thighL.rotation.x -= 0.86 * sit - 0.28 * recline;
+    if (thighR) thighR.rotation.x -= 0.86 * sit - 0.28 * recline;
+    if (shinL) shinL.rotation.x += -0.92 * sit + 1.18 * recline;
+    if (shinR) shinR.rotation.x += -0.92 * sit + 1.18 * recline;
     const footL = bone("FootL");
     const footR = bone("FootR");
-    if (footL) footL.rotation.x += 0.58 * blend;
-    if (footR) footR.rotation.x += 0.58 * blend;
+    // Relaxed ankles: slight plantarflexion and a small outward turn.
+    if (footL) {
+      footL.rotation.x += 0.18 * sit + 0.32 * recline;
+      footL.rotation.z += 0.14 * recline;
+    }
+    if (footR) {
+      footR.rotation.x += 0.18 * sit + 0.32 * recline;
+      footR.rotation.z -= 0.14 * recline;
+    }
     const armL = bone("UpperArmL");
     const armR = bone("UpperArmR");
+    const foreL = bone("ForearmL");
+    const foreR = bone("ForearmR");
+    const handL = bone("HandL");
+    const handR = bone("HandR");
     if (armL) {
-      armL.rotation.z += 0.38 * blend;
-      armL.rotation.x -= 0.18 * blend;
+      armL.rotation.z += 0.08 * sit + 0.1 * recline;
+      armL.rotation.x += 0.06 * sit + 0.12 * recline;
     }
     if (armR) {
-      armR.rotation.z -= 0.38 * blend;
-      armR.rotation.x -= 0.18 * blend;
+      armR.rotation.z -= 0.08 * sit + 0.1 * recline;
+      armR.rotation.x += 0.06 * sit + 0.12 * recline;
     }
+    if (foreL) {
+      foreL.rotation.x -= 0.36 * sit + 0.42 * recline;
+      foreL.rotation.y += 0.08 * recline;
+    }
+    if (foreR) {
+      foreR.rotation.x -= 0.36 * sit + 0.42 * recline;
+      foreR.rotation.y -= 0.08 * recline;
+    }
+    if (handL) handL.rotation.x += 0.14 * recline;
+    if (handR) handR.rotation.x += 0.14 * recline;
     const neck = bone("Neck");
     const head = bone("Head");
-    // Tip the face toward the sea so the hat brim stays in front of the rails.
-    if (neck) neck.rotation.x += 0.10 * blend;
+    // Let the head fall back into the upper sling.
+    if (neck) neck.rotation.x -= 0.18 * recline;
     if (head) {
-      head.rotation.x += 0.16 * blend;
-      head.rotation.y += Math.sin(elapsed * 0.7) * 0.05 * blend;
+      head.rotation.x -= 0.22 * recline;
+      head.rotation.y += Math.sin(elapsed * 0.55) * 0.035 * recline;
     }
-    const breath = Math.sin(elapsed * 1.6) * 0.02;
-    if (chest) chest.rotation.x += breath * blend;
+    const breath = Math.sin(elapsed * 1.55) * 0.028;
+    if (chest) chest.rotation.x += breath * recline;
+    if (spine) spine.position.y += breath * 0.35 * recline;
   }
 
   function applyLiePose(elapsed, blend = 1) {
+    const sit = easeInOut(THREE.MathUtils.clamp(blend / 0.32, 0, 1));
+    const swing = easeInOut(THREE.MathUtils.clamp((blend - 0.22) / 0.34, 0, 1));
+    const recline = easeInOut(THREE.MathUtils.clamp((blend - 0.48) / 0.52, 0, 1));
     const pelvis = bone("Pelvis");
     if (pelvis) {
-      pelvis.position.y -= 0.03 * blend;
-      pelvis.rotation.x -= 1.52 * blend;
+      pelvis.position.y -= 0.04 * sit + 0.02 * recline;
+      pelvis.rotation.x -= 0.18 * sit + 1.38 * recline;
     }
     const spine = bone("Spine");
     const chest = bone("Chest");
-    if (spine) spine.rotation.x -= 0.02 * blend;
-    if (chest) chest.rotation.x += 0.01 * blend;
+    if (spine) spine.rotation.x -= 0.04 * recline;
+    if (chest) chest.rotation.x += 0.02 * recline;
     const thighL = bone("ThighL");
     const thighR = bone("ThighR");
     const shinL = bone("ShinL");
     const shinR = bone("ShinR");
-    if (thighL) thighL.rotation.x -= 0.02 * blend;
-    if (thighR) thighR.rotation.x -= 0.02 * blend;
-    if (shinL) shinL.rotation.x += 0.02 * blend;
-    if (shinR) shinR.rotation.x += 0.02 * blend;
+    if (thighL) thighL.rotation.x -= (1.22 * sit - 1.08 * swing - 0.08 * recline);
+    if (thighR) thighR.rotation.x -= (1.22 * sit - 1.08 * swing - 0.08 * recline);
+    if (shinL) shinL.rotation.x += (-1.2 * sit + 1.18 * swing + 0.08 * recline);
+    if (shinR) shinR.rotation.x += (-1.2 * sit + 1.18 * swing + 0.08 * recline);
+    const footL = bone("FootL");
+    const footR = bone("FootR");
+    if (footL) {
+      footL.rotation.x += 0.52 * recline;
+      footL.rotation.z += 0.18 * recline;
+    }
+    if (footR) {
+      footR.rotation.x += 0.52 * recline;
+      footR.rotation.z -= 0.18 * recline;
+    }
     const armL = bone("UpperArmL");
     const armR = bone("UpperArmR");
-    if (armL) armL.rotation.z += 0.34 * blend;
-    if (armR) armR.rotation.z -= 0.34 * blend;
+    const foreL = bone("ForearmL");
+    const foreR = bone("ForearmR");
+    const handL = bone("HandL");
+    const handR = bone("HandR");
+    if (armL) {
+      armL.rotation.z += 0.08 * recline + 0.06 * sit;
+      armL.rotation.x += 0.16 * recline;
+    }
+    if (armR) {
+      armR.rotation.z -= 0.08 * recline + 0.06 * sit;
+      armR.rotation.x += 0.16 * recline;
+    }
+    if (foreL) {
+      foreL.rotation.x -= 0.52 * recline + 0.46 * sit;
+      foreL.rotation.y += 0.06 * recline;
+    }
+    if (foreR) {
+      foreR.rotation.x -= 0.52 * recline + 0.46 * sit;
+      foreR.rotation.y -= 0.06 * recline;
+    }
+    if (handL) handL.rotation.x += 0.18 * recline;
+    if (handR) handR.rotation.x += 0.18 * recline;
     const neck = bone("Neck");
     const head = bone("Head");
-    // Rest the head on the pillow; a small lift keeps the hat brim off the wall.
-    if (neck) neck.rotation.x += 0.06 * blend;
+    // Nestle the head back into the pillow bowl. Hat and sandals stay fused to the mesh.
+    if (neck) neck.rotation.x -= 0.12 * recline;
     if (head) {
-      head.rotation.x += 0.08 * blend;
-      head.rotation.y += Math.sin(elapsed * 0.6) * 0.04 * blend;
+      head.rotation.x -= 0.16 * recline;
+      head.rotation.y += Math.sin(elapsed * 0.5) * 0.03 * recline;
     }
+    const breath = Math.sin(elapsed * 1.28) * 0.03;
+    if (chest) chest.rotation.x += breath * recline;
+    if (spine) spine.position.y += breath * 0.4 * recline;
   }
 
   function easeInOut(t) {
@@ -379,14 +445,14 @@ export function createRoamSystem(ctx) {
       return { root: modularIsland?.campfireLog, fromY: 2.0, soft: false, sink: 0.008 };
     }
     if (pose === "lounge") {
-      return { root: modularIsland?.loungeChair, fromY: 2.2, soft: true, sink: 0.018 };
+      return { root: modularIsland?.loungeChair, fromY: 2.2, soft: true, sink: 0.012 };
     }
     if (insideCabin && (pose === "sit" || pose === "lie")) {
       return {
         root: cabinInterior.group,
         fromY: CABIN_INTERIOR_ORIGIN.y + 1.4,
         soft: pose === "lie" || facility?.id === "bed",
-        sink: pose === "lie" ? 0.016 : 0.005,
+        sink: pose === "lie" ? 0.028 : 0.005,
       };
     }
     return null;
@@ -400,27 +466,31 @@ export function createRoamSystem(ctx) {
     boy.updateMatrixWorld(true);
     const pelvis = new THREE.Vector3();
     const chest = new THREE.Vector3();
-    const thighL = new THREE.Vector3();
+    const head = new THREE.Vector3();
+    const shinL = new THREE.Vector3();
+    const shinR = new THREE.Vector3();
     const footL = new THREE.Vector3();
     const footR = new THREE.Vector3();
     bones.Pelvis.getWorldPosition(pelvis);
     bones.Chest?.getWorldPosition(chest);
-    bones.ThighL?.getWorldPosition(thighL);
+    bones.Head?.getWorldPosition(head);
+    bones.ShinL?.getWorldPosition(shinL);
+    bones.ShinR?.getWorldPosition(shinR);
     bones.FootL?.getWorldPosition(footL);
     bones.FootR?.getWorldPosition(footR);
 
     // Bone-to-skin offsets measured on this rig: the seat contact sits just
     // below the pelvis/thigh line, not at the dangling feet.
     let contactY = pelvis.y - 0.082;
-    if (pose === "lounge") contactY = Math.min(pelvis.y - 0.072, chest.y - 0.092);
+    if (pose === "lounge") contactY = Math.min(pelvis.y - 0.046, chest.y - 0.058);
     if (pose === "lie") contactY = Math.min(pelvis.y - 0.048, chest.y - 0.042);
 
     const surfaceY = sampleSupportY(support.root, pelvis.x, pelvis.z, support.fromY);
     if (surfaceY == null) return;
     const gap = contactY - surfaceY;
-    if (!restSettled) {
-      // Close a hover gap; never lift the body back off a surface it already meets.
-      if (gap > 0.003) boyPos.y -= gap - support.sink;
+    if (!restSettled || pose === "lounge") {
+      // Lift a buried body onto the support, or close a hover gap, then keep a small contact sink.
+      if (Math.abs(gap) > 0.003) boyPos.y -= gap - support.sink;
       restSettled = true;
       restTo.y = boyPos.y;
     }
@@ -432,13 +502,18 @@ export function createRoamSystem(ctx) {
     } else {
       contactShadow.hide();
     }
+    const body = {
+      pelvis,
+      chest: chest.lengthSq() ? chest : pelvis,
+      head: head.lengthSq() ? head : chest,
+      calfL: shinL.lengthSq() ? shinL : footL,
+      calfR: shinR.lengthSq() ? shinR : footR,
+    };
     if (pose === "lounge" && loungeDeformer) {
-      loungeDeformer.setAnchors([
-        { x: pelvis.x, z: pelvis.z, r: 0.32, w: 0.085 },
-        { x: chest.x, z: chest.z, r: 0.30, w: 0.072 },
-        { x: footL.x, z: footL.z, r: 0.16, w: 0.008 },
-        { x: footR.x, z: footR.z, r: 0.16, w: 0.008 },
-      ]);
+      loungeDeformer.setBody(body);
+    }
+    if (pose === "lie") {
+      cabinInterior.setBedBody?.(body);
     }
   }
 
@@ -572,7 +647,9 @@ export function createRoamSystem(ctx) {
     restSettled = false;
     contactShadow.hide();
     loungeDeformer?.setLoad(false);
+    loungeDeformer?.setBody(null);
     cabinInterior.setBedLoad?.(false);
+    cabinInterior.setBedBody?.(null);
     const boyStand = getBoy();
     if (boyStand) {
       boyStand.rotation.x = 0;
@@ -718,7 +795,7 @@ export function createRoamSystem(ctx) {
     yaw = targetYaw;
     boy.rotation.x = 0;
     loungeDeformer?.setLoad(pose === "lounge");
-    cabinInterior.setBedLoad?.(pose === "lie" || (pose === "sit" && f.id === "bed"));
+    cabinInterior.setBedLoad?.(pose === "lie");
     audio.playUiChime();
     ctx.onPoseChange && ctx.onPoseChange(pose, f);
     return true;
@@ -871,11 +948,12 @@ export function createRoamSystem(ctx) {
     }
 
     lastElapsed = elapsed;
-    const blendU = THREE.MathUtils.clamp((elapsed - restBlendStamp) / 0.5, 0, 1);
+    const blendDur = restKind === "lounge" || restKind === "lie" ? 1.15 : 0.55;
+    const blendU = THREE.MathUtils.clamp((elapsed - restBlendStamp) / blendDur, 0, 1);
     restBlend = restBlendTarget > 0.5 ? blendU : 1 - blendU;
     if (restBlendTarget <= 0 && blendU >= 1) restBlend = 0;
     if (restBlendTarget >= 1 && blendU >= 1) restBlend = 1;
-    loungeDeformer?.update(dt);
+    loungeDeformer?.update(dt, elapsed);
     if (exitingPose && restBlend <= 0.02) finishStand();
 
     const resting = pose === "sit" || pose === "warm" || pose === "lounge" || pose === "lie" || restBlend > 0.02;
