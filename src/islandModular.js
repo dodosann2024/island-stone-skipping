@@ -549,12 +549,12 @@ export async function loadModularIsland(scene, sunDir, maxAnisotropy, onProgress
     if (o.isMesh) o.userData.skipSupport = true;
   });
   const benchSeatProbe = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.06, 0.32),
+    new THREE.PlaneGeometry(1.06, 0.24),
     new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide })
   );
   benchSeatProbe.name = "bench_seat_probe";
   benchSeatProbe.rotation.x = -Math.PI / 2;
-  benchSeatProbe.position.set(0, 0.228, 0.06);
+  benchSeatProbe.position.set(0, 0.189, 0.045);
   benchSeatProbe.userData.skipSupport = false;
   bench.add(benchSeatProbe);
   islandGroup.add(bench);

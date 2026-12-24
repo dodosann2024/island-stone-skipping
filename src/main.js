@@ -1473,7 +1473,15 @@ window.__GAME__ = {
   roamStand: () => roam && roam.standUp(),
   roamWalkTo: (x, z) => roam && roam.debugWalkTo(x, z),
   roamFollowCam: (on) => roam && roam.debugFollowCam(on),
-  getAuditRefs: () => ({ scene, camera, controls, modularIsland, cabinInterior, boyRoot, bones, contactWorld, roam, walkMap, pierSpot: PIER_SPOT }),
+  getAuditRefs: () => ({ scene, camera, controls, modularIsland, cabinInterior, boyRoot, bones, contactWorld, roam, walkMap, pierSpot: PIER_SPOT, renderer, sunLight }),
+    setAllShadows(on) {
+      const v = Boolean(on);
+      renderer.shadowMap.enabled = v;
+      sunLight.castShadow = v;
+      contactWorld?.setContactShadows(v);
+      roam?.setContactShadowsEnabled?.(v);
+      scene.traverse((o) => { if (o.material) { const mats = Array.isArray(o.material) ? o.material : [o.material]; mats.forEach(m => { m.needsUpdate = true; }); } });
+    },
 };
 
 function formatContactTable(report) {

@@ -6,6 +6,8 @@ import {
   createLoungeDeformer,
   sampleSupportY,
 } from "./restContact.js";
+import { createSitSolver } from "./physics/sitSolver.js";
+import { createSitStateMachine } from "./physics/sitStateMachine.js";
 
 const WALK_SPEED = 2.55;
 const BOY_RADIUS = 0.32;
@@ -80,6 +82,8 @@ export function createRoamSystem(ctx) {
   let restToYaw = 0;
   const loungeDeformer = modularIsland?.loungeChair ? createLoungeDeformer(modularIsland.loungeChair) : null;
   const contactShadow = createContactShadow(scene);
+  const sitSolver = createSitSolver({ scene, getBoy, getBones });
+  let sitStateMachine = null;
 
   const boyPos = new THREE.Vector3();
   const tmp = new THREE.Vector3();
@@ -326,6 +330,143 @@ export function createRoamSystem(ctx) {
     }
     if (handL) handL.rotation.x += 0.14 * blend;
     if (handR) handR.rotation.x += 0.12 * blend;
+  }
+
+  sitStateMachine = createSitStateMachine({
+    sitSolver,
+    getBoy,
+    applyWalkPose,
+  });
+
+  function buildFurnitureDescriptor(kindId) {
+    const gndOut = (x, z) => groundY(x, z);
+    const cabinFloorY = CABIN_INTERIOR_ORIGIN.y + CABIN_LAYOUT.floorTopY;
+    const gndCab = () => cabinFloorY;
+
+    if (kindId === "bench") {
+      const b = modularIsland?.bench;
+      const bPos = b ? b.position.clone() : new THREE.Vector3(2.75, benchGndY, 7.55);
+      const bYaw = b ? b.rotation.y : -0.18;
+      return {
+        id: "bench",
+        seatCenter: bPos,
+        seatYaw: bYaw,
+        seatTopY: bPos.y + 0.189,
+        seatDepth: 0.235,
+        seatWidth: 1.08,
+        seatFrontZ: 0.160,
+        hasBackrest: true,
+        backrestZ: -0.075,
+        backrestAngleRad: 0.15,
+        backrestTopY: bPos.y + 0.555,
+        groundYFn: gndOut,
+        handStyle: "bench_cozy",
+        requiredContacts: ["buttockL", "buttockR", "thighL", "thighR", "footL", "footR", "lowerBack", "upperBack", "handL", "handR"],
+      };
+    }
+
+    if (kindId === "chair") {
+      const cPos = new THREE.Vector3(
+        CABIN_INTERIOR_ORIGIN.x + CABIN_LAYOUT.chairCenter.x,
+        cabinFloorY,
+        CABIN_INTERIOR_ORIGIN.z + CABIN_LAYOUT.chairCenter.z
+      );
+      return {
+        id: "chair",
+        seatCenter: cPos,
+        seatYaw: Math.PI,
+        seatTopY: cabinFloorY + S.chair.seatHeightM,
+        seatDepth: S.chair.seatDepthM,
+        seatWidth: S.chair.seatWidthM,
+        seatFrontZ: S.chair.seatDepthM * 0.5,
+        hasBackrest: true,
+        backrestZ: -S.chair.seatDepthM * 0.5 + 0.015,
+        backrestAngleRad: 0.10,
+        backrestTopY: cabinFloorY + S.chair.backrestTopHeightM,
+        groundYFn: gndCab,
+        handStyle: "chair_table",
+        requiredContacts: ["buttockL", "buttockR", "thighL", "thighR", "footL", "footR", "lowerBack", "upperBack", "handL", "handR"],
+      };
+    }
+
+    if (kindId === "campfire") {
+      const log = modularIsland?.campfireLog;
+      const lPos = log ? log.position.clone() : new THREE.Vector3(-6.06, logGndY, 5.78);
+      let topY = logGndY + S.campfire.logSeatHeightM;
+      if (log) {
+        log.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(log);
+        topY = box.max.y - 0.01;
+      }
+      const fireYaw = Math.atan2(-4.2 - lPos.x, 7.0 - lPos.z);
+      return {
+        id: "campfire",
+        seatCenter: lPos,
+        seatYaw: fireYaw,
+        seatTopY: topY,
+        seatDepth: 0.24,
+        seatWidth: 1.20,
+        seatFrontZ: 0.12,
+        hasBackrest: false,
+        backrestZ: -0.12,
+        backrestAngleRad: 0,
+        backrestTopY: topY,
+        groundYFn: gndOut,
+        handStyle: "campfire_warm",
+        requiredContacts: ["buttockL", "buttockR", "thighL", "thighR", "footL", "footR", "handL", "handR"],
+      };
+    }
+
+    if (kindId === "bed_sit") {
+      const bedFrontZ = CABIN_INTERIOR_ORIGIN.z + CABIN_LAYOUT.bedCenter.z + S.bed.frameLengthM * 0.5;
+      const bPos = new THREE.Vector3(
+        CABIN_INTERIOR_ORIGIN.x + CABIN_LAYOUT.bedCenter.x,
+        cabinFloorY,
+        bedFrontZ - 0.14
+      );
+      return {
+        id: "bed_sit",
+        seatCenter: bPos,
+        seatYaw: 0.05,
+        seatTopY: cabinFloorY + S.bed.mattressTopHeightM - 0.035,
+        seatDepth: 0.24,
+        seatWidth: 0.92,
+        seatFrontZ: 0.12,
+        hasBackrest: false,
+        backrestZ: -0.12,
+        backrestAngleRad: 0,
+        backrestTopY: cabinFloorY + S.bed.mattressTopHeightM,
+        groundYFn: gndCab,
+        handStyle: "bed_edge",
+        requiredContacts: ["buttockL", "buttockR", "thighL", "thighR", "handL", "handR"],
+      };
+    }
+
+    if (kindId === "lounge_sit") {
+      const lc = modularIsland?.loungeChair;
+      const lcPos = lc ? lc.position.clone() : new THREE.Vector3(5.4, loungeGndY, 6.9);
+      const lcYaw = lc ? lc.rotation.y : -0.28;
+      // Sit on the side/edge of the lounger before reclining into the approved beach lounger lying pose
+      const sideX = Math.cos(lcYaw) * 0.18;
+      const sideZ = -Math.sin(lcYaw) * 0.18;
+      return {
+        id: "lounge_sit",
+        seatCenter: new THREE.Vector3(lcPos.x + sideX, lcPos.y, lcPos.z + sideZ),
+        seatYaw: lcYaw + Math.PI * 0.5,
+        seatTopY: lcPos.y + 0.23,
+        seatDepth: 0.24,
+        seatWidth: 0.52,
+        seatFrontZ: 0.12,
+        hasBackrest: false,
+        backrestZ: -0.12,
+        backrestAngleRad: 0,
+        backrestTopY: lcPos.y + 0.23,
+        groundYFn: gndOut,
+        handStyle: "bed_edge",
+        requiredContacts: ["buttockL", "buttockR", "thighL", "thighR", "handL", "handR"],
+      };
+    }
+    return null;
   }
 
   function applySitPose(warm, elapsed, drop = 0.16, thigh = 1.42, shin = -1.22, blend = 1, style = "bench") {
@@ -821,6 +962,7 @@ export function createRoamSystem(ctx) {
 
   function finishStand() {
     const stoodFromBed = insideCabin && (restKind === "lie" || facility?.id === "bed");
+    sitStateMachine?.cancel();
     pose = insideCabin ? "cabin" : "stand";
     facility = null;
     lookout = false;
@@ -850,7 +992,19 @@ export function createRoamSystem(ctx) {
     ctx.onPoseChange && ctx.onPoseChange(pose, null);
   }
 
-  function standUp() {
+  function standUp(opts = {}) {
+    if (sitStateMachine?.isActive()) {
+      exitingPose = true;
+      sitStateMachine.startStand({
+        duration: opts.duration,
+        onComplete: (finalPos, finalYaw) => {
+          boyPos.copy(finalPos);
+          yaw = finalYaw;
+          finishStand();
+        },
+      });
+      return;
+    }
     if (pose === "stand" || pose === "walk" || pose === "cabin") {
       finishStand();
       return;
@@ -901,7 +1055,7 @@ export function createRoamSystem(ctx) {
     playClip("Idle", 0.15, THREE.LoopRepeat, false, 1, 1);
   }
 
-  function interact(target) {
+  function interact(target, opts = {}) {
     const f = target || nearestFacility();
     if (!f) return false;
     audio.unlock();
@@ -946,35 +1100,67 @@ export function createRoamSystem(ctx) {
     clickTarget = null;
     const boy = getBoy();
     let targetYaw = yaw;
-    if (f.kind === "sitWarm") {
-      pose = "warm";
-      restTo.set(f.pos.x, f.pos.y, f.pos.z);
-      targetYaw = f.yaw;
-    } else if (f.kind === "sit") {
-      pose = "sit";
-      restTo.set(f.pos.x, f.pos.y, f.pos.z);
-      targetYaw = f.yaw;
+
+    // Unified real-human sitting solver & 10-step sit-down state machine
+    if (f.kind === "sit" || f.kind === "chair" || f.kind === "sitWarm") {
+      pose = f.kind === "sitWarm" ? "warm" : "sit";
+      const descId = f.kind === "chair" ? "chair" : f.kind === "sitWarm" ? "campfire" : "bench";
+      const desc = buildFurnitureDescriptor(descId);
+      restBlend = 0;
+      restBlendTarget = 0;
+      exitingPose = false;
+      sitStateMachine.startSit(desc, boyPos, yaw, { instant: Boolean(opts.instant), duration: opts.duration });
+      boy.rotation.x = 0;
+      audio.playUiChime();
+      ctx.onPoseChange && ctx.onPoseChange(pose, f);
+      return true;
+    }
+
+    if (f.kind === "bed") {
+      const wantSit = opts.forceBedSit || pose === "lie";
+      pose = wantSit ? "sit" : "lie";
+      if (pose === "sit") {
+        const desc = buildFurnitureDescriptor("bed_sit");
+        restBlend = 0;
+        restBlendTarget = 0;
+        exitingPose = false;
+        sitStateMachine.startSit(desc, boyPos, yaw, { instant: Boolean(opts.instant), duration: opts.duration });
+        cabinInterior.setBedLoad?.(true);
+        boy.rotation.x = 0;
+        audio.playUiChime();
+        ctx.onPoseChange && ctx.onPoseChange(pose, f);
+        return true;
+      } else {
+        sitStateMachine.cancel();
+        restTo.copy(cabinInterior.spots.bedLie);
+        restTo.y = CABIN_INTERIOR_ORIGIN.y + CABIN_LAYOUT.floorTopY + S.bed.mattressTopHeightM;
+        targetYaw = 0;
+      }
     } else if (f.kind === "lounge") {
       pose = "lounge";
       restTo.set(f.pos.x, f.pos.y, f.pos.z);
       targetYaw = f.yaw;
-    } else if (f.kind === "bed") {
-      pose = pose === "lie" ? "sit" : "lie";
-      if (pose === "lie") {
-        restTo.copy(cabinInterior.spots.bedLie);
-        restTo.y = CABIN_INTERIOR_ORIGIN.y + CABIN_LAYOUT.floorTopY + S.bed.mattressTopHeightM;
-        targetYaw = 0;
-      } else {
-        restTo.copy(cabinInterior.spots.bedSit);
-        restTo.y = CABIN_INTERIOR_ORIGIN.y + CABIN_LAYOUT.floorTopY + S.bed.mattressTopHeightM;
-        targetYaw = 0.05;
+      if (!opts.instant && !opts.skipSitTransition) {
+        // Section 8: Smooth sit-down transition onto lounger before reclining into the approved lying pose
+        const desc = buildFurnitureDescriptor("lounge_sit");
+        restBlend = 0;
+        restBlendTarget = 0;
+        exitingPose = false;
+        sitStateMachine.startSit(desc, boyPos, yaw, {
+          duration: 1.5,
+          onSeatedComplete: () => {
+            sitStateMachine.cancel();
+            beginRestTransition(restTo, targetYaw, "lounge");
+            loungeDeformer?.setLoad(true);
+          },
+        });
+        boy.rotation.x = 0;
+        audio.playUiChime();
+        ctx.onPoseChange && ctx.onPoseChange(pose, f);
+        return true;
       }
-    } else if (f.kind === "chair") {
-      pose = "sit";
-      restTo.copy(cabinInterior.spots.chair);
-      restTo.y = CABIN_INTERIOR_ORIGIN.y + CABIN_LAYOUT.floorTopY;
-      targetYaw = Math.PI;
     }
+
     beginRestTransition(restTo, targetYaw, pose);
     yaw = targetYaw;
     boy.rotation.x = 0;
@@ -1222,7 +1408,13 @@ export function createRoamSystem(ctx) {
       pose = insideCabin ? "cabin" : "stand";
     }
 
-    if (restBlendTarget > 0 || restBlend > 0.02) {
+    if (sitStateMachine?.isActive()) {
+      const res = sitStateMachine.update(dt, elapsed);
+      if (res && res.pos) {
+        boyPos.copy(res.pos);
+        yaw = res.yaw;
+      }
+    } else if (restBlendTarget > 0 || restBlend > 0.02) {
       const t = easeInOut(restBlend);
       if (exitingPose) {
         boyPos.lerpVectors(restTo, restFrom, t);
@@ -1231,11 +1423,14 @@ export function createRoamSystem(ctx) {
         boyPos.lerpVectors(restFrom, restTo, t);
         yaw = angLerp(restFromYaw, restToYaw, t);
       }
+      boy.position.copy(boyPos);
+      boy.rotation.y = yaw;
+      boy.rotation.x = 0;
+    } else {
+      boy.position.copy(boyPos);
+      boy.rotation.y = yaw;
+      boy.rotation.x = 0;
     }
-
-    boy.position.copy(boyPos);
-    boy.rotation.y = yaw;
-    boy.rotation.x = 0;
 
     // camera follow
     if (followCam && !lookout) {
@@ -1289,6 +1484,10 @@ export function createRoamSystem(ctx) {
 
   function applyPose(elapsed) {
     if (!enabled) return false;
+    if (sitStateMachine?.isActive()) {
+      sitStateMachine.applyCurrentFrame(elapsed);
+      return true;
+    }
     const mixer = getMixer();
     if (pose === "walk") {
       if (mixer) mixer.update(0); // keep mixer from fighting; we'll still call mixer in main
@@ -1373,15 +1572,23 @@ export function createRoamSystem(ctx) {
       controls.target.set(x, y + 1.1, z);
       controls.update();
     },
-    debugInteract(id) {
+    debugInteract(id, opts = {}) {
       const list = insideCabin ? cabinFacilities : facilities;
       const f = list.find((x) => x.id === id) || facilities.find((x) => x.id === id);
       if (f) {
-        boyPos.copy(f.approach);
-        boyPos.y = groundY(boyPos.x, boyPos.z);
-        interact(f);
+        if (!opts.keepPos) {
+          boyPos.copy(f.approach);
+          boyPos.y = groundY(boyPos.x, boyPos.z);
+        }
+        interact(f, opts);
       }
     },
+    getSitDiagnostics: () => sitSolver.getDiagnostics(),
+    setSitDebug: (on) => sitSolver.setDebugVisible(on),
+    getSitState: () => sitStateMachine.getState(),
+    sitStateMachine,
+    sitSolver,
+    buildFurnitureDescriptor,
     applyWorldPush(dx, dz) {
       if (pose !== "stand" && pose !== "walk" && pose !== "cabin") return;
       boyPos.x += dx;

@@ -1,0 +1,939 @@
+import * as THREE from "three";
+
+/**
+ * Biomechanical Real-Human Sitting Solver (10-Contact-Point + Analytic 2-Bone Leg & Arm IK)
+ *
+ * Geometry-driven single-pass solver:
+ * - Never lets Idle mixer animation double-modify bones during sitting/transitions.
+ * - Never stretches any bone (limb positions remain untouched; pure quaternion IK).
+ * - Uses calibrated skinned-mesh surface offsets (buttocks, thighs, soles, back, palms)
+ *   rather than raw bone origins.
+ * - Supports any furniture descriptor (bench, cabin chair, campfire log, bed edge, lounger transition)
+ *   by reading real seat height, depth, width, backrest presence/angle, and ground/floor height.
+ */
+
+export const SKIN_OFFSETS = Object.freeze({
+  soleBelowFootM: 0.1005,     // Foot joint to sandal sole bottom (flat)
+  heelLocalZ: -0.068,
+  ballLocalZ: 0.085,
+  toeLocalZ: 0.145,
+  buttockBelowPelvisM: 0.055, // Pelvis joint to seated buttocks underside (natural weight settle)
+  buttockRearPelvisM: 0.088,  // Pelvis joint to rear glute surface
+  buttockHalfSpanX: 0.056,    // L/R buttock contact lateral offset
+  thighUndersideR: 0.058,     // Mid-thigh bone axis to shorts/thigh underside
+  thighTopR: 0.065,           // Mid-thigh bone axis to top of thigh (hand rest surface)
+  lowerBackRearM: 0.086,      // Spine joint to rear lower-back surface
+  upperBackRearM: 0.082,      // Chest joint to rear upper-back surface
+  palmAlongHandM: 0.054,      // Wrist (Hand joint) along hand +Y to palm center
+  palmThicknessM: 0.020,      // Palm center to contact underside
+});
+
+// Scratch math objects (zero per-frame GC churn)
+const _v0 = new THREE.Vector3();
+const _v1 = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+const _v3 = new THREE.Vector3();
+const _u = new THREE.Vector3();
+const _w = new THREE.Vector3();
+const _n = new THREE.Vector3();
+const _xAxis = new THREE.Vector3();
+const _yAxis = new THREE.Vector3();
+const _zAxis = new THREE.Vector3();
+const _pRoot = new THREE.Vector3();
+const _pMid = new THREE.Vector3();
+const _pEnd = new THREE.Vector3();
+const _pMidTgt = new THREE.Vector3();
+const _m4 = new THREE.Matrix4();
+const _q0 = new THREE.Quaternion();
+const _q1 = new THREE.Quaternion();
+const _qParent = new THREE.Quaternion();
+const _qDelta = new THREE.Quaternion();
+const _euler = new THREE.Euler(0, 0, 0, "YXZ");
+const _up = new THREE.Vector3(0, 1, 0);
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function smoothstep(t) {
+  const x = clamp(t, 0, 1);
+  return x * x * (3 - 2 * x);
+}
+
+function lerp(a, b, t) {
+  return a + (b - a) * t;
+}
+
+/**
+ * Non-periodic, lifelike rest fidget generator (Section 7).
+ * Uses incommensurate dwell-and-ease schedules with quiet pauses so the boy
+ * NEVER rocks sinusoidally or loops mechanically.
+ */
+function createRestFidgets() {
+  // Deterministic pseudo-random helper from integer step index
+  const hash = (n, seed) => {
+    const s = Math.sin(n * 127.1 + seed * 311.7) * 43758.5453123;
+    return s - Math.floor(s);
+  };
+
+  // Piecewise smooth hold-and-transition channel with irregular dwell durations
+  function sampleChannel(t, seed, minDwell, maxDwell, transDur, amp) {
+    let acc = 0;
+    let idx = 0;
+    let prevVal = 0;
+    while (idx < 200) {
+      const dwell = lerp(minDwell, maxDwell, hash(idx, seed));
+      const val = (hash(idx, seed + 19.3) * 2 - 1) * amp;
+      if (t < acc + dwell) {
+        const localT = t - acc;
+        if (localT < transDur) {
+          return lerp(prevVal, val, smoothstep(localT / transDur));
+        }
+        return val;
+      }
+      acc += dwell;
+      prevVal = val;
+      idx++;
+    }
+    return prevVal;
+  }
+
+  return {
+    sample(restTime) {
+      const t = Math.max(0, restTime);
+      // Gentle natural breathing (~0.21 Hz = ~12.6 breaths/min, subtle amplitude)
+      const breathPhase = t * 1.32 + Math.sin(t * 0.27) * 0.35;
+      const breath = Math.sin(breathPhase) * 0.014;
+
+      // Occasional gentle gaze turns toward ocean / horizon with long quiet holds (4-8s)
+      const headYaw = sampleChannel(t, 1.1, 4.2, 8.5, 1.4, 0.22);
+      const headPitch = sampleChannel(t, 2.7, 5.0, 9.5, 1.3, 0.065);
+      const headRoll = sampleChannel(t, 3.9, 5.5, 10.0, 1.5, 0.045);
+
+      // Subtle backrest/posture settle every 10-16s (very gentle, ~1.5-2.5 deg)
+      const postureShift = sampleChannel(t, 5.3, 10.0, 16.5, 2.2, 0.032);
+
+      // Occasional subtle foot weight-shift (~1.2 cm, solved via Leg IK so soles stay grounded)
+      const footShiftLZ = sampleChannel(t, 7.1, 8.0, 14.0, 1.6, 0.014);
+      const footShiftRZ = sampleChannel(t, 8.9, 9.0, 15.5, 1.6, 0.014);
+
+      // Occasional subtle hand slide on thigh/seat (~1.0 cm, solved via Arm IK)
+      const handShiftL = sampleChannel(t, 11.3, 9.5, 16.0, 1.8, 0.012);
+      const handShiftR = sampleChannel(t, 13.7, 10.5, 17.0, 1.8, 0.012);
+
+      return {
+        breath,
+        headYaw,
+        headPitch,
+        headRoll,
+        postureShift,
+        footShiftLZ,
+        footShiftRZ,
+        handShiftL,
+        handShiftR,
+      };
+    },
+  };
+}
+
+/**
+ * Analytic 2-Bone Leg IK (Hip -> Knee -> Ankle).
+ * Exact zero bone stretch. Aligns leg local +Y along bone segments and local +X
+ * along the anatomical knee hinge axis (boy right) so knees bend cleanly forward
+ * with zero inversion and zero thigh twist.
+ */
+function solveLegTwoBoneIK(thighBone, shinBone, footBone, ankleTargetWorld, poleDirWorld, boyRoot) {
+  boyRoot.updateMatrixWorld(true);
+  thighBone.getWorldPosition(_pRoot);
+  shinBone.getWorldPosition(_pMid);
+  footBone.getWorldPosition(_pEnd);
+
+  const L1 = _pRoot.distanceTo(_pMid);
+  const L2 = _pMid.distanceTo(_pEnd);
+
+  _v0.subVectors(ankleTargetWorld, _pRoot);
+  const rawDist = _v0.length();
+  const minD = Math.abs(L1 - L2) + 0.004;
+  const maxD = L1 + L2 - 0.0015;
+  const d = clamp(rawDist, minD, maxD);
+
+  _u.copy(_v0).divideScalar(rawDist > 1e-6 ? rawDist : 1);
+
+  // Orthogonalize pole direction (knee forward plane) relative to hip->ankle axis
+  _w.copy(poleDirWorld).addScaledVector(_u, -poleDirWorld.dot(_u));
+  if (_w.lengthSq() < 1e-6) {
+    _w.set(0, 0, 1).addScaledVector(_u, -_u.z);
+  }
+  _w.normalize();
+
+  // Law of cosines for exact knee position
+  const cosA = clamp((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d), -1, 1);
+  const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
+  _pMidTgt.copy(_pRoot).addScaledVector(_u, L1 * cosA).addScaledVector(_w, L1 * sinA);
+
+  // Plane normal = right axis (local +X of Thigh & Shin in this rig points boy-right = -X_boy)
+  // Check standing: y=(0,-1,0), pole=(0,0,1) => cross(y, pole) = (-1,0,0) = boy right.
+  _yAxis.subVectors(_pMidTgt, _pRoot).normalize();
+  _xAxis.crossVectors(_yAxis, _w).normalize();
+  _zAxis.crossVectors(_xAxis, _yAxis).normalize();
+  _m4.makeBasis(_xAxis, _yAxis, _zAxis);
+  _q0.setFromRotationMatrix(_m4);
+
+  thighBone.parent.getWorldQuaternion(_qParent);
+  thighBone.quaternion.copy(_qParent).invert().multiply(_q0);
+  thighBone.updateMatrixWorld(true);
+
+  // Re-read actual knee world position and orient Shin toward ankle target
+  shinBone.getWorldPosition(_pMid);
+  _yAxis.subVectors(ankleTargetWorld, _pMid).normalize();
+  // Keep exact same hinge axis _xAxis so knee is a pure anatomical hinge!
+  _zAxis.crossVectors(_xAxis, _yAxis).normalize();
+  _xAxis.crossVectors(_yAxis, _zAxis).normalize();
+  _m4.makeBasis(_xAxis, _yAxis, _zAxis);
+  _q0.setFromRotationMatrix(_m4);
+
+  shinBone.parent.getWorldQuaternion(_qParent);
+  shinBone.quaternion.copy(_qParent).invert().multiply(_q0);
+  shinBone.updateMatrixWorld(true);
+
+  // Return solved knee flexion angle in degrees (0 = straight, 90 = right angle)
+  _v1.subVectors(_pMidTgt, _pRoot).normalize();
+  _v2.subVectors(ankleTargetWorld, _pMidTgt).normalize();
+  const kneeFlexDeg = THREE.MathUtils.radToDeg(Math.acos(clamp(_v1.dot(_v2), -1, 1)));
+  return { kneePos: _pMidTgt.clone(), kneeFlexDeg, reachClamped: rawDist > maxD };
+}
+
+/**
+ * Analytic 2-Bone Arm IK (Shoulder -> Elbow -> Wrist).
+ * Exact zero bone stretch. Starts from clean rest pose, rotates UpperArm & Forearm
+ * cleanly into the (shoulder->wrist, elbowPole) plane with minimal anatomical twist.
+ */
+function solveArmTwoBoneIK(upperBone, foreBone, handBone, wristTargetWorld, elbowPoleWorld, restQUpper, restQFore, boyRoot) {
+  // Reset arm to clean rest pose first so twist is deterministic every frame
+  upperBone.quaternion.copy(restQUpper);
+  foreBone.quaternion.copy(restQFore);
+  boyRoot.updateMatrixWorld(true);
+
+  upperBone.getWorldPosition(_pRoot);
+  foreBone.getWorldPosition(_pMid);
+  handBone.getWorldPosition(_pEnd);
+
+  const L1 = _pRoot.distanceTo(_pMid);
+  const L2 = _pMid.distanceTo(_pEnd);
+
+  _v0.subVectors(wristTargetWorld, _pRoot);
+  const rawDist = _v0.length();
+  const minD = Math.abs(L1 - L2) + 0.006;
+  const maxD = L1 + L2 - 0.002;
+  const d = clamp(rawDist, minD, maxD);
+
+  _u.copy(_v0).divideScalar(rawDist > 1e-6 ? rawDist : 1);
+
+  _w.copy(elbowPoleWorld).addScaledVector(_u, -elbowPoleWorld.dot(_u));
+  if (_w.lengthSq() < 1e-6) {
+    _w.set(0, -1, 0).addScaledVector(_u, _u.y);
+  }
+  _w.normalize();
+
+  const cosA = clamp((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d), -1, 1);
+  const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
+  _pMidTgt.copy(_pRoot).addScaledVector(_u, L1 * cosA).addScaledVector(_w, L1 * sinA);
+
+  // Rotate UpperArm from rest direction to target upper-arm direction
+  _v1.subVectors(_pMid, _pRoot).normalize();
+  _v2.subVectors(_pMidTgt, _pRoot).normalize();
+  _qDelta.setFromUnitVectors(_v1, _v2);
+  upperBone.getWorldQuaternion(_q0);
+  _q0.premultiply(_qDelta);
+  upperBone.parent.getWorldQuaternion(_qParent);
+  upperBone.quaternion.copy(_qParent).invert().multiply(_q0);
+  upperBone.updateMatrixWorld(true);
+
+  // Now rotate Forearm from current direction to exact wrist target
+  foreBone.getWorldPosition(_pMid);
+  handBone.getWorldPosition(_pEnd);
+  _v1.subVectors(_pEnd, _pMid).normalize();
+  _v2.subVectors(wristTargetWorld, _pMid).normalize();
+  _qDelta.setFromUnitVectors(_v1, _v2);
+  foreBone.getWorldQuaternion(_q0);
+  _q0.premultiply(_qDelta);
+  foreBone.parent.getWorldQuaternion(_qParent);
+  foreBone.quaternion.copy(_qParent).invert().multiply(_q0);
+  foreBone.updateMatrixWorld(true);
+
+  return { elbowPos: _pMidTgt.clone(), reachClamped: rawDist > maxD };
+}
+
+export function createSitSolver({ scene, getBoy, getBones }) {
+  const restP = {};
+  const restQ = {};
+  const restWorldQ = {}; // bone world quats when boy is at identity yaw=0 standing
+  const restLengths = {};
+  let captured = false;
+
+  const fidgets = createRestFidgets();
+  let lastDiagnostics = null;
+  let debugGroup = null;
+  let debugVisible = false;
+
+  function captureRestPose() {
+    if (captured) return true;
+    const boy = getBoy();
+    const bones = getBones();
+    if (!boy || !bones?.Pelvis) return false;
+
+    // Save boy's current world transform, temporarily zero yaw to measure canonical restWorldQ
+    const savedPos = boy.position.clone();
+    const savedRot = boy.rotation.clone();
+    boy.position.set(0, 0, 0);
+    boy.rotation.set(0, 0, 0);
+    boy.updateMatrixWorld(true);
+
+    for (const [name, b] of Object.entries(bones)) {
+      if (!b) continue;
+      restP[name] = b.position.clone();
+      restQ[name] = b.quaternion.clone();
+      restWorldQ[name] = new THREE.Quaternion();
+      b.getWorldQuaternion(restWorldQ[name]);
+    }
+
+    // Record exact bone segment lengths to verify ZERO stretch
+    const pairs = [
+      ["ThighL", "ShinL"], ["ShinL", "FootL"],
+      ["ThighR", "ShinR"], ["ShinR", "FootR"],
+      ["UpperArmL", "ForearmL"], ["ForearmL", "HandL"],
+      ["UpperArmR", "ForearmR"], ["ForearmR", "HandR"],
+      ["Pelvis", "Spine"], ["Spine", "Chest"], ["Chest", "Neck"], ["Neck", "Head"],
+    ];
+    for (const [a, b] of pairs) {
+      if (bones[a] && bones[b]) {
+        bones[a].getWorldPosition(_v0);
+        bones[b].getWorldPosition(_v1);
+        restLengths[`${a}-${b}`] = _v0.distanceTo(_v1);
+      }
+    }
+
+    boy.position.copy(savedPos);
+    boy.rotation.copy(savedRot);
+    boy.updateMatrixWorld(true);
+    captured = true;
+    return true;
+  }
+
+  function resetBonesToRest() {
+    const bones = getBones();
+    if (!bones || !captured) return;
+    for (const [name, b] of Object.entries(bones)) {
+      if (!b || !restP[name] || !restQ[name]) continue;
+      b.position.copy(restP[name]);
+      b.quaternion.copy(restQ[name]);
+    }
+  }
+
+  /**
+   * Align a foot bone so its sandal sole matches the ground plane (normal = +Y)
+   * facing world yaw `footYaw`, with optional subtle pitch `solePitch`.
+   */
+  function alignFootToGround(footBone, side, footYaw, solePitch = 0) {
+    const key = side === "L" ? "FootL" : "FootR";
+    _euler.set(solePitch, footYaw, 0, "YXZ");
+    _q0.setFromEuler(_euler).multiply(restWorldQ[key]);
+    footBone.parent.getWorldQuaternion(_qParent);
+    footBone.quaternion.copy(_qParent).invert().multiply(_q0);
+    footBone.updateMatrixWorld(true);
+  }
+
+  /**
+   * Align a hand bone so the palm rests naturally against a horizontal/tilted support surface
+   * (thigh top or wooden bench seat) along the forearm's forward axis.
+   */
+  function alignHandToSurface(handBone, foreBone, side, surfaceNormal, palmYaw) {
+    // Desired hand +Y points slightly forward & along surface tangent; palm faces -surfaceNormal
+    foreBone.getWorldPosition(_v0);
+    handBone.getWorldPosition(_v1);
+    _v2.subVectors(_v1, _v0).normalize(); // forearm axis
+    // Project forearm axis onto support plane for natural wrist extension
+    _yAxis.copy(_v2).addScaledVector(surfaceNormal, -_v2.dot(surfaceNormal) * 0.85);
+    if (_yAxis.lengthSq() < 1e-4) {
+      _yAxis.set(Math.sin(palmYaw), 0, Math.cos(palmYaw));
+    }
+    _yAxis.normalize();
+
+    // Gently blend toward natural hand rest orientation rotated to face palmYaw with palm down
+    const key = side === "L" ? "HandL" : "HandR";
+    _euler.set(0.0, palmYaw, 0.0, "YXZ");
+    _q0.setFromEuler(_euler).multiply(restWorldQ[key]);
+    // Align hand +Y cleanly along forearm-projected surface tangent
+    _v3.set(0, 1, 0).applyQuaternion(_q0);
+    _qDelta.setFromUnitVectors(_v3, _yAxis);
+    _q0.premultiply(_qDelta);
+    // Pronate around hand +Y axis so palm faces DOWNWARD onto thigh/seat surface!
+    // (In standing rest pose palms face inward toward thighs: L palm faces -X, R palm faces +X.
+    //  After rotating hand forward (+Z), rotating around +Z by +90 deg on L turns -X -> -Y (down!),
+    //  and -90 deg on R turns +X -> -Y (down!).)
+    const pronateAngle = side === "L" ? +1.35 : -1.35;
+    _q1.setFromAxisAngle(_yAxis, pronateAngle);
+    _q0.premultiply(_q1);
+
+    handBone.parent.getWorldQuaternion(_qParent);
+    handBone.quaternion.copy(_qParent).invert().multiply(_q0);
+    handBone.updateMatrixWorld(true);
+  }
+
+  /**
+   * Core geometry-driven sitting pose solver.
+   *
+   * `desc` describes the furniture in world coordinates:
+   * - id: string ("bench" | "chair" | "campfire" | "bed_sit" | "lounge_sit")
+   * - seatCenter: THREE.Vector3 (world center of seat top surface)
+   * - seatYaw: number (facing direction +Z local)
+   * - seatTopY: number (exact world Y of seat top surface)
+   * - seatDepth: number (usable depth from backrest front to seat front edge)
+   * - seatWidth: number (usable width)
+   * - seatFrontZ: number (local Z of seat front edge relative to seatCenter)
+   * - hasBackrest: boolean
+   * - backrestZ: number (local Z of backrest front face at lower back height)
+   * - backrestAngleRad: number (positive = reclined backward from vertical)
+   * - backrestTopY: number (world Y of backrest top)
+   * - groundYFn: (x, z) => number
+   * - handStyle: "bench_cozy" | "chair_table" | "campfire_warm" | "bed_edge" | "lounge_transition"
+   * - requiredContacts: string[]
+   *
+   * `phaseState` optionally overrides posture during the 10-step sit-down / 7-step stand-up transitions:
+   * - pelvisWorldPos: THREE.Vector3 (overrides seated pelvis position during descend/liftoff)
+   * - torsoLeanRad: number (positive = forward lean over knees, negative = gentle backrest recline)
+   * - footTargetL, footTargetR: THREE.Vector3 (world sole bottom targets)
+   * - footPitchL, footPitchR: number
+   * - handBlend: number (0 = hanging/push-off, 1 = settled on thighs/seat)
+   * - restTime: number (seconds settled in rest for non-periodic fidgets)
+   * - yawOverride: number (optional yaw during turn-in-place)
+   */
+  function solve(desc, phaseState = null) {
+    if (!captureRestPose()) return null;
+    const boy = getBoy();
+    const bones = getBones();
+    if (!boy || !bones?.Pelvis) return null;
+
+    resetBonesToRest();
+
+    const yaw = phaseState?.yawOverride ?? desc.seatYaw;
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    const rx = Math.cos(yaw);
+    const rz = -Math.sin(yaw); // boy local +X is LEFT in this rig? Let's verify:
+    // From rig_skin_measurements.json: ThighL is at +0.0837 X, ThighR is at -0.0833 X!
+    // When boy faces +Z (yaw=0): boy local +X = (+1, 0, 0) = boy's LEFT!
+    // Rotating local (lx, 0, lz) by yaw around +Y gives:
+    // worldX = lx * cos(yaw) + lz * sin(yaw)
+    // worldZ = -lx * sin(yaw) + lz * cos(yaw)
+    const lxX = Math.cos(yaw);
+    const lxZ = -Math.sin(yaw);
+
+    const toWorld = (out, lx, y, lz) => {
+      out.set(
+        desc.seatCenter.x + lxX * lx + fx * lz,
+        y,
+        desc.seatCenter.z + lxZ * lx + fz * lz
+      );
+      return out;
+    };
+
+    const restTime = phaseState?.restTime ?? 0;
+    const fid = restTime > 0 ? fidgets.sample(restTime) : {
+      breath: 0, headYaw: 0, headPitch: 0, headRoll: 0,
+      postureShift: 0, footShiftLZ: 0, footShiftRZ: 0, handShiftL: 0, handShiftR: 0,
+    };
+
+    // 1. Compute canonical seated pelvis world position from actual skinned buttocks underside
+    // Buttocks rear rests near backrest (if present) while keeping knees cleanly past seatFrontZ.
+    const seatTopY = desc.seatTopY;
+    const pelvisSeatedY = seatTopY + SKIN_OFFSETS.buttockBelowPelvisM;
+
+    // Position pelvis Z so buttocks back sits gently against backrest (or centered on backless log/bed)
+    // AND knees (~+0.163m forward of hip) clear the seat front edge comfortably!
+    let pelvisLocalZ;
+    if (desc.hasBackrest) {
+      // Place buttocks snugly against lower backrest while knees still clear seatFrontZ cleanly
+      const idealFromBack = desc.backrestZ + SKIN_OFFSETS.buttockRearPelvisM - 0.014;
+      const minForKneeClear = desc.seatFrontZ - 0.174;
+      pelvisLocalZ = Math.max(idealFromBack, minForKneeClear);
+    } else {
+      pelvisLocalZ = desc.seatFrontZ - 0.135;
+    }
+
+    const pelvisTarget = phaseState?.pelvisWorldPos
+      ? phaseState.pelvisWorldPos.clone()
+      : toWorld(new THREE.Vector3(), 0, pelvisSeatedY, pelvisLocalZ);
+
+    // Place boyRoot directly under pelvisTarget XZ at groundY, and set Pelvis local position
+    // so Pelvis joint lands at EXACT pelvisTarget world position (never raw root translation hack!).
+    const gndUnderBoy = desc.groundYFn(pelvisTarget.x, pelvisTarget.z);
+    boy.position.set(pelvisTarget.x, gndUnderBoy, pelvisTarget.z);
+    boy.rotation.set(0, yaw, 0);
+    boy.updateMatrixWorld(true);
+
+    // Convert pelvisTarget into Pelvis.parent local space
+    const pelvisParentInv = bones.Pelvis.parent.matrixWorld.clone().invert();
+    _v0.copy(pelvisTarget).applyMatrix4(pelvisParentInv);
+    bones.Pelvis.position.copy(_v0);
+
+    // 2. Natural Seated Spine & Upper Body Curve (Section 3.5)
+    // ZERO exaggerated chest-thrust or stiff backward arch!
+    // Positive rotation.x on Pelvis/Spine/Chest tilts torso FORWARD; negative tilts BACKWARD.
+    let pelvisPitch, spinePitch, chestPitch, neckPitch, headPitchBase;
+    if (phaseState && typeof phaseState.torsoLeanRad === "number") {
+      const lean = phaseState.torsoLeanRad;
+      // Natural forward hinge at pelvis/lower spine + relaxed thoracic curve
+      pelvisPitch = lean * 0.45;
+      spinePitch = lean * 0.35 + 0.04;
+      chestPitch = lean * 0.20 + 0.04;
+      neckPitch = -lean * 0.35;
+      headPitchBase = -lean * 0.25;
+    } else if (desc.hasBackrest) {
+      // Relaxed, cozy backrest lean: subtle pelvic tilt + soft lumbar/thoracic curve
+      // Total upper-back recline matches backrestAngleRad (~8-11 deg), NOT 27 deg!
+      // Slight positive chest curve (+0.07) prevents ANY stiff chest-thrust / belly-out!
+      const backRecline = clamp(desc.backrestAngleRad + 0.04, 0.08, 0.26) + fid.postureShift;
+      pelvisPitch = -backRecline * 0.65;          // relaxed seated pelvic settle into backrest
+      spinePitch = -backRecline * 0.60;           // lower/mid back rests cleanly on backrest
+      chestPitch = +0.03 + fid.breath;            // gentle natural thoracic curve (NO chest thrust!)
+      neckPitch = backRecline * 0.70;             // relaxed neck balancing head toward sea
+      headPitchBase = 0.04;                       // comfortable gaze toward ocean
+    } else if (desc.handStyle === "campfire_warm") {
+      // Backless campfire log: cozy slight forward lean toward the warm fire, self-balanced!
+      pelvisPitch = 0.06;
+      spinePitch = 0.10 + fid.postureShift * 0.5;
+      chestPitch = 0.08 + fid.breath;
+      neckPitch = -0.10;
+      headPitchBase = -0.04;
+    } else {
+      // Backless bed edge / stool: natural upright self-balanced seated curve (CoM over buttocks!)
+      pelvisPitch = 0.02;
+      spinePitch = 0.04 + fid.postureShift * 0.5;
+      chestPitch = 0.05 + fid.breath;
+      neckPitch = -0.04;
+      headPitchBase = 0.02;
+    }
+
+    // Apply clean seated spine rotations
+    const applyLocalEulerDelta = (bone, dx, dy, dz) => {
+      if (!bone) return;
+      _euler.set(dx, dy, dz, "XYZ");
+      _q0.setFromEuler(_euler);
+      bone.quaternion.multiply(_q0);
+    };
+
+    applyLocalEulerDelta(bones.Pelvis, pelvisPitch, 0, 0);
+    applyLocalEulerDelta(bones.Spine, spinePitch, desc.hasBackrest ? 0.03 : 0, 0.01);
+    applyLocalEulerDelta(bones.Chest, chestPitch, 0, 0);
+    const baseGazeYaw = desc.id === "bench" ? 0.11 : 0;
+    const baseGazeRoll = desc.id === "bench" ? -0.035 : 0;
+    applyLocalEulerDelta(bones.Neck, neckPitch, (baseGazeYaw + fid.headYaw) * 0.35, (baseGazeRoll + fid.headRoll) * 0.4);
+    applyLocalEulerDelta(bones.Head, headPitchBase + fid.headPitch, (baseGazeYaw + fid.headYaw) * 0.65, (baseGazeRoll + fid.headRoll) * 0.6);
+    boy.updateMatrixWorld(true);
+
+    // 3. Independent 2-Bone Leg IK (Hip-Knee-Ankle) + Flat Grounded Sandals (Section 3.2-3.4)
+    // Compute natural seated foot sole targets on actual ground:
+    // Thigh length = 0.163m, Shin length = 0.153m, Ankle height = 0.1005m.
+    // For 85-102 deg natural relaxed knees with subtle L/R asymmetry:
+    const defaultFootLocalZL = pelvisLocalZ + 0.185 + fid.footShiftLZ;
+    const defaultFootLocalZR = pelvisLocalZ + 0.160 + fid.footShiftRZ;
+    const footXL = +0.105; // left foot slightly wider than hip (natural relaxed stance)
+    const footXR = -0.102; // right foot
+
+    const soleTargetL = phaseState?.footTargetL
+      ? phaseState.footTargetL.clone()
+      : (() => {
+          const p = toWorld(new THREE.Vector3(), footXL, 0, defaultFootLocalZL);
+          p.y = desc.groundYFn(p.x, p.z);
+          return p;
+        })();
+
+    const soleTargetR = phaseState?.footTargetR
+      ? phaseState.footTargetR.clone()
+      : (() => {
+          const p = toWorld(new THREE.Vector3(), footXR, 0, defaultFootLocalZR);
+          p.y = desc.groundYFn(p.x, p.z);
+          return p;
+        })();
+
+    // Check if seat is genuinely too high for feet to reach ground without stretching legs
+    // (Section 3.4: for truly elevated seats, let lower legs hang naturally under gravity!)
+    bones.ThighL.getWorldPosition(_v0);
+    bones.ThighR.getWorldPosition(_v1);
+    const maxLegReach = (restLengths["ThighL-ShinL"] || 0.1626) + (restLengths["ShinL-FootL"] || 0.1527) - 0.004;
+
+    const ankleTargetL = soleTargetL.clone();
+    ankleTargetL.y += SKIN_OFFSETS.soleBelowFootM;
+    const ankleTargetR = soleTargetR.clone();
+    ankleTargetR.y += SKIN_OFFSETS.soleBelowFootM;
+
+    let feetDangling = false;
+    const distL = _v0.distanceTo(ankleTargetL);
+    const distR = _v1.distanceTo(ankleTargetR);
+    if (distL > maxLegReach || distR > maxLegReach) {
+      // Elevated seat: cannot reach ground without stretching! Hang lower legs naturally under gravity
+      // with knee resting near seat front edge and shin hanging straight down.
+      feetDangling = true;
+      const shinLen = restLengths["ShinL-FootL"] || 0.1527;
+      const thighLen = restLengths["ThighL-ShinL"] || 0.1626;
+      ankleTargetL.set(
+        _v0.x + fx * (thighLen * 0.96) + lxX * 0.02,
+        _v0.y - shinLen * 0.98,
+        _v0.z + fz * (thighLen * 0.96) + lxZ * 0.02
+      );
+      ankleTargetR.set(
+        _v1.x + fx * (thighLen * 0.94) - lxX * 0.02,
+        _v1.y - shinLen * 0.98,
+        _v1.z + fz * (thighLen * 0.94) - lxZ * 0.02
+      );
+    }
+
+    // Knee pole vectors point forward + slightly outward (natural relaxed seated knees!)
+    const poleL = new THREE.Vector3(fx + lxX * 0.14, 0.15, fz + lxZ * 0.14).normalize();
+    const poleR = new THREE.Vector3(fx - lxX * 0.12, 0.15, fz - lxZ * 0.12).normalize();
+
+    const ikL = solveLegTwoBoneIK(bones.ThighL, bones.ShinL, bones.FootL, ankleTargetL, poleL, boy);
+    const ikR = solveLegTwoBoneIK(bones.ThighR, bones.ShinR, bones.FootR, ankleTargetR, poleR, boy);
+
+    // Align sandals flat on ground (or relaxed gravity dangle if elevated)
+    const footPitchL = feetDangling ? 0.25 : (phaseState?.footPitchL ?? 0);
+    const footPitchR = feetDangling ? 0.25 : (phaseState?.footPitchR ?? 0);
+    alignFootToGround(bones.FootL, "L", yaw + 0.10, footPitchL);
+    alignFootToGround(bones.FootR, "R", yaw - 0.09, footPitchR);
+
+    // 4. Independent 2-Bone Arm IK (Shoulder-Elbow-Wrist) (Section 3.6)
+    // Read actual solved thigh midpoints so hands land EXACTLY on the real thigh top / bench seat!
+    boy.updateMatrixWorld(true);
+    const hipLPos = new THREE.Vector3();
+    const hipRPos = new THREE.Vector3();
+    const kneeLPos = new THREE.Vector3();
+    const kneeRPos = new THREE.Vector3();
+    bones.ThighL.getWorldPosition(hipLPos);
+    bones.ThighR.getWorldPosition(hipRPos);
+    bones.ShinL.getWorldPosition(kneeLPos);
+    bones.ShinR.getWorldPosition(kneeRPos);
+
+    const midThighL = new THREE.Vector3().lerpVectors(hipLPos, kneeLPos, 0.62);
+    const midThighR = new THREE.Vector3().lerpVectors(hipRPos, kneeRPos, 0.62);
+
+    // Hand targets (palm center world position + surface normal)
+    let palmTargetL, palmTargetR, handSurfaceL, handSurfaceR;
+    const style = desc.handStyle || "bench_cozy";
+
+    if (style === "bench_cozy") {
+      // Relaxed seaside bench rest (within real 0.286m arm reach, ZERO floating & ZERO vest clipping):
+      // Left hand rests casually forward near left knee/thigh; Right hand rests relaxed on mid-outer right thigh!
+      const ptL = new THREE.Vector3().lerpVectors(hipLPos, kneeLPos, 0.73);
+      ptL.x += lxX * 0.016 + fx * fid.handShiftL;
+      ptL.z += lxZ * 0.016 + fz * fid.handShiftL;
+      const surfYL = ptL.y + 0.051;
+      palmTargetL = ptL.clone();
+      palmTargetL.y = surfYL + SKIN_OFFSETS.palmThicknessM;
+      handSurfaceL = { y: surfYL, label: "thighL" };
+
+      const ptR = new THREE.Vector3().lerpVectors(hipRPos, kneeRPos, 0.66);
+      ptR.x += -lxX * 0.018 + fx * fid.handShiftR;
+      ptR.z += -lxZ * 0.018 + fz * fid.handShiftR;
+      const surfYR = ptR.y + 0.053;
+      palmTargetR = ptR.clone();
+      palmTargetR.y = surfYR + SKIN_OFFSETS.palmThicknessM;
+      handSurfaceR = { y: surfYR, label: "thighR" };
+    } else if (style === "chair_table") {
+      // Cabin chair: both hands resting naturally on thighs/lap
+      palmTargetL = midThighL.clone();
+      palmTargetL.y += SKIN_OFFSETS.thighTopR + 0.004;
+      palmTargetL.x += fx * fid.handShiftL;
+      palmTargetL.z += fz * fid.handShiftL;
+      handSurfaceL = { y: midThighL.y + SKIN_OFFSETS.thighTopR, label: "thighL" };
+
+      palmTargetR = midThighR.clone();
+      palmTargetR.y += SKIN_OFFSETS.thighTopR + 0.004;
+      palmTargetR.x += fx * fid.handShiftR;
+      palmTargetR.z += fz * fid.handShiftR;
+      handSurfaceR = { y: midThighR.y + SKIN_OFFSETS.thighTopR, label: "thighR" };
+    } else if (style === "campfire_warm") {
+      // Campfire log: hands resting comfortably forward on knees/thighs facing the fire
+      palmTargetL = new THREE.Vector3().lerpVectors(hipLPos, kneeLPos, 0.78);
+      palmTargetL.y += SKIN_OFFSETS.thighTopR + 0.006;
+      handSurfaceL = { y: palmTargetL.y - SKIN_OFFSETS.palmThicknessM, label: "thighL" };
+
+      palmTargetR = new THREE.Vector3().lerpVectors(hipRPos, kneeRPos, 0.76);
+      palmTargetR.y += SKIN_OFFSETS.thighTopR + 0.006;
+      handSurfaceR = { y: palmTargetR.y - SKIN_OFFSETS.palmThicknessM, label: "thighR" };
+    } else {
+      // Bed edge / lounger sit transition: both hands resting gently on mattress/seat beside hips
+      palmTargetL = toWorld(new THREE.Vector3(), +0.225, seatTopY + SKIN_OFFSETS.palmThicknessM, pelvisLocalZ + 0.045);
+      handSurfaceL = { y: seatTopY, label: "seat" };
+
+      palmTargetR = toWorld(new THREE.Vector3(), -0.225, seatTopY + SKIN_OFFSETS.palmThicknessM, pelvisLocalZ + 0.045);
+      handSurfaceR = { y: seatTopY, label: "seat" };
+    }
+
+    // Convert palm target to wrist (Hand joint) target by stepping slightly back & up along forearm approach
+    const handBlend = phaseState?.handBlend ?? 1.0;
+    const shoulderL = new THREE.Vector3();
+    const shoulderR = new THREE.Vector3();
+    bones.UpperArmL.getWorldPosition(shoulderL);
+    bones.UpperArmR.getWorldPosition(shoulderR);
+
+    // Relaxed standing/transition hand positions (for smooth handBlend 0 -> 1)
+    const relaxWristL = shoulderL.clone().add(new THREE.Vector3(lxX * 0.09 + fx * 0.04, -0.23, lxZ * 0.09 + fz * 0.04));
+    const relaxWristR = shoulderR.clone().add(new THREE.Vector3(-lxX * 0.09 + fx * 0.04, -0.23, -lxZ * 0.09 + fz * 0.04));
+
+    const wristSeatedL = palmTargetL.clone().add(new THREE.Vector3(lxX * 0.012 - fx * 0.046, 0.010, lxZ * 0.012 - fz * 0.046));
+    const wristSeatedR = palmTargetR.clone().add(new THREE.Vector3(-lxX * 0.012 - fx * 0.046, 0.010, -lxZ * 0.012 - fz * 0.046));
+
+    const wristTargetL = new THREE.Vector3().lerpVectors(relaxWristL, wristSeatedL, smoothstep(handBlend));
+    const wristTargetR = new THREE.Vector3().lerpVectors(relaxWristR, wristSeatedR, smoothstep(handBlend));
+
+    // Natural outward + slightly backward + downward elbow poles (zero rib/torso clipping!)
+    const elbowPoleL = new THREE.Vector3(lxX * 0.85 - fx * 0.42, -0.35, lxZ * 0.85 - fz * 0.42).normalize();
+    const elbowPoleR = new THREE.Vector3(-lxX * 0.85 - fx * 0.42, -0.35, -lxZ * 0.85 - fz * 0.42).normalize();
+
+    solveArmTwoBoneIK(bones.UpperArmL, bones.ForearmL, bones.HandL, wristTargetL, elbowPoleL, restQ.UpperArmL, restQ.ForearmL, boy);
+    solveArmTwoBoneIK(bones.UpperArmR, bones.ForearmR, bones.HandR, wristTargetR, elbowPoleR, restQ.UpperArmR, restQ.ForearmR, boy);
+
+    alignHandToSurface(bones.HandL, bones.ForearmL, "L", _up, yaw - 0.12);
+    alignHandToSurface(bones.HandR, bones.ForearmR, "R", _up, yaw + 0.15);
+
+    boy.updateMatrixWorld(true);
+
+    // 5. Evaluate All 10 Contact Zones + Joint Angles + Zero-Stretch Verification
+    lastDiagnostics = evaluateDiagnostics(desc, bones, {
+      yaw, fx, fz, lxX, lxZ,
+      ikL, ikR,
+      feetDangling,
+      handSurfaceL, handSurfaceR,
+      palmTargetL, palmTargetR,
+    });
+
+    if (debugVisible) {
+      updateDebugVisuals(desc, bones, lastDiagnostics);
+    }
+
+    return lastDiagnostics;
+  }
+
+  function evaluateDiagnostics(desc, bones, ctx) {
+    const { yaw, fx, fz, lxX, lxZ, ikL, ikR, feetDangling, handSurfaceL, handSurfaceR } = ctx;
+    const req = new Set(desc.requiredContacts || []);
+
+    const wp = (name) => {
+      const v = new THREE.Vector3();
+      bones[name].getWorldPosition(v);
+      return v;
+    };
+
+    const pelvisP = wp("Pelvis");
+    const spineP = wp("Spine");
+    const chestP = wp("Chest");
+    const thighLP = wp("ThighL");
+    const thighRP = wp("ThighR");
+    const shinLP = wp("ShinL");
+    const shinRP = wp("ShinR");
+    const footLP = wp("FootL");
+    const footRP = wp("FootR");
+    const handLP = wp("HandL");
+    const handRP = wp("HandR");
+
+    // Helper: signed local Z relative to seatCenter
+    const localZOf = (p) => (p.x - desc.seatCenter.x) * fx + (p.z - desc.seatCenter.z) * fz;
+
+    // 1 & 2: Left & Right Buttocks underside vs seatTopY
+    const buttockLP = pelvisP.clone().add(new THREE.Vector3(lxX * SKIN_OFFSETS.buttockHalfSpanX, -SKIN_OFFSETS.buttockBelowPelvisM, lxZ * SKIN_OFFSETS.buttockHalfSpanX));
+    const buttockRP = pelvisP.clone().add(new THREE.Vector3(-lxX * SKIN_OFFSETS.buttockHalfSpanX, -SKIN_OFFSETS.buttockBelowPelvisM, -lxZ * SKIN_OFFSETS.buttockHalfSpanX));
+
+    // 3 & 4: Left & Right Thigh underside vs seatTopY
+    const midThighLP = new THREE.Vector3().lerpVectors(thighLP, shinLP, 0.5);
+    const midThighRP = new THREE.Vector3().lerpVectors(thighRP, shinRP, 0.5);
+    const thighUnderLP = midThighLP.clone(); thighUnderLP.y -= SKIN_OFFSETS.thighUndersideR;
+    const thighUnderRP = midThighRP.clone(); thighUnderRP.y -= SKIN_OFFSETS.thighUndersideR;
+
+    // 5 & 6: Left & Right Foot sole vs groundY
+    const soleLP = footLP.clone(); soleLP.y -= SKIN_OFFSETS.soleBelowFootM;
+    const soleRP = footRP.clone(); soleRP.y -= SKIN_OFFSETS.soleBelowFootM;
+    const gndL = desc.groundYFn(soleLP.x, soleLP.z);
+    const gndR = desc.groundYFn(soleRP.x, soleRP.z);
+
+    // 7 & 8: Lower back & Upper back vs backrest plane (if present)
+    const lowerBackP = spineP.clone().add(new THREE.Vector3(-fx * SKIN_OFFSETS.lowerBackRearM, 0, -fz * SKIN_OFFSETS.lowerBackRearM));
+    const upperBackP = chestP.clone().add(new THREE.Vector3(-fx * SKIN_OFFSETS.upperBackRearM, 0, -fz * SKIN_OFFSETS.upperBackRearM));
+
+    const backFaceZAtY = (y) => {
+      const dy = Math.max(0, y - desc.seatTopY);
+      return desc.backrestZ - Math.tan(desc.backrestAngleRad || 0) * dy;
+    };
+    const lowerBackErrM = desc.hasBackrest ? (localZOf(lowerBackP) - backFaceZAtY(lowerBackP.y)) : 0;
+    const upperBackErrM = desc.hasBackrest ? (localZOf(upperBackP) - backFaceZAtY(upperBackP.y)) : 0;
+
+    // 9 & 10: Left & Right Palm underside vs contact surface
+    const palmDirL = new THREE.Vector3(0, 1, 0).applyQuaternion(bones.HandL.getWorldQuaternion(new THREE.Quaternion()));
+    const palmDirR = new THREE.Vector3(0, 1, 0).applyQuaternion(bones.HandR.getWorldQuaternion(new THREE.Quaternion()));
+    const palmLP = handLP.clone().addScaledVector(palmDirL, SKIN_OFFSETS.palmAlongHandM);
+    palmLP.y -= SKIN_OFFSETS.palmThicknessM;
+    const palmRP = handRP.clone().addScaledVector(palmDirR, SKIN_OFFSETS.palmAlongHandM);
+    palmRP.y -= SKIN_OFFSETS.palmThicknessM;
+
+    const r2 = (n) => Math.round(n * 100) / 100;
+    const contacts = {
+      buttockL: { pos: buttockLP.toArray(), errorMm: r2((buttockLP.y - desc.seatTopY) * 1000), required: req.has("buttockL") },
+      buttockR: { pos: buttockRP.toArray(), errorMm: r2((buttockRP.y - desc.seatTopY) * 1000), required: req.has("buttockR") },
+      thighL:   { pos: thighUnderLP.toArray(), errorMm: r2((thighUnderLP.y - desc.seatTopY) * 1000), required: req.has("thighL") },
+      thighR:   { pos: thighUnderRP.toArray(), errorMm: r2((thighUnderRP.y - desc.seatTopY) * 1000), required: req.has("thighR") },
+      footL:    { pos: soleLP.toArray(), errorMm: r2((soleLP.y - gndL) * 1000), required: req.has("footL") && !feetDangling },
+      footR:    { pos: soleRP.toArray(), errorMm: r2((soleRP.y - gndR) * 1000), required: req.has("footR") && !feetDangling },
+      lowerBack:{ pos: lowerBackP.toArray(), errorMm: desc.hasBackrest ? r2(lowerBackErrM * 1000) : null, required: req.has("lowerBack") && desc.hasBackrest },
+      upperBack:{ pos: upperBackP.toArray(), errorMm: desc.hasBackrest ? r2(upperBackErrM * 1000) : null, required: req.has("upperBack") && desc.hasBackrest },
+      handL:    { pos: palmLP.toArray(), errorMm: r2((palmLP.y - handSurfaceL.y) * 1000), required: req.has("handL"), surface: handSurfaceL.label },
+      handR:    { pos: palmRP.toArray(), errorMm: r2((palmRP.y - handSurfaceR.y) * 1000), required: req.has("handR"), surface: handSurfaceR.label },
+    };
+
+    // Anatomical hip flexion angles (angle between torso-down vector and thigh vector; 90 deg = horizontal thigh)
+    const torsoUp = new THREE.Vector3().subVectors(chestP, pelvisP).normalize();
+    const torsoDown = torsoUp.clone().negate();
+    const thighDirL = new THREE.Vector3().subVectors(shinLP, thighLP).normalize();
+    const thighDirR = new THREE.Vector3().subVectors(shinRP, thighRP).normalize();
+    const hipFlexDegL = r2(THREE.MathUtils.radToDeg(Math.acos(clamp(torsoDown.dot(thighDirL), -1, 1))));
+    const hipFlexDegR = r2(THREE.MathUtils.radToDeg(Math.acos(clamp(torsoDown.dot(thighDirR), -1, 1))));
+
+    // Verify ZERO bone stretch across all 12 bone segments
+    let maxStretchMm = 0;
+    for (const [pair, restLen] of Object.entries(restLengths)) {
+      const [a, b] = pair.split("-");
+      const pa = wp(a);
+      const pb = wp(b);
+      const diffMm = Math.abs(pa.distanceTo(pb) - restLen) * 1000;
+      if (diffMm > maxStretchMm) maxStretchMm = diffMm;
+    }
+
+    return {
+      furnitureId: desc.id,
+      contacts,
+      angles: {
+        hipFlexDegL,
+        hipFlexDegR,
+        kneeFlexDegL: r2(ikL.kneeFlexDeg),
+        kneeFlexDegR: r2(ikR.kneeFlexDeg),
+      },
+      feetDangling,
+      maxBoneStretchMm: r2(maxStretchMm),
+    };
+  }
+
+  function ensureDebugGroup() {
+    if (debugGroup) return debugGroup;
+    debugGroup = new THREE.Group();
+    debugGroup.name = "sit_solver_debug";
+    debugGroup.renderOrder = 999;
+    scene.add(debugGroup);
+    return debugGroup;
+  }
+
+  function clearDebugGroup() {
+    if (!debugGroup) return;
+    while (debugGroup.children.length) {
+      const c = debugGroup.children[0];
+      debugGroup.remove(c);
+      c.geometry?.dispose?.();
+      c.material?.dispose?.();
+    }
+  }
+
+  function updateDebugVisuals(desc, bones, diag) {
+    const g = ensureDebugGroup();
+    clearDebugGroup();
+    g.visible = debugVisible;
+    if (!debugVisible || !diag) return;
+
+    const lineMat = new THREE.LineBasicMaterial({ color: 0x00ffff, depthTest: false });
+    const bonePairs = [
+      ["Pelvis", "Spine"], ["Spine", "Chest"], ["Chest", "Neck"], ["Neck", "Head"],
+      ["Pelvis", "ThighL"], ["ThighL", "ShinL"], ["ShinL", "FootL"],
+      ["Pelvis", "ThighR"], ["ThighR", "ShinR"], ["ShinR", "FootR"],
+      ["Chest", "UpperArmL"], ["UpperArmL", "ForearmL"], ["ForearmL", "HandL"],
+      ["Chest", "UpperArmR"], ["UpperArmR", "ForearmR"], ["ForearmR", "HandR"],
+    ];
+    const pts = [];
+    for (const [a, b] of bonePairs) {
+      if (!bones[a] || !bones[b]) continue;
+      const pa = new THREE.Vector3(); bones[a].getWorldPosition(pa);
+      const pb = new THREE.Vector3(); bones[b].getWorldPosition(pb);
+      pts.push(pa, pb);
+    }
+    const skelLine = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), lineMat);
+    skelLine.renderOrder = 1000;
+    g.add(skelLine);
+
+    // Joint spheres
+    const jointGeo = new THREE.SphereGeometry(0.016, 8, 8);
+    const jointMat = new THREE.MeshBasicMaterial({ color: 0x00e5ff, depthTest: false });
+    for (const b of Object.values(bones)) {
+      if (!b) continue;
+      const m = new THREE.Mesh(jointGeo, jointMat);
+      b.getWorldPosition(m.position);
+      m.renderOrder = 1001;
+      g.add(m);
+    }
+
+    // 10 contact point markers (green <=5mm, yellow <=15mm, red >15mm, gray optional)
+    const cGeo = new THREE.SphereGeometry(0.022, 10, 10);
+    for (const c of Object.values(diag.contacts)) {
+      const err = c.errorMm == null ? 0 : Math.abs(c.errorMm);
+      const color = !c.required ? 0x999999 : err <= 5.5 ? 0x22ff55 : err <= 15 ? 0xffcc00 : 0xff3333;
+      const m = new THREE.Mesh(cGeo, new THREE.MeshBasicMaterial({ color, depthTest: false }));
+      m.position.fromArray(c.pos);
+      m.renderOrder = 1002;
+      g.add(m);
+    }
+
+    // Seat surface proxy wireframe
+    const seatGeo = new THREE.PlaneGeometry(desc.seatWidth || 0.8, desc.seatDepth || 0.24);
+    const seatMesh = new THREE.Mesh(
+      seatGeo,
+      new THREE.MeshBasicMaterial({ color: 0xffaa00, wireframe: true, transparent: true, opacity: 0.75, side: THREE.DoubleSide })
+    );
+    seatMesh.rotation.order = "YXZ";
+    seatMesh.rotation.y = desc.seatYaw;
+    seatMesh.rotation.x = -Math.PI / 2;
+    const midZ = desc.seatFrontZ - (desc.seatDepth || 0.24) * 0.5;
+    seatMesh.position.set(
+      desc.seatCenter.x + Math.sin(desc.seatYaw) * midZ,
+      desc.seatTopY + 0.002,
+      desc.seatCenter.z + Math.cos(desc.seatYaw) * midZ
+    );
+    g.add(seatMesh);
+
+    // Backrest proxy wireframe if present
+    if (desc.hasBackrest) {
+      const bh = Math.max(0.25, (desc.backrestTopY || desc.seatTopY + 0.35) - desc.seatTopY);
+      const backGeo = new THREE.PlaneGeometry(desc.seatWidth || 0.8, bh);
+      const backMesh = new THREE.Mesh(
+        backGeo,
+        new THREE.MeshBasicMaterial({ color: 0xff55aa, wireframe: true, transparent: true, opacity: 0.65, side: THREE.DoubleSide })
+      );
+      backMesh.rotation.order = "YXZ";
+      backMesh.rotation.y = desc.seatYaw;
+      backMesh.rotation.x = -(desc.backrestAngleRad || 0);
+      const bz = desc.backrestZ - Math.tan(desc.backrestAngleRad || 0) * bh * 0.5;
+      backMesh.position.set(
+        desc.seatCenter.x + Math.sin(desc.seatYaw) * bz,
+        desc.seatTopY + bh * 0.5,
+        desc.seatCenter.z + Math.cos(desc.seatYaw) * bz
+      );
+      g.add(backMesh);
+    }
+  }
+
+  return {
+    captureRestPose,
+    solve,
+    getDiagnostics: () => lastDiagnostics,
+    setDebugVisible(on) {
+      debugVisible = Boolean(on);
+      if (debugGroup) debugGroup.visible = debugVisible;
+      if (!debugVisible) clearDebugGroup();
+    },
+    isDebugVisible: () => debugVisible,
+  };
+}

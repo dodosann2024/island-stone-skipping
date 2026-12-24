@@ -90,12 +90,12 @@ export const ERGONOMIC_STANDARDS = Object.freeze({
   bench: Object.freeze({
     overallWidthM: 1.18,
     clearSeatWidthM: 1.06,
-    seatHeightM: B.comfortableSeatPanHeightM, // 0.225 m — soles flat (0.00 m) on ground
-    seatDepthM: 0.30,                         // supports 0.21 m thigh + lumbar clearance
-    backrestTopHeightM: 0.62,                 // matches seated shoulder (0.619 m), clears hat brim
+    seatHeightM: 0.188,                       // matches seated thigh underside (0.186 m) -> horizontal thighs + 90 deg knees + flat soles
+    seatDepthM: 0.235,                        // matches popliteal depth (0.210 m) -> thigh supported, calf clears front edge
+    backrestTopHeightM: 0.555,                // supports upper back, clears straw hat brim
     backrestAngleDeg: 11,
     armrestTopHeightM: 0.41,                  // natural forearm rest
-    overallDepthM: 0.46,
+    overallDepthM: 0.35,
     legSectionM: 0.042,
     obbHalfX: 0.62,
     obbHalfZ: 0.28,
@@ -119,10 +119,10 @@ export const ERGONOMIC_STANDARDS = Object.freeze({
 
   // Regular Indoor Chair
   chair: Object.freeze({
-    seatHeightM: 0.24,
+    seatHeightM: 0.190,
     seatWidthM: 0.38,
-    seatDepthM: 0.30,
-    backrestTopHeightM: 0.62,
+    seatDepthM: 0.235,
+    backrestTopHeightM: 0.555,
   }),
 
   // Dining / Writing Table
@@ -204,8 +204,8 @@ export const ERGONOMIC_STANDARDS = Object.freeze({
     stoneHeightM: 0.25,
     collisionRadiusM: 0.82,
     logScaleXZ: 0.62,
-    logScaleY: 0.48,
-    logSeatHeightM: 0.27,
+    logScaleY: 0.36,
+    logSeatHeightM: 0.205,
     logLengthM: 1.45,
     logObbHalfX: 0.76,
     logObbHalfZ: 0.22,
