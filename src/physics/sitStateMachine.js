@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { SKIN_OFFSETS } from "./sitSolver.js";
+import { createContactStateManager } from "./contactStateManager.js";
 
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
@@ -21,103 +21,80 @@ function angLerp(a, b, t) {
   return a + d * t;
 }
 
-export const SIT_DOWN_PHASES = [
-  { id: 1, name: "approach",        t0: 0.00, t1: 0.22 },
-  { id: 2, name: "turn",            t0: 0.22, t1: 0.38 },
-  { id: 3, name: "stance",          t0: 0.38, t1: 0.46 },
-  { id: 4, name: "hip_flex_lean",   t0: 0.46, t1: 0.56 },
-  { id: 5, name: "knee_bend",       t0: 0.56, t1: 0.66 },
-  { id: 6, name: "pelvis_descend",  t0: 0.66, t1: 0.76 },
-  { id: 7, name: "seat_contact",    t0: 0.76, t1: 0.82 },
-  { id: 8, name: "weight_transfer", t0: 0.82, t1: 0.88 },
-  { id: 9, name: "upper_relax",     t0: 0.88, t1: 0.94 },
-  { id: 10, name: "hands_settle",   t0: 0.94, t1: 1.00 },
-];
+/**
+ * Exact 10-State Sit-Down State Machine (P2 Section 3):
+ * Approach -> Turn -> FootPlacement -> WeightShift -> HipHinge -> Lowering -> SeatContact -> LoadTransfer -> Settle -> Seated
+ */
+export const SIT_DOWN_STATES = Object.freeze([
+  { id: 1,  name: "Approach",      t0: 0.00, t1: 0.18, exitCondition: "boy within 0.03m of approachPoint" },
+  { id: 2,  name: "Turn",          t0: 0.18, t1: 0.32, exitCondition: "back aligned to seatYaw via stepping turn" },
+  { id: 3,  name: "FootPlacement", t0: 0.32, t1: 0.40, exitCondition: "both feet stably planted (Supported)" },
+  { id: 4,  name: "WeightShift",   t0: 0.40, t1: 0.47, exitCondition: "CoM shifted slightly forward over planted feet" },
+  { id: 5,  name: "HipHinge",      t0: 0.47, t1: 0.56, exitCondition: "hips flexed & torso leaned forward ~18 deg" },
+  { id: 6,  name: "Lowering",      t0: 0.56, t1: 0.73, exitCondition: "knees bent & pelvis lowered along curved arc near seat" },
+  { id: 7,  name: "SeatContact",   t0: 0.73, t1: 0.80, exitCondition: "buttocks first contact seat surface (Contact)" },
+  { id: 8,  name: "LoadTransfer",  t0: 0.80, t1: 0.88, exitCondition: "weight smoothly transferred from feet to buttocks" },
+  { id: 9,  name: "Settle",        t0: 0.88, t1: 1.00, exitCondition: "upper body relaxed on backrest & hands settled" },
+  { id: 10, name: "Seated",        t0: 1.00, t1: 1.00, exitCondition: "full sitSolver canonical pose + rest micro-motions" },
+]);
 
-export const STAND_UP_PHASES = [
-  { id: 1, name: "foot_plant",    t0: 0.00, t1: 0.15 },
-  { id: 2, name: "lean_forward",  t0: 0.15, t1: 0.30 },
-  { id: 3, name: "com_shift",     t0: 0.30, t1: 0.44 },
-  { id: 4, name: "seat_liftoff",  t0: 0.44, t1: 0.58 },
-  { id: 5, name: "leg_extend",    t0: 0.58, t1: 0.76 },
-  { id: 6, name: "recover_stand", t0: 0.76, t1: 0.90 },
-  { id: 7, name: "exit_walk",     t0: 0.90, t1: 1.00 },
-];
+/**
+ * Exact 10-State Stand-Up State Machine (P2 Section 4):
+ * Seated -> Prepare -> FootAdjustment -> ForwardLean -> WeightTransfer -> SeatRelease -> LegExtension -> Stabilize -> Standing -> Locomotion
+ */
+export const STAND_UP_STATES = Object.freeze([
+  { id: 1,  name: "Seated",         t0: 0.00, t1: 0.00, exitCondition: "stand intent triggered" },
+  { id: 2,  name: "Prepare",        t0: 0.00, t1: 0.08, exitCondition: "anticipation & backrest unloading" },
+  { id: 3,  name: "FootAdjustment", t0: 0.08, t1: 0.18, exitCondition: "feet tucked slightly back into stable support" },
+  { id: 4,  name: "ForwardLean",    t0: 0.18, t1: 0.32, exitCondition: "torso hinged forward over knees" },
+  { id: 5,  name: "WeightTransfer", t0: 0.32, t1: 0.44, exitCondition: "CoM shifted over feet, buttocks unloading" },
+  { id: 6,  name: "SeatRelease",    t0: 0.44, t1: 0.56, exitCondition: "buttocks & hands cleanly released from seat/thighs" },
+  { id: 7,  name: "LegExtension",   t0: 0.56, t1: 0.76, exitCondition: "hips & knees smoothly extended to standing height" },
+  { id: 8,  name: "Stabilize",      t0: 0.76, t1: 0.88, exitCondition: "balance settled on both feet in neutral stance" },
+  { id: 9,  name: "Standing",       t0: 0.88, t1: 0.96, exitCondition: "upright standing ready posture verified" },
+  { id: 10, name: "Locomotion",     t0: 0.96, t1: 1.00, exitCondition: "clean handoff back to L1 walking" },
+]);
 
-function phaseNameFor(list, p) {
+function locatePhase(list, p) {
   for (const ph of list) {
-    if (p <= ph.t1 || ph === list[list.length - 1]) return ph.name;
+    if (ph.t1 > ph.t0 && p <= ph.t1) {
+      return { name: ph.name, localT: clamp((p - ph.t0) / (ph.t1 - ph.t0), 0, 1) };
+    }
   }
-  return list[list.length - 1].name;
+  const last = list[list.length - 1];
+  return { name: last.name, localT: 1 };
 }
 
 /**
- * Manages the full 10-step sit-down -> natural rest -> 7-step stand-up lifecycle.
- * Zero teleport, zero hover, zero yaw snap, zero pose pop.
+ * Manages the full 10-state sit-down -> Seated rest -> 10-state stand-up lifecycle.
+ * Uses sitSolver.computeCanonicalTarget(desc) as the SINGLE SOURCE OF TRUTH so dynamic
+ * sit-down ALWAYS converges to the exact same final pose as static instant sit.
  */
-export function createSitStateMachine({ sitSolver, getBoy, applyWalkPose }) {
+export function createSitStateMachine({ sitSolver, getBoy, applyWalkPose, bonePipeline }) {
+  const contactManager = createContactStateManager();
+
   let state = "idle"; // idle | sitting_down | seated | standing_up
   let desc = null;
-  let progress = 0; // 0..1 within sitting_down or standing_up
+  let progress = 0;
   let restTime = 0;
-  let sitDuration = 3.0;
-  let standDuration = 1.9;
+  let sitDuration = 3.2;
+  let standDuration = 2.2;
   let startPos = new THREE.Vector3();
   let startYaw = 0;
-  let approachPos = new THREE.Vector3();
-  let standingPelvisHeight = 0.4144; // boy standing Pelvis Y above ground
   let onStandComplete = null;
   let onSeatedComplete = null;
 
-  function computeSeatAnchors(d) {
-    const yaw = d.seatYaw;
-    const fx = Math.sin(yaw);
-    const fz = Math.cos(yaw);
-    const lxX = Math.cos(yaw);
-    const lxZ = -Math.sin(yaw);
+  // Transition audit log (state name -> first timestamp seen in current cycle)
+  let stateHistory = [];
+  let lastLoggedState = null;
+  let simClock = 0;
+  let manualStepping = false;
 
-    const toWorld = (lx, y, lz) =>
-      new THREE.Vector3(
-        d.seatCenter.x + lxX * lx + fx * lz,
-        y,
-        d.seatCenter.z + lxZ * lx + fz * lz
-      );
-
-    // Standing approach point right in front of the seat
-    const standLocalZ = d.seatFrontZ + 0.20;
-    const standXZ = toWorld(0, 0, standLocalZ);
-    standXZ.y = d.groundYFn(standXZ.x, standXZ.z);
-
-    // Seated pelvis target
-    let pelvisLocalZ;
-    if (d.hasBackrest) {
-      const idealFromBack = d.backrestZ + SKIN_OFFSETS.buttockRearPelvisM + 0.008;
-      const minForKneeClear = d.seatFrontZ - 0.145;
-      pelvisLocalZ = Math.max(idealFromBack, minForKneeClear);
-    } else {
-      pelvisLocalZ = d.seatFrontZ - 0.135;
+  function logState(name) {
+    if (name !== lastLoggedState) {
+      lastLoggedState = name;
+      stateHistory.push({ state: name, mode: state, t: Math.round(simClock * 1000) / 1000 });
     }
-    const pelvisSeated = toWorld(0, d.seatTopY + SKIN_OFFSETS.buttockBelowPelvisM, pelvisLocalZ);
-
-    // Seated foot sole targets on ground
-    const footL = toWorld(+0.105, 0, pelvisLocalZ + 0.185);
-    footL.y = d.groundYFn(footL.x, footL.z);
-    const footR = toWorld(-0.102, 0, pelvisLocalZ + 0.160);
-    footR.y = d.groundYFn(footR.x, footR.z);
-
-    // Standing foot targets at stance point (right in front of seat, facing away from seat)
-    const stanceFootL = toWorld(+0.105, 0, standLocalZ + 0.01);
-    stanceFootL.y = d.groundYFn(stanceFootL.x, stanceFootL.z);
-    const stanceFootR = toWorld(-0.102, 0, standLocalZ - 0.01);
-    stanceFootR.y = d.groundYFn(stanceFootR.x, stanceFootR.z);
-
-    const pelvisStanding = new THREE.Vector3(
-      standXZ.x,
-      standXZ.y + standingPelvisHeight,
-      standXZ.z
-    );
-
-    return { standXZ, pelvisSeated, pelvisStanding, footL, footR, stanceFootL, stanceFootR, pelvisLocalZ };
   }
 
   function startSit(furnitureDesc, boyCurrentPos, boyCurrentYaw, opts = {}) {
@@ -125,25 +102,39 @@ export function createSitStateMachine({ sitSolver, getBoy, applyWalkPose }) {
     desc = furnitureDesc;
     startPos.copy(boyCurrentPos);
     startYaw = boyCurrentYaw;
-    const anchors = computeSeatAnchors(desc);
-    approachPos.copy(anchors.standXZ);
+    const anchors = sitSolver.computeCanonicalTarget(desc);
 
-    // Adapt walk phase speed if already right at the approach spot
-    const walkDist = Math.hypot(approachPos.x - startPos.x, approachPos.z - startPos.z);
-    sitDuration = opts.duration ?? clamp(2.4 + walkDist * 0.45, 2.5, 4.2);
+    const walkDist = Math.hypot(anchors.standXZ.x - startPos.x, anchors.standXZ.z - startPos.z);
+    sitDuration = opts.duration ?? clamp(2.8 + walkDist * 0.45, 2.8, 4.4);
     progress = opts.instant ? 1.0 : 0.0;
     restTime = 0;
+    simClock = 0;
+    stateHistory = [];
+    lastLoggedState = null;
     onSeatedComplete = opts.onSeatedComplete || null;
     onStandComplete = null;
     state = opts.instant ? "seated" : "sitting_down";
+
+    if (state === "seated") {
+      logState("Seated");
+      contactManager.updateForState("seated", "Seated", 1, desc);
+    } else {
+      logState("Approach");
+      contactManager.updateForState("sitting_down", "Approach", 0, desc);
+    }
   }
 
   function startStand(opts = {}) {
     if (state === "idle") return false;
+    // CRITICAL (P2 Section 4): Idempotent! Never restart stand-up if already standing up!
+    if (state === "standing_up") return true;
+    logState("Seated");
     state = "standing_up";
     progress = 0;
-    standDuration = opts.duration ?? 1.9;
+    standDuration = opts.duration ?? 2.2;
     onStandComplete = opts.onComplete || null;
+    logState("Prepare");
+    contactManager.updateForState("standing_up", "Prepare", 0, desc);
     return true;
   }
 
@@ -154,20 +145,36 @@ export function createSitStateMachine({ sitSolver, getBoy, applyWalkPose }) {
     restTime = 0;
     onStandComplete = null;
     onSeatedComplete = null;
+    sitSolver.resetToRest?.();
+    contactManager.setStandingDefaults();
   }
 
-  /**
-   * Advances state machine by dt seconds and returns current boyPos & yaw
-   * so roam.js stays perfectly synchronized.
-   */
+  function getCurrentStageName() {
+    if (state === "sitting_down") return locatePhase(SIT_DOWN_STATES, progress).name;
+    if (state === "standing_up") return locatePhase(STAND_UP_STATES, progress).name;
+    if (state === "seated") return "Seated";
+    return "Idle";
+  }
+
+  function getBoneStage() {
+    if (state === "idle") return "idle";
+    if (state === "sitting_down" && progress < 0.18) return "sit_approach";
+    if (state === "seated") return "seated";
+    if (state === "standing_up") return "stand_ik";
+    return "sit_ik";
+  }
+
   function update(dt, elapsed) {
     if (state === "idle" || !desc) return null;
+    if (manualStepping) return applyCurrentFrame(elapsed);
+    simClock += dt;
 
     if (state === "sitting_down") {
       progress = Math.min(1, progress + dt / sitDuration);
       if (progress >= 1) {
         state = "seated";
         restTime = 0;
+        logState("Seated");
         if (onSeatedComplete) {
           const cb = onSeatedComplete;
           onSeatedComplete = null;
@@ -176,16 +183,20 @@ export function createSitStateMachine({ sitSolver, getBoy, applyWalkPose }) {
       }
     } else if (state === "seated") {
       restTime += dt;
+      logState("Seated");
     } else if (state === "standing_up") {
       progress = Math.min(1, progress + dt / standDuration);
       if (progress >= 1) {
-        const anchors = computeSeatAnchors(desc);
+        logState("Locomotion");
+        const anchors = sitSolver.computeCanonicalTarget(desc);
         const finalPos = anchors.standXZ.clone();
         const finalYaw = desc.seatYaw;
         const cb = onStandComplete;
+        // Apply final standing frame cleanly before handoff
+        applyCurrentFrame(elapsed);
         cancel();
         if (cb) cb(finalPos, finalYaw);
-        return { pos: finalPos, yaw: finalYaw, finishedStand: true };
+        return { pos: finalPos, yaw: finalYaw, finishedStand: true, phase: "Locomotion" };
       }
     }
 
@@ -197,181 +208,395 @@ export function createSitStateMachine({ sitSolver, getBoy, applyWalkPose }) {
     const boy = getBoy();
     if (!boy) return null;
 
-    const anchors = computeSeatAnchors(desc);
+    // SINGLE SOURCE OF TRUTH for all seat & stance anchors
+    const anchors = sitSolver.computeCanonicalTarget(desc);
+    const fx = Math.sin(desc.seatYaw);
+    const fz = Math.cos(desc.seatYaw);
 
-    // ---- SEATED REST (with subtle non-periodic fidgets) ----
+    // ---- SEATED (State 10 of sit-down / State 1 of stand-up) ----
     if (state === "seated") {
-      sitSolver.solve(desc, { restTime });
+      logState("Seated");
+      contactManager.updateForState("seated", "Seated", 1, desc);
+      const diag = sitSolver.solve(desc, { restTime });
+      contactManager.syncErrors(diag?.contacts);
+      if (bonePipeline) {
+        bonePipeline.recordWrite("root", "SitSolver");
+        bonePipeline.recordWrite("pelvis", "SitSolver");
+        bonePipeline.recordWrite("spine", "SitSolver");
+        bonePipeline.recordWrite("legs", "SitSolver_2BoneLegIK");
+        bonePipeline.recordWrite("arms", "SitSolver_2BoneArmIK");
+      }
       return {
         state,
-        phase: "rest",
+        phase: "Seated",
         progress: 1,
         pos: boy.position.clone(),
         yaw: desc.seatYaw,
       };
     }
 
-    // ---- 10-STEP SIT-DOWN ----
+    // ---- 10-STATE SIT-DOWN ----
     if (state === "sitting_down") {
       const p = progress;
+      const { name: phaseName, localT } = locatePhase(SIT_DOWN_STATES, p);
+      logState(phaseName);
+      contactManager.updateForState("sitting_down", phaseName, localT, desc);
 
-      // Phase 1 (0.00 - 0.22): Walk smoothly to approach point in front of furniture
-      if (p < 0.22) {
-        const t = smoothstep(p / 0.22);
+      // 1. Approach (0.00 - 0.18): Natural walk gait to approachPoint in front of seat
+      if (phaseName === "Approach") {
+        sitSolver.resetToRest?.();
+        const t = smoothstep(localT);
         const pos = new THREE.Vector3().lerpVectors(startPos, anchors.standXZ, t);
         pos.y = desc.groundYFn(pos.x, pos.z);
         const dx = anchors.standXZ.x - startPos.x;
         const dz = anchors.standXZ.z - startPos.z;
         const walkYaw = Math.hypot(dx, dz) > 0.08 ? Math.atan2(dx, dz) : startYaw;
-        const curYaw = angLerp(startYaw, walkYaw, smoothstep(clamp(p / 0.10, 0, 1)));
+        const curYaw = angLerp(startYaw, walkYaw, smoothstep(clamp(localT * 2.2, 0, 1)));
         boy.position.copy(pos);
         boy.rotation.set(0, curYaw, 0);
-        if (applyWalkPose && Math.hypot(dx, dz) > 0.06) {
-          applyWalkPose(elapsed, clamp(1 - smoothstep((p - 0.17) / 0.05), 0.15, 1));
+        if (applyWalkPose && Math.hypot(dx, dz) > 0.05) {
+          applyWalkPose(elapsed, clamp(1 - smoothstep((localT - 0.72) / 0.28), 0.15, 1));
         }
-        return { state, phase: phaseNameFor(SIT_DOWN_PHASES, p), progress: p, pos, yaw: curYaw };
+        if (bonePipeline) {
+          bonePipeline.recordWrite("root", "SitSM_Approach");
+          bonePipeline.recordWrite("pelvis", "WalkProcedural");
+          bonePipeline.recordWrite("spine", "WalkProcedural");
+          bonePipeline.recordWrite("legs", "WalkProcedural");
+          bonePipeline.recordWrite("arms", "WalkProcedural");
+        }
+        return { state, phase: phaseName, progress: p, pos, yaw: curYaw };
       }
 
-      // Phase 2 (0.22 - 0.38): Natural turn-in-place so back faces the seat (with gentle stepping feet)
-      if (p < 0.38) {
-        const t = smoothstep((p - 0.22) / 0.16);
+      // Helper to record SitSolver ownership
+      const markSitOwnership = () => {
+        if (!bonePipeline) return;
+        bonePipeline.recordWrite("root", "SitSolver");
+        bonePipeline.recordWrite("pelvis", "SitSolver");
+        bonePipeline.recordWrite("spine", "SitSolver");
+        bonePipeline.recordWrite("legs", "SitSolver_2BoneLegIK");
+        bonePipeline.recordWrite("arms", "SitSolver_2BoneArmIK");
+      };
+
+      // 2. Turn (0.18 - 0.32): Real stepping turn-in-place until back faces seat
+      if (phaseName === "Turn") {
+        const t = smoothstep(localT);
         const dx = anchors.standXZ.x - startPos.x;
         const dz = anchors.standXZ.z - startPos.z;
         const walkYaw = Math.hypot(dx, dz) > 0.08 ? Math.atan2(dx, dz) : startYaw;
         const curYaw = angLerp(walkYaw, desc.seatYaw, t);
-        // Subtle stepping lift during turn-in-place
-        const stepL = Math.sin(t * Math.PI) * 0.025;
-        const stepR = Math.sin(Math.max(0, t - 0.35) / 0.65 * Math.PI) * 0.022;
+        // Two alternating real footsteps during the turn
+        const stepL = localT < 0.55 ? Math.sin((localT / 0.55) * Math.PI) * 0.028 : 0;
+        const stepR = localT > 0.42 ? Math.sin(((localT - 0.42) / 0.58) * Math.PI) * 0.026 : 0;
         const fL = anchors.stanceFootL.clone(); fL.y += stepL;
         const fR = anchors.stanceFootR.clone(); fR.y += stepR;
-        sitSolver.solve(desc, {
+        const diag = sitSolver.solve(desc, {
           pelvisWorldPos: anchors.pelvisStanding,
-          torsoLeanRad: 0.03,
+          torsoLeanRad: 0.02,
           footTargetL: fL,
           footTargetR: fR,
           handBlend: 0,
           yawOverride: curYaw,
         });
-        return { state, phase: phaseNameFor(SIT_DOWN_PHASES, p), progress: p, pos: boy.position.clone(), yaw: curYaw };
+        contactManager.syncErrors(diag?.contacts);
+        markSitOwnership();
+        return { state, phase: phaseName, progress: p, pos: boy.position.clone(), yaw: curYaw };
       }
 
-      // Phase 3 (0.38 - 0.46): Adjust feet into seated stance width on ground
-      if (p < 0.46) {
-        const t = smoothstep((p - 0.38) / 0.08);
+      // 3. FootPlacement (0.32 - 0.40): Plant both feet stably in seated stance width
+      if (phaseName === "FootPlacement") {
+        const t = smoothstep(localT);
         const fL = new THREE.Vector3().lerpVectors(anchors.stanceFootL, anchors.footL, t);
-        fL.y = desc.groundYFn(fL.x, fL.z) + Math.sin(t * Math.PI) * 0.015;
+        fL.y = desc.groundYFn(fL.x, fL.z) + Math.sin(t * Math.PI) * 0.016;
         const fR = new THREE.Vector3().lerpVectors(anchors.stanceFootR, anchors.footR, t);
-        fR.y = desc.groundYFn(fR.x, fR.z) + Math.sin(t * Math.PI) * 0.012;
-        sitSolver.solve(desc, {
+        fR.y = desc.groundYFn(fR.x, fR.z) + Math.sin(t * Math.PI) * 0.013;
+        const diag = sitSolver.solve(desc, {
           pelvisWorldPos: anchors.pelvisStanding,
-          torsoLeanRad: lerp(0.03, 0.08, t),
+          torsoLeanRad: lerp(0.02, 0.05, t),
           footTargetL: fL,
           footTargetR: fR,
           handBlend: 0,
         });
-        return { state, phase: phaseNameFor(SIT_DOWN_PHASES, p), progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
+        contactManager.syncErrors(diag?.contacts);
+        markSitOwnership();
+        return { state, phase: phaseName, progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
       }
 
-      // Phases 4-7 (0.46 - 0.82): Hip flexion + forward lean -> progressive knee bend -> pelvis descends smoothly -> seat contact!
-      if (p < 0.82) {
-        const t = smoothstep((p - 0.46) / 0.36);
-        // Parabolic descent: pelvis moves back slightly faster than down at first, then settles cleanly onto seat
-        const pel = new THREE.Vector3();
-        pel.x = lerp(anchors.pelvisStanding.x, anchors.pelvisSeated.x, t);
-        pel.z = lerp(anchors.pelvisStanding.z, anchors.pelvisSeated.z, smoothstep(clamp(t * 1.12, 0, 1)));
-        pel.y = lerp(anchors.pelvisStanding.y, anchors.pelvisSeated.y, t * t * (2 - t));
-        // Natural biomechanical forward torso lean peaking mid-descent (~20 deg) to balance CoM over feet
-        const lean = lerp(0.08, 0.34, Math.sin(t * Math.PI * 0.72));
-        const handB = smoothstep((p - 0.68) / 0.26) * 0.35;
-        sitSolver.solve(desc, {
+      // 4. WeightShift (0.40 - 0.47): Shift CoM slightly forward over planted feet & unlock knees
+      const pelWeightShift = anchors.pelvisStanding.clone().add(new THREE.Vector3(fx * 0.018, -0.012, fz * 0.018));
+      if (phaseName === "WeightShift") {
+        const t = smoothstep(localT);
+        const pel = new THREE.Vector3().lerpVectors(anchors.pelvisStanding, pelWeightShift, t);
+        const diag = sitSolver.solve(desc, {
+          pelvisWorldPos: pel,
+          torsoLeanRad: lerp(0.05, 0.11, t),
+          footTargetL: anchors.footL,
+          footTargetR: anchors.footR,
+          handBlend: 0,
+        });
+        contactManager.syncErrors(diag?.contacts);
+        markSitOwnership();
+        return { state, phase: phaseName, progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
+      }
+
+      // 5. HipHinge (0.47 - 0.56): Flex hips & lean torso forward naturally (~18 deg) while feet stay grounded
+      const pelHipHinge = new THREE.Vector3(
+        lerp(pelWeightShift.x, anchors.pelvisSeated.x, 0.22),
+        lerp(pelWeightShift.y, anchors.pelvisSeated.y, 0.14),
+        lerp(pelWeightShift.z, anchors.pelvisSeated.z, 0.22)
+      );
+      if (phaseName === "HipHinge") {
+        const t = smoothstep(localT);
+        const pel = new THREE.Vector3().lerpVectors(pelWeightShift, pelHipHinge, t);
+        const diag = sitSolver.solve(desc, {
+          pelvisWorldPos: pel,
+          torsoLeanRad: lerp(0.11, 0.30, t),
+          footTargetL: anchors.footL,
+          footTargetR: anchors.footR,
+          handBlend: 0,
+        });
+        contactManager.syncErrors(diag?.contacts);
+        markSitOwnership();
+        return { state, phase: phaseName, progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
+      }
+
+      // 6. Lowering (0.56 - 0.73): Curved biomechanical descent (NO hover, NO linear root interp!)
+      // Pelvis moves backward-downward toward seat while feet remain 100% grounded on ground.
+      const pelPreContact = new THREE.Vector3(
+        lerp(pelHipHinge.x, anchors.pelvisSeated.x, 0.94),
+        anchors.pelvisSeated.y + 0.018, // 18 mm above final settled buttocks contact
+        lerp(pelHipHinge.z, anchors.pelvisSeated.z, 0.94)
+      );
+      if (phaseName === "Lowering") {
+        const t = smoothstep(localT);
+        const pel = new THREE.Vector3(
+          lerp(pelHipHinge.x, pelPreContact.x, t),
+          // Smooth concave-down biomechanical squat arc (knees bend progressively)
+          lerp(pelHipHinge.y, pelPreContact.y, t * t * (1.8 - 0.8 * t)),
+          lerp(pelHipHinge.z, pelPreContact.z, smoothstep(clamp(t * 1.08, 0, 1)))
+        );
+        const lean = lerp(0.30, 0.35, Math.sin(t * Math.PI * 0.65));
+        const diag = sitSolver.solve(desc, {
           pelvisWorldPos: pel,
           torsoLeanRad: lean,
           footTargetL: anchors.footL,
           footTargetR: anchors.footR,
-          handBlend: handB,
+          handBlend: t * 0.20,
         });
-        return { state, phase: phaseNameFor(SIT_DOWN_PHASES, p), progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
+        contactManager.syncErrors(diag?.contacts);
+        markSitOwnership();
+        return { state, phase: phaseName, progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
       }
 
-      // Phases 8-10 (0.82 - 1.00): Weight transfer -> upper body relaxes into backrest -> hands settle naturally via 2-Bone Arm IK!
-      const t = smoothstep((p - 0.82) / 0.18);
-      const targetLean = desc.hasBackrest ? -clamp(desc.backrestAngleRad || 0.14, 0.06, 0.24) : (desc.handStyle === "campfire_warm" ? 0.18 : 0.07);
-      const curLean = lerp(0.24, targetLean, t);
-      const handB = lerp(0.35, 1.0, smoothstep((p - 0.86) / 0.14));
-      sitSolver.solve(desc, {
+      // 7. SeatContact (0.73 - 0.80): Buttocks make clean first contact with seat surface
+      if (phaseName === "SeatContact") {
+        const t = smoothstep(localT);
+        const pel = new THREE.Vector3().lerpVectors(pelPreContact, anchors.pelvisSeated, t);
+        const diag = sitSolver.solve(desc, {
+          pelvisWorldPos: pel,
+          torsoLeanRad: lerp(0.32, 0.24, t),
+          footTargetL: anchors.footL,
+          footTargetR: anchors.footR,
+          handBlend: lerp(0.20, 0.40, t),
+        });
+        contactManager.syncErrors(diag?.contacts);
+        markSitOwnership();
+        return { state, phase: phaseName, progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
+      }
+
+      // 8. LoadTransfer (0.80 - 0.88): Weight transfers smoothly from feet to buttocks on seat
+      if (phaseName === "LoadTransfer") {
+        const t = smoothstep(localT);
+        const midLean = lerp(0.24, anchors.targetTorsoLeanRad, 0.45 * t);
+        const diag = sitSolver.solve(desc, {
+          pelvisWorldPos: anchors.pelvisSeated,
+          torsoLeanRad: midLean,
+          footTargetL: anchors.footL,
+          footTargetR: anchors.footR,
+          handBlend: lerp(0.40, 0.65, t),
+        });
+        contactManager.syncErrors(diag?.contacts);
+        markSitOwnership();
+        return { state, phase: phaseName, progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
+      }
+
+      // 9. Settle (0.88 - 1.00): Upper body relaxes into backrest & hands settle onto thighs
+      // Converges identically to sitSolver.solve(desc, { restTime: 0 })!
+      const t = smoothstep(localT);
+      const startSettleLean = lerp(0.24, anchors.targetTorsoLeanRad, 0.45);
+      const curLean = lerp(startSettleLean, anchors.targetTorsoLeanRad, t);
+      const diag = sitSolver.solve(desc, {
         pelvisWorldPos: anchors.pelvisSeated,
-        torsoLeanRad: p > 0.96 ? undefined : curLean,
+        torsoLeanRad: localT > 0.96 ? undefined : curLean,
         footTargetL: anchors.footL,
         footTargetR: anchors.footR,
-        handBlend: handB,
+        handBlend: lerp(0.65, 1.0, t),
       });
-      return { state, phase: phaseNameFor(SIT_DOWN_PHASES, p), progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
+      contactManager.syncErrors(diag?.contacts);
+      markSitOwnership();
+      return { state, phase: phaseName, progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
     }
 
-    // ---- 7-STEP STAND-UP ----
+    // ---- 10-STATE STAND-UP ----
     if (state === "standing_up") {
       const p = progress;
-      const fx = Math.sin(desc.seatYaw);
-      const fz = Math.cos(desc.seatYaw);
+      const { name: phaseName, localT } = locatePhase(STAND_UP_STATES, p);
+      logState(phaseName);
+      contactManager.updateForState("standing_up", phaseName, localT, desc);
 
-      // Push-off foot positions (tucked slightly back ~3.5cm under knees for biomechanical leverage)
+      const markStandOwnership = () => {
+        if (!bonePipeline) return;
+        bonePipeline.recordWrite("root", "SitSolver");
+        bonePipeline.recordWrite("pelvis", "SitSolver");
+        bonePipeline.recordWrite("spine", "SitSolver");
+        bonePipeline.recordWrite("legs", "SitSolver_2BoneLegIK");
+        bonePipeline.recordWrite("arms", "SitSolver_2BoneArmIK");
+      };
+
+      // Tuck feet slightly back (~3.5 cm) under knees for real biomechanical push-off leverage
       const pushFootL = anchors.footL.clone().add(new THREE.Vector3(-fx * 0.035, 0, -fz * 0.035));
       pushFootL.y = desc.groundYFn(pushFootL.x, pushFootL.z);
       const pushFootR = anchors.footR.clone().add(new THREE.Vector3(-fx * 0.035, 0, -fz * 0.035));
       pushFootR.y = desc.groundYFn(pushFootR.x, pushFootR.z);
 
-      // Phase 1-2 (0.00 - 0.30): Feet plant slightly back + torso leans forward over knees
-      if (p < 0.30) {
-        const tFoot = smoothstep(clamp(p / 0.15, 0, 1));
-        const tLean = smoothstep(clamp((p - 0.08) / 0.22, 0, 1));
-        const fL = new THREE.Vector3().lerpVectors(anchors.footL, pushFootL, tFoot);
-        fL.y = desc.groundYFn(fL.x, fL.z) + Math.sin(tFoot * Math.PI) * 0.012;
-        const fR = new THREE.Vector3().lerpVectors(anchors.footR, pushFootR, tFoot);
-        fR.y = desc.groundYFn(fR.x, fR.z) + Math.sin(tFoot * Math.PI) * 0.012;
-        const startLean = desc.hasBackrest ? -(desc.backrestAngleRad || 0.14) : 0.08;
-        const lean = lerp(startLean, 0.36, tLean);
-        sitSolver.solve(desc, {
+      const startLean = anchors.targetTorsoLeanRad;
+
+      // 2. Prepare (0.00 - 0.08): Subtle anticipation, torso begins peeling off backrest
+      if (phaseName === "Prepare") {
+        const t = smoothstep(localT);
+        const diag = sitSolver.solve(desc, {
           pelvisWorldPos: anchors.pelvisSeated,
-          torsoLeanRad: lean,
+          torsoLeanRad: lerp(startLean, startLean + 0.12, t),
+          footTargetL: anchors.footL,
+          footTargetR: anchors.footR,
+          handBlend: 1.0,
+        });
+        contactManager.syncErrors(diag?.contacts);
+        markStandOwnership();
+        return { state, phase: phaseName, progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
+      }
+
+      // 3. FootAdjustment (0.08 - 0.18): Tuck feet slightly back under knees into stable push-off support
+      if (phaseName === "FootAdjustment") {
+        const t = smoothstep(localT);
+        const fL = new THREE.Vector3().lerpVectors(anchors.footL, pushFootL, t);
+        fL.y = desc.groundYFn(fL.x, fL.z) + Math.sin(t * Math.PI) * 0.014;
+        const fR = new THREE.Vector3().lerpVectors(anchors.footR, pushFootR, t);
+        fR.y = desc.groundYFn(fR.x, fR.z) + Math.sin(t * Math.PI) * 0.012;
+        const diag = sitSolver.solve(desc, {
+          pelvisWorldPos: anchors.pelvisSeated,
+          torsoLeanRad: lerp(startLean + 0.12, 0.14, t),
           footTargetL: fL,
           footTargetR: fR,
-          handBlend: lerp(1.0, 0.4, tLean),
+          handBlend: lerp(1.0, 0.85, t),
         });
-        return { state, phase: phaseNameFor(STAND_UP_PHASES, p), progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
+        contactManager.syncErrors(diag?.contacts);
+        markStandOwnership();
+        return { state, phase: phaseName, progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
       }
 
-      // Phase 3-5 (0.30 - 0.76): CoM shifts forward over feet -> seat liftoff -> legs extend smoothly!
-      if (p < 0.76) {
-        const t = smoothstep((p - 0.30) / 0.46);
-        const pel = new THREE.Vector3();
-        pel.x = lerp(anchors.pelvisSeated.x, anchors.pelvisStanding.x, t);
-        pel.z = lerp(anchors.pelvisSeated.z, anchors.pelvisStanding.z, smoothstep(clamp(t * 1.15, 0, 1)));
-        pel.y = lerp(anchors.pelvisSeated.y, anchors.pelvisStanding.y, t);
-        const lean = lerp(0.36, 0.08, smoothstep(clamp((t - 0.25) / 0.75, 0, 1)));
-        sitSolver.solve(desc, {
-          pelvisWorldPos: pel,
-          torsoLeanRad: lean,
+      // 4. ForwardLean (0.18 - 0.32): Torso hinges forward over knees (~22 deg)
+      if (phaseName === "ForwardLean") {
+        const t = smoothstep(localT);
+        const diag = sitSolver.solve(desc, {
+          pelvisWorldPos: anchors.pelvisSeated,
+          torsoLeanRad: lerp(0.14, 0.38, t),
           footTargetL: pushFootL,
           footTargetR: pushFootR,
-          handBlend: lerp(0.4, 0.0, smoothstep(clamp(t * 1.5, 0, 1))),
+          handBlend: lerp(0.85, 0.55, t),
         });
-        return { state, phase: phaseNameFor(STAND_UP_PHASES, p), progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
+        contactManager.syncErrors(diag?.contacts);
+        markStandOwnership();
+        return { state, phase: phaseName, progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
       }
 
-      // Phase 6-7 (0.76 - 1.00): Recover upright balanced standing posture & settle feet
-      const t = smoothstep((p - 0.76) / 0.24);
-      const fL = new THREE.Vector3().lerpVectors(pushFootL, anchors.stanceFootL, t);
-      fL.y = desc.groundYFn(fL.x, fL.z);
-      const fR = new THREE.Vector3().lerpVectors(pushFootR, anchors.stanceFootR, t);
-      fR.y = desc.groundYFn(fR.x, fR.z);
-      sitSolver.solve(desc, {
+      // 5. WeightTransfer (0.32 - 0.44): CoM shifts forward over feet, buttocks unloading
+      const pelWeightOverFeet = new THREE.Vector3(
+        lerp(anchors.pelvisSeated.x, anchors.pelvisStanding.x, 0.32),
+        anchors.pelvisSeated.y + 0.012,
+        lerp(anchors.pelvisSeated.z, anchors.pelvisStanding.z, 0.32)
+      );
+      if (phaseName === "WeightTransfer") {
+        const t = smoothstep(localT);
+        const pel = new THREE.Vector3().lerpVectors(anchors.pelvisSeated, pelWeightOverFeet, t);
+        const diag = sitSolver.solve(desc, {
+          pelvisWorldPos: pel,
+          torsoLeanRad: lerp(0.38, 0.40, t),
+          footTargetL: pushFootL,
+          footTargetR: pushFootR,
+          handBlend: lerp(0.55, 0.25, t),
+        });
+        contactManager.syncErrors(diag?.contacts);
+        markStandOwnership();
+        return { state, phase: phaseName, progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
+      }
+
+      // 6. SeatRelease (0.44 - 0.56): Buttocks & hands cleanly lift off seat/thighs
+      const pelPostRelease = new THREE.Vector3(
+        lerp(anchors.pelvisSeated.x, anchors.pelvisStanding.x, 0.62),
+        lerp(anchors.pelvisSeated.y, anchors.pelvisStanding.y, 0.42),
+        lerp(anchors.pelvisSeated.z, anchors.pelvisStanding.z, 0.62)
+      );
+      if (phaseName === "SeatRelease") {
+        const t = smoothstep(localT);
+        const pel = new THREE.Vector3().lerpVectors(pelWeightOverFeet, pelPostRelease, t);
+        const diag = sitSolver.solve(desc, {
+          pelvisWorldPos: pel,
+          torsoLeanRad: lerp(0.40, 0.30, t),
+          footTargetL: pushFootL,
+          footTargetR: pushFootR,
+          handBlend: lerp(0.25, 0.0, t),
+        });
+        contactManager.syncErrors(diag?.contacts);
+        markStandOwnership();
+        return { state, phase: phaseName, progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
+      }
+
+      // 7. LegExtension (0.56 - 0.76): Hips & knees extend smoothly in coordination, torso rises upright
+      if (phaseName === "LegExtension") {
+        const t = smoothstep(localT);
+        const pel = new THREE.Vector3().lerpVectors(pelPostRelease, anchors.pelvisStanding, t);
+        const diag = sitSolver.solve(desc, {
+          pelvisWorldPos: pel,
+          torsoLeanRad: lerp(0.30, 0.06, t),
+          footTargetL: pushFootL,
+          footTargetR: pushFootR,
+          handBlend: 0.0,
+        });
+        contactManager.syncErrors(diag?.contacts);
+        markStandOwnership();
+        return { state, phase: phaseName, progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
+      }
+
+      // 8. Stabilize (0.76 - 0.88): Balance settle on both feet in neutral standing stance
+      if (phaseName === "Stabilize") {
+        const t = smoothstep(localT);
+        const fL = new THREE.Vector3().lerpVectors(pushFootL, anchors.stanceFootL, t);
+        fL.y = desc.groundYFn(fL.x, fL.z) + Math.sin(t * Math.PI) * 0.010;
+        const fR = new THREE.Vector3().lerpVectors(pushFootR, anchors.stanceFootR, t);
+        fR.y = desc.groundYFn(fR.x, fR.z) + Math.sin(t * Math.PI) * 0.008;
+        const diag = sitSolver.solve(desc, {
+          pelvisWorldPos: anchors.pelvisStanding,
+          torsoLeanRad: lerp(0.06, 0.01, t),
+          footTargetL: fL,
+          footTargetR: fR,
+          handBlend: 0.0,
+        });
+        contactManager.syncErrors(diag?.contacts);
+        markStandOwnership();
+        return { state, phase: phaseName, progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
+      }
+
+      // 9. Standing (0.88 - 0.96) & 10. Locomotion (0.96 - 1.00): Upright balanced ready posture -> L1 handoff
+      const diag = sitSolver.solve(desc, {
         pelvisWorldPos: anchors.pelvisStanding,
-        torsoLeanRad: lerp(0.08, 0.0, t),
-        footTargetL: fL,
-        footTargetR: fR,
+        torsoLeanRad: 0.0,
+        footTargetL: anchors.stanceFootL,
+        footTargetR: anchors.stanceFootR,
         handBlend: 0.0,
       });
-      return { state, phase: phaseNameFor(STAND_UP_PHASES, p), progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
+      contactManager.syncErrors(diag?.contacts);
+      markStandOwnership();
+      return { state, phase: phaseName, progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
     }
 
     return null;
@@ -384,17 +609,24 @@ export function createSitStateMachine({ sitSolver, getBoy, applyWalkPose }) {
     update,
     applyCurrentFrame,
     isActive: () => state !== "idle",
+    isStandingUp: () => state === "standing_up",
+    isSittingDown: () => state === "sitting_down",
+    isSeated: () => state === "seated",
+    getBoneStage,
+    getCurrentDesc: () => desc,
+    getContactStates: () => contactManager.getSnapshot(),
+    getStateHistory: () => stateHistory.slice(),
     getState: () => ({
       state,
-      phase: state === "sitting_down" ? phaseNameFor(SIT_DOWN_PHASES, progress)
-           : state === "standing_up" ? phaseNameFor(STAND_UP_PHASES, progress)
-           : state === "seated" ? "rest" : "idle",
+      phase: getCurrentStageName(),
       progress,
       restTime,
       furnitureId: desc?.id || null,
+      contactStates: contactManager.getSnapshot(),
+      stateHistory: stateHistory.slice(),
     }),
+    setManualStepping(on) { manualStepping = Boolean(on); },
     setProgress(newState, newProgress, newRestTime = 0) {
-      // Deterministic control for frame-by-frame / slow-motion testing
       if (newState) state = newState;
       if (typeof newProgress === "number") progress = clamp(newProgress, 0, 1);
       if (typeof newRestTime === "number") restTime = newRestTime;

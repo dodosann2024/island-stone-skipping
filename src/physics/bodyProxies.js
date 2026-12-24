@@ -158,18 +158,27 @@ function localSphereFromVerts(bone, verts) {
   return { centroid, radius, min, max, count: locals.length };
 }
 
-function capsuleRadius(aWorld, bWorld, verts, invScale) {
+function capsuleRadius(aWorld, bWorld, verts, invScale, id = "") {
   _ab.subVectors(bWorld, aWorld);
   const len = Math.max(1e-5, _ab.length());
   _ab.multiplyScalar(1 / len);
-  let maxR = 0.008;
+  const dists = [];
+  const isThigh = id === "thighL" || id === "thighR";
   for (const p of verts) {
     _ap.subVectors(p, aWorld);
-    const t = THREE.MathUtils.clamp(_ap.dot(_ab), 0, len);
+    const rawT = _ap.dot(_ab);
+    // Exclude flared shorts hem / hip-side cap on upper 25% of thigh (covered by pelvis ellipsoid)
+    if (isThigh && rawT < len * 0.25) continue;
+    const t = THREE.MathUtils.clamp(rawT, 0, len);
     _c.copy(aWorld).addScaledVector(_ab, t);
-    maxR = Math.max(maxR, p.distanceTo(_c));
+    dists.push(p.distanceTo(_c));
   }
-  return { length: len * invScale, radius: maxR * invScale };
+  if (!dists.length) return { length: len * invScale, radius: 0.058 * invScale };
+  dists.sort((a, b) => a - b);
+  // Use 75th-percentile shaft radius for thighs (true flesh/shorts underside cylinder, not loose hem flare)
+  const pct = isThigh ? 0.72 : 0.92;
+  const r = Math.max(0.008, dists[Math.min(dists.length - 1, Math.floor(dists.length * pct))]);
+  return { length: len * invScale, radius: r * invScale };
 }
 
 function makeWireMaterial(color) {
@@ -245,7 +254,7 @@ export function createBodyProxies(boyScene, worldScene) {
     start.getWorldPosition(_a);
     end.getWorldPosition(_b);
     const verts = vertBones.flatMap((n) => groups[n] || []);
-    const fit = capsuleRadius(_a, _b, verts, invScale);
+    const fit = capsuleRadius(_a, _b, verts, invScale, id);
     defs.push({
       id,
       kind: "capsule",
@@ -425,9 +434,19 @@ export function createBodyProxies(boyScene, worldScene) {
         bone.getWorldPosition(slot.start);
         endBone.getWorldPosition(slot.end);
         slot.center.copy(slot.start).add(slot.end).multiplyScalar(0.5);
-        const lowestY = Math.min(slot.start.y, slot.end.y) - radius;
-        const lowest = slot.start.y < slot.end.y ? slot.start : slot.end;
-        slot.bottom.set(lowest.x, lowestY, lowest.z);
+        // Accurate capsule bottom: for a horizontal/seated thigh, the underside support point
+        // is at mid-thigh (center.y - radius * sin(angleToVertical)), NOT knee-end minus oversized radius!
+        _ab.subVectors(slot.end, slot.start);
+        const segLen = Math.max(1e-5, _ab.length());
+        const horizSin = Math.sqrt(Math.max(0, 1 - (_ab.y / segLen) * (_ab.y / segLen)));
+        if (def.id === "thighL" || def.id === "thighR") {
+          const midY = slot.center.y - radius * Math.max(0.85, horizSin);
+          slot.bottom.set(slot.center.x, midY, slot.center.z);
+        } else {
+          const lowestY = Math.min(slot.start.y, slot.end.y) - radius;
+          const lowest = slot.start.y < slot.end.y ? slot.start : slot.end;
+          slot.bottom.set(lowest.x, lowestY, lowest.z);
+        }
         const len = Math.max(0.001, slot.start.distanceTo(slot.end));
         slot.helper.position.copy(slot.center);
         _ab.subVectors(slot.end, slot.start);

@@ -1276,7 +1276,8 @@ function animate() {
   }
 
   // Update AnimationMixer + apply power-scaled procedural coil / whip follow-through!
-  if (mixer) mixer.update(dt);
+  if (roamMode && roam && roam.beginBoneFrame) roam.beginBoneFrame();
+  if (mixer && (!roamMode || !roam || !roam.shouldMixerRun || roam.shouldMixerRun())) mixer.update(dt);
   if (followThroughBoost > 0) {
     followThroughBoost = Math.max(0, followThroughBoost - dt * 2.4);
   }

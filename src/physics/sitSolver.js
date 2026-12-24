@@ -17,7 +17,7 @@ export const SKIN_OFFSETS = Object.freeze({
   heelLocalZ: -0.068,
   ballLocalZ: 0.085,
   toeLocalZ: 0.145,
-  buttockBelowPelvisM: 0.055, // Pelvis joint to seated buttocks underside (natural weight settle)
+  buttockBelowPelvisM: 0.063, // Pelvis joint to seated buttocks underside (natural weight settle)
   buttockRearPelvisM: 0.088,  // Pelvis joint to rear glute surface
   buttockHalfSpanX: 0.056,    // L/R buttock contact lateral offset
   thighUndersideR: 0.058,     // Mid-thigh bone axis to shorts/thigh underside
@@ -408,6 +408,215 @@ export function createSitSolver({ scene, getBoy, getBones }) {
    * - restTime: number (seconds settled in rest for non-periodic fidgets)
    * - yawOverride: number (optional yaw during turn-in-place)
    */
+
+  /**
+   * SINGLE SOURCE OF TRUTH for canonical seated & standing anchors (P2 Section 2).
+   * Both instant static sit (sitSolver.solve) AND dynamic sit-down / stand-up
+   * (sitStateMachine) read their final seated target strictly from here.
+   */
+  function computeCanonicalTarget(desc) {
+    const yaw = desc.seatYaw;
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    const lxX = Math.cos(yaw);
+    const lxZ = -Math.sin(yaw);
+
+    const toWorld = (lx, y, lz) =>
+      new THREE.Vector3(
+        desc.seatCenter.x + lxX * lx + fx * lz,
+        y,
+        desc.seatCenter.z + lxZ * lx + fz * lz
+      );
+
+    const seatTopY = desc.seatTopY;
+    const pelvisSeatedY = seatTopY + SKIN_OFFSETS.buttockBelowPelvisM;
+
+    let pelvisLocalZ;
+    if (desc.hasBackrest) {
+      const idealFromBack = desc.backrestZ + SKIN_OFFSETS.buttockRearPelvisM - 0.014;
+      const minForKneeClear = desc.seatFrontZ - 0.174;
+      pelvisLocalZ = Math.max(idealFromBack, minForKneeClear);
+    } else {
+      pelvisLocalZ = desc.seatFrontZ - 0.135;
+    }
+
+    const pelvisSeated = toWorld(0, pelvisSeatedY, pelvisLocalZ);
+
+    // Height-adaptive natural foot placement: as seatHeight rises above 0.188m (e.g. 0.210m),
+    // tuck feet slightly closer under knees so thighs stay supported & horizontal on the seat
+    // and knees stay in the natural 82-98 deg relaxed band with flat grounded sandals.
+    const gndCenter = desc.groundYFn(pelvisSeated.x, pelvisSeated.z);
+    const seatH = seatTopY - gndCenter;
+    const heightExcess = clamp(seatH - 0.188, 0, 0.055);
+    const footAdvanceL = clamp(0.185 - heightExcess * 1.15, 0.138, 0.195);
+    const footAdvanceR = clamp(0.160 - heightExcess * 1.05, 0.122, 0.175);
+
+    const footXL = +0.105;
+    const footXR = -0.102;
+    const footL = toWorld(footXL, 0, pelvisLocalZ + footAdvanceL);
+    footL.y = desc.groundYFn(footL.x, footL.z);
+    const footR = toWorld(footXR, 0, pelvisLocalZ + footAdvanceR);
+    footR.y = desc.groundYFn(footR.x, footR.z);
+
+    // Standing approach point right in front of seat front edge
+    const standLocalZ = desc.seatFrontZ + 0.21;
+    const standXZ = toWorld(0, 0, standLocalZ);
+    standXZ.y = desc.groundYFn(standXZ.x, standXZ.z);
+
+    const stanceFootL = toWorld(+0.105, 0, standLocalZ + 0.01);
+    stanceFootL.y = desc.groundYFn(stanceFootL.x, stanceFootL.z);
+    const stanceFootR = toWorld(-0.102, 0, standLocalZ - 0.01);
+    stanceFootR.y = desc.groundYFn(stanceFootR.x, stanceFootR.z);
+
+    const standingPelvisHeight = 0.4144;
+    const pelvisStanding = new THREE.Vector3(
+      standXZ.x,
+      standXZ.y + standingPelvisHeight,
+      standXZ.z
+    );
+
+    const targetTorsoLeanRad = desc.hasBackrest
+      ? -clamp(desc.backrestAngleRad + 0.04, 0.08, 0.26)
+      : desc.handStyle === "campfire_warm"
+        ? 0.18
+        : 0.07;
+
+    return {
+      pelvisLocalZ,
+      pelvisSeated,
+      pelvisStanding,
+      standXZ,
+      footXL,
+      footXR,
+      footAdvanceL,
+      footAdvanceR,
+      footL,
+      footR,
+      stanceFootL,
+      stanceFootR,
+      targetTorsoLeanRad,
+    };
+  }
+
+  /**
+   * Independent Actual CPU-Skinned Mesh Penetration Auditor (P2 Section 7).
+   * Evaluates real skinned vertex positions against seat support plane, backrest plane,
+   * and ground plane as ground-truth verification independent of simplified proxies.
+   */
+  function computeSkinnedMeshPenetration(desc) {
+    const boy = getBoy();
+    if (!boy || !desc) return null;
+    boy.updateMatrixWorld(true);
+    let mesh = null;
+    boy.traverse((o) => { if (!mesh && o.isSkinnedMesh) mesh = o; });
+    if (!mesh || !mesh.skeleton) return null;
+
+    const posAttr = mesh.geometry.attributes.position;
+    const siAttr = mesh.geometry.attributes.skinIndex;
+    const swAttr = mesh.geometry.attributes.skinWeight;
+    const skelBones = mesh.skeleton.bones;
+
+    const yaw = desc.seatYaw;
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    const lxX = Math.cos(yaw);
+    const lxZ = -Math.sin(yaw);
+    const halfW = (desc.seatWidth || 1.0) * 0.52;
+    const rearZ = desc.seatFrontZ - (desc.seatDepth || 0.24);
+    const frontZ = desc.seatFrontZ;
+    const seatTopY = desc.seatTopY;
+
+    const regions = {
+      pelvis: [], thighL: [], thighR: [], calfL: [], calfR: [],
+      footL: [], footR: [], lowerBack: [], upperBack: [], handL: [], handR: [],
+    };
+    const keyMap = (rawName) => {
+      const n = String(rawName || "").replace(/\./g, "");
+      if (n === "Pelvis") return "pelvis";
+      if (n === "ThighL") return "thighL";
+      if (n === "ThighR") return "thighR";
+      if (n === "ShinL") return "calfL";
+      if (n === "ShinR") return "calfR";
+      if (n === "FootL") return "footL";
+      if (n === "FootR") return "footR";
+      if (n === "Spine") return "lowerBack";
+      if (n === "Chest") return "upperBack";
+      if (n === "HandL") return "handL";
+      if (n === "HandR") return "handR";
+      return null;
+    };
+
+    const tv = new THREE.Vector3();
+    for (let i = 0; i < posAttr.count; i++) {
+      let bestW = -1, bestB = 0;
+      for (let k = 0; k < 4; k++) {
+        const w = swAttr.getComponent(i, k);
+        if (w > bestW) { bestW = w; bestB = siAttr.getComponent(i, k); }
+      }
+      const reg = keyMap(skelBones[bestB]?.name);
+      if (!reg) continue;
+      tv.fromBufferAttribute(posAttr, i);
+      mesh.applyBoneTransform(i, tv);
+      tv.applyMatrix4(mesh.matrixWorld);
+      const dx = tv.x - desc.seatCenter.x;
+      const dz = tv.z - desc.seatCenter.z;
+      const lx = dx * lxX + dz * lxZ;
+      const lz = dx * fx + dz * fz;
+
+      if (reg === "pelvis" || reg === "thighL" || reg === "thighR") {
+        // Only check vertices horizontally over the actual seat pan
+        if (Math.abs(lx) <= halfW && lz >= rearZ - 0.02 && lz <= frontZ + 0.015) {
+          regions[reg].push((tv.y - seatTopY) * 1000);
+        }
+      } else if (reg === "footL" || reg === "footR") {
+        const gy = desc.groundYFn(tv.x, tv.z);
+        regions[reg].push((tv.y - gy) * 1000);
+      } else if (reg === "calfL" || reg === "calfR") {
+        // Check clearance from seat front edge (positive = clear in front of seat)
+        if (tv.y < seatTopY + 0.01 && tv.y > seatTopY - 0.14 && Math.abs(lx) <= halfW) {
+          regions[reg].push((lz - frontZ) * 1000);
+        }
+      } else if ((reg === "lowerBack" || reg === "upperBack") && desc.hasBackrest) {
+        if (tv.y >= seatTopY + 0.04 && tv.y <= (desc.backrestTopY || seatTopY + 0.40) && Math.abs(lx) <= halfW) {
+          const dy = Math.max(0, tv.y - seatTopY);
+          const backZ = desc.backrestZ - Math.tan(desc.backrestAngleRad || 0) * dy;
+          regions[reg].push((lz - backZ) * 1000);
+        }
+      }
+    }
+
+    const r2 = (x) => Math.round(x * 100) / 100;
+    const summary = {};
+    let anyRealPenetration = false;
+    for (const [reg, gaps] of Object.entries(regions)) {
+      if (!gaps.length) {
+        summary[reg] = { vertCount: 0, minGapMm: null, p05GapMm: null, penetratingVerts: 0, status: "clear" };
+        continue;
+      }
+      gaps.sort((a, b) => a - b);
+      const minGap = gaps[0];
+      const p05 = gaps[Math.min(gaps.length - 1, Math.floor(gaps.length * 0.05))];
+      // Legitimate soft-cloth/sole support contact allows up to -8mm compression;
+      // anything below -12mm at p05 is genuine geometric penetration.
+      const penVerts = gaps.filter((g) => g < -12).length;
+      const status = p05 < -12 ? "penetrating" : minGap <= 10 ? "contact" : "clear";
+      if (status === "penetrating") anyRealPenetration = true;
+      summary[reg] = {
+        vertCount: gaps.length,
+        minGapMm: r2(minGap),
+        p05GapMm: r2(p05),
+        penetratingVerts: penVerts,
+        status,
+      };
+    }
+
+    return {
+      furnitureId: desc.id,
+      anyRealPenetration,
+      regions: summary,
+    };
+  }
+
   function solve(desc, phaseState = null) {
     if (!captureRestPose()) return null;
     const boy = getBoy();
@@ -444,26 +653,12 @@ export function createSitSolver({ scene, getBoy, getBones }) {
       postureShift: 0, footShiftLZ: 0, footShiftRZ: 0, handShiftL: 0, handShiftR: 0,
     };
 
-    // 1. Compute canonical seated pelvis world position from actual skinned buttocks underside
-    // Buttocks rear rests near backrest (if present) while keeping knees cleanly past seatFrontZ.
-    const seatTopY = desc.seatTopY;
-    const pelvisSeatedY = seatTopY + SKIN_OFFSETS.buttockBelowPelvisM;
-
-    // Position pelvis Z so buttocks back sits gently against backrest (or centered on backless log/bed)
-    // AND knees (~+0.163m forward of hip) clear the seat front edge comfortably!
-    let pelvisLocalZ;
-    if (desc.hasBackrest) {
-      // Place buttocks snugly against lower backrest while knees still clear seatFrontZ cleanly
-      const idealFromBack = desc.backrestZ + SKIN_OFFSETS.buttockRearPelvisM - 0.014;
-      const minForKneeClear = desc.seatFrontZ - 0.174;
-      pelvisLocalZ = Math.max(idealFromBack, minForKneeClear);
-    } else {
-      pelvisLocalZ = desc.seatFrontZ - 0.135;
-    }
-
+    // 1. Canonical seated pelvis & foot anchors from SINGLE SOURCE OF TRUTH
+    const canonical = computeCanonicalTarget(desc);
+    const pelvisLocalZ = canonical.pelvisLocalZ;
     const pelvisTarget = phaseState?.pelvisWorldPos
       ? phaseState.pelvisWorldPos.clone()
-      : toWorld(new THREE.Vector3(), 0, pelvisSeatedY, pelvisLocalZ);
+      : canonical.pelvisSeated.clone();
 
     // Place boyRoot directly under pelvisTarget XZ at groundY, and set Pelvis local position
     // so Pelvis joint lands at EXACT pelvisTarget world position (never raw root translation hack!).
@@ -536,10 +731,10 @@ export function createSitSolver({ scene, getBoy, getBones }) {
     // Compute natural seated foot sole targets on actual ground:
     // Thigh length = 0.163m, Shin length = 0.153m, Ankle height = 0.1005m.
     // For 85-102 deg natural relaxed knees with subtle L/R asymmetry:
-    const defaultFootLocalZL = pelvisLocalZ + 0.185 + fid.footShiftLZ;
-    const defaultFootLocalZR = pelvisLocalZ + 0.160 + fid.footShiftRZ;
-    const footXL = +0.105; // left foot slightly wider than hip (natural relaxed stance)
-    const footXR = -0.102; // right foot
+    const defaultFootLocalZL = pelvisLocalZ + canonical.footAdvanceL + fid.footShiftLZ;
+    const defaultFootLocalZR = pelvisLocalZ + canonical.footAdvanceR + fid.footShiftRZ;
+    const footXL = canonical.footXL;
+    const footXR = canonical.footXR;
 
     const soleTargetL = phaseState?.footTargetL
       ? phaseState.footTargetL.clone()
@@ -627,7 +822,7 @@ export function createSitSolver({ scene, getBoy, getBones }) {
       const ptL = new THREE.Vector3().lerpVectors(hipLPos, kneeLPos, 0.73);
       ptL.x += lxX * 0.016 + fx * fid.handShiftL;
       ptL.z += lxZ * 0.016 + fz * fid.handShiftL;
-      const surfYL = ptL.y + 0.051;
+      const surfYL = ptL.y + 0.056;
       palmTargetL = ptL.clone();
       palmTargetL.y = surfYL + SKIN_OFFSETS.palmThicknessM;
       handSurfaceL = { y: surfYL, label: "thighL" };
@@ -797,6 +992,13 @@ export function createSitSolver({ scene, getBoy, getBones }) {
     const hipFlexDegL = r2(THREE.MathUtils.radToDeg(Math.acos(clamp(torsoDown.dot(thighDirL), -1, 1))));
     const hipFlexDegR = r2(THREE.MathUtils.radToDeg(Math.acos(clamp(torsoDown.dot(thighDirR), -1, 1))));
 
+    // Anatomical ankle angle (angle between shin-down vector and foot-forward vector; ~90 deg = neutral flat sole)
+    const shinDirL = new THREE.Vector3().subVectors(footLP, shinLP).normalize();
+    const shinDirR = new THREE.Vector3().subVectors(footRP, shinRP).normalize();
+    const footFwd = new THREE.Vector3(fx, 0, fz).normalize();
+    const ankleFlexDegL = r2(THREE.MathUtils.radToDeg(Math.acos(clamp(shinDirL.dot(footFwd), -1, 1))));
+    const ankleFlexDegR = r2(THREE.MathUtils.radToDeg(Math.acos(clamp(shinDirR.dot(footFwd), -1, 1))));
+
     // Verify ZERO bone stretch across all 12 bone segments
     let maxStretchMm = 0;
     for (const [pair, restLen] of Object.entries(restLengths)) {
@@ -810,11 +1012,14 @@ export function createSitSolver({ scene, getBoy, getBones }) {
     return {
       furnitureId: desc.id,
       contacts,
+      pelvisWorldPos: pelvisP.toArray(),
       angles: {
         hipFlexDegL,
         hipFlexDegR,
         kneeFlexDegL: r2(ikL.kneeFlexDeg),
         kneeFlexDegR: r2(ikR.kneeFlexDeg),
+        ankleFlexDegL,
+        ankleFlexDegR,
       },
       feetDangling,
       maxBoneStretchMm: r2(maxStretchMm),
@@ -927,6 +1132,9 @@ export function createSitSolver({ scene, getBoy, getBones }) {
 
   return {
     captureRestPose,
+    resetToRest: resetBonesToRest,
+    computeCanonicalTarget,
+    computeSkinnedMeshPenetration,
     solve,
     getDiagnostics: () => lastDiagnostics,
     setDebugVisible(on) {

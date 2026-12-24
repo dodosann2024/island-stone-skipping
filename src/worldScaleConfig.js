@@ -88,11 +88,11 @@ const B = BOY_ANTHROPOMETRICS;
 export const ERGONOMIC_STANDARDS = Object.freeze({
   // Bench (2-seater outdoor timber bench)
   bench: Object.freeze({
-    overallWidthM: 1.18,
-    clearSeatWidthM: 1.06,
-    seatHeightM: 0.188,                       // matches seated thigh underside (0.186 m) -> horizontal thighs + 90 deg knees + flat soles
+    overallWidthM: 1.20,
+    clearSeatWidthM: 1.08,
+    seatHeightM: 0.210,                       // P2 4-height ortho winner (15.9% of boy height): harmonious visual scale + flat grounded sandals + natural ~85 deg knees
     seatDepthM: 0.235,                        // matches popliteal depth (0.210 m) -> thigh supported, calf clears front edge
-    backrestTopHeightM: 0.555,                // supports upper back, clears straw hat brim
+    backrestTopHeightM: 0.585,                // supports upper back, clears straw hat brim
     backrestAngleDeg: 11,
     armrestTopHeightM: 0.41,                  // natural forearm rest
     overallDepthM: 0.35,

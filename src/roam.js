@@ -8,6 +8,8 @@ import {
 } from "./restContact.js";
 import { createSitSolver } from "./physics/sitSolver.js";
 import { createSitStateMachine } from "./physics/sitStateMachine.js";
+import { createBonePipeline } from "./physics/bonePipeline.js";
+import { buildUnifiedFurnitureDescriptor } from "./physics/furnitureInterface.js";
 
 const WALK_SPEED = 2.55;
 const BOY_RADIUS = 0.32;
@@ -83,7 +85,9 @@ export function createRoamSystem(ctx) {
   const loungeDeformer = modularIsland?.loungeChair ? createLoungeDeformer(modularIsland.loungeChair) : null;
   const contactShadow = createContactShadow(scene);
   const sitSolver = createSitSolver({ scene, getBoy, getBones });
+  const bonePipeline = createBonePipeline();
   let sitStateMachine = null;
+  let pendingMoveIntent = null;
 
   const boyPos = new THREE.Vector3();
   const tmp = new THREE.Vector3();
@@ -336,137 +340,11 @@ export function createRoamSystem(ctx) {
     sitSolver,
     getBoy,
     applyWalkPose,
+    bonePipeline,
   });
 
   function buildFurnitureDescriptor(kindId) {
-    const gndOut = (x, z) => groundY(x, z);
-    const cabinFloorY = CABIN_INTERIOR_ORIGIN.y + CABIN_LAYOUT.floorTopY;
-    const gndCab = () => cabinFloorY;
-
-    if (kindId === "bench") {
-      const b = modularIsland?.bench;
-      const bPos = b ? b.position.clone() : new THREE.Vector3(2.75, benchGndY, 7.55);
-      const bYaw = b ? b.rotation.y : -0.18;
-      return {
-        id: "bench",
-        seatCenter: bPos,
-        seatYaw: bYaw,
-        seatTopY: bPos.y + 0.189,
-        seatDepth: 0.235,
-        seatWidth: 1.08,
-        seatFrontZ: 0.160,
-        hasBackrest: true,
-        backrestZ: -0.075,
-        backrestAngleRad: 0.15,
-        backrestTopY: bPos.y + 0.555,
-        groundYFn: gndOut,
-        handStyle: "bench_cozy",
-        requiredContacts: ["buttockL", "buttockR", "thighL", "thighR", "footL", "footR", "lowerBack", "upperBack", "handL", "handR"],
-      };
-    }
-
-    if (kindId === "chair") {
-      const cPos = new THREE.Vector3(
-        CABIN_INTERIOR_ORIGIN.x + CABIN_LAYOUT.chairCenter.x,
-        cabinFloorY,
-        CABIN_INTERIOR_ORIGIN.z + CABIN_LAYOUT.chairCenter.z
-      );
-      return {
-        id: "chair",
-        seatCenter: cPos,
-        seatYaw: Math.PI,
-        seatTopY: cabinFloorY + S.chair.seatHeightM,
-        seatDepth: S.chair.seatDepthM,
-        seatWidth: S.chair.seatWidthM,
-        seatFrontZ: S.chair.seatDepthM * 0.5,
-        hasBackrest: true,
-        backrestZ: -S.chair.seatDepthM * 0.5 + 0.015,
-        backrestAngleRad: 0.10,
-        backrestTopY: cabinFloorY + S.chair.backrestTopHeightM,
-        groundYFn: gndCab,
-        handStyle: "chair_table",
-        requiredContacts: ["buttockL", "buttockR", "thighL", "thighR", "footL", "footR", "lowerBack", "upperBack", "handL", "handR"],
-      };
-    }
-
-    if (kindId === "campfire") {
-      const log = modularIsland?.campfireLog;
-      const lPos = log ? log.position.clone() : new THREE.Vector3(-6.06, logGndY, 5.78);
-      let topY = logGndY + S.campfire.logSeatHeightM;
-      if (log) {
-        log.updateMatrixWorld(true);
-        const box = new THREE.Box3().setFromObject(log);
-        topY = box.max.y - 0.01;
-      }
-      const fireYaw = Math.atan2(-4.2 - lPos.x, 7.0 - lPos.z);
-      return {
-        id: "campfire",
-        seatCenter: lPos,
-        seatYaw: fireYaw,
-        seatTopY: topY,
-        seatDepth: 0.24,
-        seatWidth: 1.20,
-        seatFrontZ: 0.12,
-        hasBackrest: false,
-        backrestZ: -0.12,
-        backrestAngleRad: 0,
-        backrestTopY: topY,
-        groundYFn: gndOut,
-        handStyle: "campfire_warm",
-        requiredContacts: ["buttockL", "buttockR", "thighL", "thighR", "footL", "footR", "handL", "handR"],
-      };
-    }
-
-    if (kindId === "bed_sit") {
-      const bedFrontZ = CABIN_INTERIOR_ORIGIN.z + CABIN_LAYOUT.bedCenter.z + S.bed.frameLengthM * 0.5;
-      const bPos = new THREE.Vector3(
-        CABIN_INTERIOR_ORIGIN.x + CABIN_LAYOUT.bedCenter.x,
-        cabinFloorY,
-        bedFrontZ - 0.14
-      );
-      return {
-        id: "bed_sit",
-        seatCenter: bPos,
-        seatYaw: 0.05,
-        seatTopY: cabinFloorY + S.bed.mattressTopHeightM - 0.035,
-        seatDepth: 0.24,
-        seatWidth: 0.92,
-        seatFrontZ: 0.12,
-        hasBackrest: false,
-        backrestZ: -0.12,
-        backrestAngleRad: 0,
-        backrestTopY: cabinFloorY + S.bed.mattressTopHeightM,
-        groundYFn: gndCab,
-        handStyle: "bed_edge",
-        requiredContacts: ["buttockL", "buttockR", "thighL", "thighR", "handL", "handR"],
-      };
-    }
-
-    if (kindId === "lounge_sit") {
-      const lc = modularIsland?.loungeChair;
-      const lcPos = lc ? lc.position.clone() : new THREE.Vector3(5.4, loungeGndY, 6.9);
-      const lcYaw = lc ? lc.rotation.y : -0.28;
-      // Sit on the side/edge of the lounger before reclining into the approved beach lounger lying pose
-      const sideX = Math.cos(lcYaw) * 0.18;
-      const sideZ = -Math.sin(lcYaw) * 0.18;
-      return {
-        id: "lounge_sit",
-        seatCenter: new THREE.Vector3(lcPos.x + sideX, lcPos.y, lcPos.z + sideZ),
-        seatYaw: lcYaw + Math.PI * 0.5,
-        seatTopY: lcPos.y + 0.23,
-        seatDepth: 0.24,
-        seatWidth: 0.52,
-        seatFrontZ: 0.12,
-        hasBackrest: false,
-        backrestZ: -0.12,
-        backrestAngleRad: 0,
-        backrestTopY: lcPos.y + 0.23,
-        groundYFn: gndOut,
-        handStyle: "bed_edge",
-        requiredContacts: ["buttockL", "buttockR", "thighL", "thighR", "handL", "handR"],
-      };
-    }
-    return null;
+    return buildUnifiedFurnitureDescriptor(kindId, { modularIsland, groundY, benchGndY, logGndY, loungeGndY });
   }
 
   function applySitPose(warm, elapsed, drop = 0.16, thigh = 1.42, shin = -1.22, blend = 1, style = "bench") {
@@ -963,6 +841,7 @@ export function createRoamSystem(ctx) {
   function finishStand() {
     const stoodFromBed = insideCabin && (restKind === "lie" || facility?.id === "bed");
     sitStateMachine?.cancel();
+    sitSolver.resetToRest?.();
     pose = insideCabin ? "cabin" : "stand";
     facility = null;
     lookout = false;
@@ -989,11 +868,19 @@ export function createRoamSystem(ctx) {
     if (mixer) {
       playClip("Idle", 0.2, THREE.LoopRepeat, false, 1.0, 1.0);
     }
+    if (pendingMoveIntent) {
+      const intent = pendingMoveIntent;
+      pendingMoveIntent = null;
+      if (intent.type === "click" && intent.target) {
+        clickTarget = intent.target.clone();
+      }
+    }
     ctx.onPoseChange && ctx.onPoseChange(pose, null);
   }
 
   function standUp(opts = {}) {
     if (sitStateMachine?.isActive()) {
+      if (sitStateMachine.isStandingUp()) return;
       exitingPose = true;
       sitStateMachine.startStand({
         duration: opts.duration,
@@ -1063,6 +950,7 @@ export function createRoamSystem(ctx) {
       ctx.fadeThen && ctx.fadeThen(() => exitCabin());
       return true;
     }
+    if (sitStateMachine?.isStandingUp()) return false;
     if (exitingPose) finishStand();
     if (pose !== "stand" && pose !== "walk" && pose !== "cabin") {
       // Bed rest toggles between lying and sitting instead of only standing up.
@@ -1250,7 +1138,10 @@ export function createRoamSystem(ctx) {
       interact();
     }
     if (["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) {
-      if (pose !== "stand" && pose !== "walk" && pose !== "cabin") standUp();
+      if (pose !== "stand" && pose !== "walk" && pose !== "cabin") {
+        pendingMoveIntent = { type: "keys" };
+        standUp();
+      }
     }
   });
   window.addEventListener("keyup", (e) => keys.delete(e.code));
@@ -1295,8 +1186,15 @@ export function createRoamSystem(ctx) {
     const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -planeY);
     const hit = new THREE.Vector3();
     if (raycaster.ray.intersectPlane(plane, hit)) {
-      if (pose !== "stand" && pose !== "walk" && pose !== "cabin") standUp();
       const y = groundY(hit.x, hit.z);
+      if (sitStateMachine?.isActive()) {
+        if (!blocked(hit.x, hit.z, y) || insideCabin) {
+          pendingMoveIntent = { type: "click", target: new THREE.Vector3(hit.x, y, hit.z) };
+        }
+        standUp();
+        return;
+      }
+      if (pose !== "stand" && pose !== "walk" && pose !== "cabin") standUp();
       if (!blocked(hit.x, hit.z, y) || insideCabin) {
         clickTarget = new THREE.Vector3(hit.x, y, hit.z);
         showMarker(hit.x, y, hit.z);
@@ -1324,9 +1222,9 @@ export function createRoamSystem(ctx) {
     if (restBlendTarget <= 0 && blendU >= 1) restBlend = 0;
     if (restBlendTarget >= 1 && blendU >= 1) restBlend = 1;
     loungeDeformer?.update(dt, elapsed);
-    if (exitingPose && restBlend <= 0.02) finishStand();
+    if (exitingPose && !sitStateMachine?.isActive() && restBlend <= 0.02) finishStand();
 
-    const resting = pose === "sit" || pose === "warm" || pose === "lounge" || pose === "lie" || restBlend > 0.02;
+    const resting = Boolean(sitStateMachine?.isActive()) || pose === "sit" || pose === "warm" || pose === "lounge" || pose === "lie" || restBlend > 0.02;
     let mx = 0;
     let mz = 0;
     if (!resting) {
@@ -1486,6 +1384,7 @@ export function createRoamSystem(ctx) {
     if (!enabled) return false;
     if (sitStateMachine?.isActive()) {
       sitStateMachine.applyCurrentFrame(elapsed);
+      bonePipeline.endFrame();
       return true;
     }
     const mixer = getMixer();
@@ -1583,7 +1482,33 @@ export function createRoamSystem(ctx) {
         interact(f, opts);
       }
     },
-    getSitDiagnostics: () => sitSolver.getDiagnostics(),
+    beginBoneFrame: () => {
+      if (sitStateMachine?.isActive()) {
+        bonePipeline.beginFrame(sitStateMachine.getBoneStage());
+      } else if (pose === "walk") {
+        bonePipeline.beginFrame("walk");
+      } else if (restBlend > 0.001 || restBlendTarget > 0) {
+        bonePipeline.beginFrame("legacy_rest");
+      } else {
+        bonePipeline.beginFrame("idle");
+      }
+    },
+    shouldMixerRun: () => bonePipeline.shouldMixerRun(),
+    getBoneOwnership: () => bonePipeline.getDiagnostics(),
+    getSkinnedMeshAudit: () => {
+      const d = sitStateMachine?.getCurrentDesc() || buildFurnitureDescriptor("bench");
+      return sitSolver.computeSkinnedMeshPenetration(d);
+    },
+    getSitDiagnostics: () => {
+      const base = sitSolver.getDiagnostics();
+      if (!base) return null;
+      return {
+        ...base,
+        contactStates: sitStateMachine?.getContactStates() || null,
+        boneOwnership: bonePipeline.getDiagnostics(),
+        stateMachine: sitStateMachine?.getState() || null,
+      };
+    },
     setSitDebug: (on) => sitSolver.setDebugVisible(on),
     getSitState: () => sitStateMachine.getState(),
     sitStateMachine,
