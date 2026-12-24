@@ -16,8 +16,8 @@ const MODULAR_ASSETS = [
   { key: "coconut_palm", url: "./models/coconut_palm.glb", weight: 0.11 },
   { key: "lighthouse", url: "./models/lighthouse.glb", weight: 0.10 },
   { key: "wooden_cabin", url: "./models/wooden_cabin.glb", weight: 0.11 },
-  { key: "bench", url: "./models/bench.glb", weight: 0.08 },
-  { key: "lounge_chair", url: "./models/lounge_chair.glb", weight: 0.06 },
+  { key: "bench", url: "./models/bench_s0.glb", weight: 0.08 },
+  { key: "lounge_chair", url: "./models/lounge_chair_s0.glb", weight: 0.06 },
   { key: "campfire", url: "./models/campfire.glb", weight: 0.07 },
   { key: "campfire_log", url: "./models/campfire_log.glb", weight: 0.09 },
 ];
@@ -527,18 +527,36 @@ export async function loadModularIsland(scene, sunDir, maxAnisotropy, onProgress
   stylePiece(campfireLog, { sunDir, maxAnisotropy, castShadow: true });
   islandGroup.add(campfireLog);
 
-  // 7. Ergonomic Beach Lounge Chair (S0 approved coastal lounger: 0.62 W x 1.50 L x 0.72 H, hip 0.24 m)
-  const loungeChair = createRedesignedLounger();
+  // 7. Vintage Beach Lounge Chair (re-proportioned original Tripo GLB: 0.67 W x 1.55 L x 0.74 H, hip 0.24 m)
+  const loungeChair = gltfs.lounge_chair.scene;
   loungeChair.name = "lounge_chair";
+  loungeChair.userData.isVintageGlbLounger = true;
   loungeChair.rotation.y = -0.28;
-  groundByBBox(loungeChair, 5.4, 6.9, 0.005);
+  groundByBBox(loungeChair, 5.4, 6.9, 0.006);
+  stylePiece(loungeChair, { sunDir, maxAnisotropy, castShadow: true });
+  loungeChair.traverse((o) => {
+    if (o.isMesh) o.userData.skipSupport = true; // raycasts use the smooth lounge_canvas_probe
+  });
   islandGroup.add(loungeChair);
 
-  // 8. Ergonomic Wooden Bench (S0 approved coastal bench: 1.18 W x 0.46 D x 0.62 H, seat 0.225 m)
-  const bench = createRedesignedBench();
+  // 8. Vintage Mossy Wooden Bench (re-proportioned original Tripo GLB: 1.22 W x 0.49 D x 0.62 H, seat 0.228 m)
+  const bench = gltfs.bench.scene;
   bench.name = "bench";
   bench.rotation.y = -0.18;
   groundByBBox(bench, 2.75, 7.55, 0.005);
+  stylePiece(bench, { sunDir, maxAnisotropy, castShadow: true });
+  bench.traverse((o) => {
+    if (o.isMesh) o.userData.skipSupport = true;
+  });
+  const benchSeatProbe = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.06, 0.32),
+    new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide })
+  );
+  benchSeatProbe.name = "bench_seat_probe";
+  benchSeatProbe.rotation.x = -Math.PI / 2;
+  benchSeatProbe.position.set(0, 0.228, 0.06);
+  benchSeatProbe.userData.skipSupport = false;
+  bench.add(benchSeatProbe);
   islandGroup.add(bench);
 
   // 8b. Ergonomic Coastal Stone Steps (S0: 17 steps, riser ~0.1355 m, tread ~0.30 m, width 1.25 m)

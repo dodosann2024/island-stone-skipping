@@ -333,6 +333,68 @@ function shadeByDepth(geo, rest, depth, maxDepth, ao = 0.42) {
 }
 
 export function createLoungeSling(loungeRoot) {
+  if (loungeRoot?.userData?.isVintageGlbLounger) {
+    // Preserve the 100% authentic vintage Tripo lounge_chair_s0.glb visual mesh,
+    // and attach a smooth invisible support probe matching its measured ergonomic contour.
+    const segsX = 12;
+    const segsZ = 28;
+    const slingW = 0.54;
+    const geo = new THREE.PlaneGeometry(slingW, 1, segsX, segsZ);
+    const pos = geo.attributes.position;
+    const rest = new Float32Array(pos.count * 3);
+
+    // Measured center Z-Y contour of lounge_chair_s0.glb (z from -0.72 head to +0.68 foot)
+    const zKnots = [-0.72, -0.58, -0.32, -0.02, 0.24, 0.52, 0.68];
+    const yKnots = [0.715, 0.655, 0.435, 0.285, 0.242, 0.248, 0.268];
+    function evalVintageProfile(v) {
+      const z = THREE.MathUtils.lerp(zKnots[0], zKnots[zKnots.length - 1], v);
+      for (let k = 0; k < zKnots.length - 1; k++) {
+        if (z <= zKnots[k + 1] || k === zKnots.length - 2) {
+          const t = clamp((z - zKnots[k]) / (zKnots[k + 1] - zKnots[k]), 0, 1);
+          return [z, THREE.MathUtils.lerp(yKnots[k], yKnots[k + 1], t)];
+        }
+      }
+      return [z, 0.245];
+    }
+
+    for (let i = 0; i < pos.count; i++) {
+      const uNorm = ((i % (segsX + 1)) / segsX) * 2 - 1;
+      const v = Math.floor(i / (segsX + 1)) / segsZ;
+      const [z, y] = evalVintageProfile(v);
+      const x = uNorm * slingW * 0.5;
+      pos.setXYZ(i, x, y, z);
+      rest[i * 3] = x;
+      rest[i * 3 + 1] = y;
+      rest[i * 3 + 2] = z;
+    }
+    geo.computeVertexNormals();
+
+    const probe = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide }));
+    probe.name = "lounge_canvas_probe";
+    probe.visible = true;
+    probe.userData.skipSupport = false;
+    probe.userData.softSling = true;
+    loungeRoot.add(probe);
+
+    let target = 0;
+    let load = 0;
+    return {
+      mesh: probe,
+      setLoad(on) { target = on ? 1 : 0; },
+      setBody() {},
+      update(dt) {
+        const rate = target > load ? 8.0 : 6.0;
+        load = clamp(load + (target - load) * (1 - Math.exp(-rate * dt)), 0, 1);
+        for (let i = 0; i < pos.count; i++) {
+          const v = Math.floor(i / (segsX + 1)) / segsZ;
+          const sag = load * 0.014 * Math.sin(Math.PI * v);
+          pos.array[i * 3 + 1] = rest[i * 3 + 1] - sag;
+        }
+        pos.needsUpdate = true;
+      },
+      loaded: () => load,
+    };
+  }
   if (loungeRoot?.userData?.isErgonomicLounger && loungeRoot.userData.ergonomics?.profileZY) {
     const ergo = loungeRoot.userData.ergonomics;
     const oldSling = loungeRoot.getObjectByName("lounger_redesigned_sling");

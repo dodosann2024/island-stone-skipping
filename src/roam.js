@@ -121,7 +121,7 @@ export function createRoamSystem(ctx) {
       id: "lounge",
       label: "躺上躺椅",
       hint: "躺着看海",
-      pos: new THREE.Vector3(5.4 + Math.sin(-0.28) * 0.04, loungeGndY + S.loungeChair.seatHipHeightM, 6.9 + Math.cos(-0.28) * 0.04),
+      pos: new THREE.Vector3(5.4 + Math.sin(-0.28) * 0.19, loungeGndY + 0.03, 6.9 + Math.cos(-0.28) * 0.19),
       approach: new THREE.Vector3(6.02, loungeGndY, 7.22),
       radius: 1.85,
       yaw: -0.28,
@@ -131,7 +131,7 @@ export function createRoamSystem(ctx) {
       id: "bench",
       label: "坐上木长椅",
       hint: "望向栈桥与潟湖",
-      pos: new THREE.Vector3(2.75 + Math.sin(-0.18) * 0.03, benchGndY, 7.55 + Math.cos(-0.18) * 0.03),
+      pos: new THREE.Vector3(2.75 + Math.sin(-0.18) * 0.07, benchGndY, 7.55 + Math.cos(-0.18) * 0.07),
       approach: new THREE.Vector3(2.65, benchGndY, 8.15),
       radius: 1.85,
       yaw: -0.18,
@@ -315,37 +315,53 @@ export function createRoamSystem(ctx) {
   }
 
   function applyLoungePose(elapsed, blend = 1) {
+    // Cozy, natural sunbathing pose matched flush to vintage lounge_chair_s0.glb (~30 deg backrest, low hip scoop, horizontal leg deck)
     const sit = easeInOut(THREE.MathUtils.clamp(blend / 0.34, 0, 1));
-    const recline = easeInOut(THREE.MathUtils.clamp((blend - 0.22) / 0.56, 0, 1));
-    const settle = easeInOut(THREE.MathUtils.clamp((blend - 0.72) / 0.28, 0, 1));
+    const recline = easeInOut(THREE.MathUtils.clamp((blend - 0.18) / 0.62, 0, 1));
+    const settle = easeInOut(THREE.MathUtils.clamp((blend - 0.68) / 0.32, 0, 1));
+
     const pelvis = bone("Pelvis");
     if (pelvis) {
-      pelvis.position.y -= 0.05 * sit + 0.02 * recline + 0.01 * settle;
-      pelvis.rotation.x -= 0.28 * sit + 0.58 * recline;
+      // Pitch torso back ~66 deg from vertical (~24-30 deg above horizontal) so back & shoulders rest flush on the vintage canvas
+      pelvis.position.y -= 0.03 * sit + 0.015 * recline + 0.008 * settle;
+      pelvis.rotation.x -= 0.28 * sit + 0.88 * recline;
     }
+
+    // Gentle natural thoracic curve cradling into the sling
     const spine = bone("Spine");
     const chest = bone("Chest");
-    if (spine) spine.rotation.x -= 0.12 * recline;
-    if (chest) chest.rotation.x -= 0.06 * recline;
+    if (spine) spine.rotation.x += 0.04 * recline;
+    if (chest) chest.rotation.x += 0.03 * recline;
+
+    // Thighs & calves rest cleanly ON TOP of the horizontal leg deck with a soft ~12 deg relaxed knee bend
     const thighL = bone("ThighL");
     const thighR = bone("ThighR");
     const shinL = bone("ShinL");
     const shinR = bone("ShinR");
-    if (thighL) thighL.rotation.x -= 0.86 * sit - 0.28 * recline;
-    if (thighR) thighR.rotation.x -= 0.86 * sit - 0.28 * recline;
-    if (shinL) shinL.rotation.x += -0.92 * sit + 1.18 * recline;
-    if (shinR) shinR.rotation.x += -0.92 * sit + 1.18 * recline;
+    if (thighL) {
+      thighL.rotation.x -= 0.54 * sit - 0.08 * recline;
+      thighL.rotation.z += 0.055 * recline;
+    }
+    if (thighR) {
+      thighR.rotation.x -= 0.54 * sit - 0.04 * recline;
+      thighR.rotation.z -= 0.065 * recline;
+    }
+    if (shinL) shinL.rotation.x += -0.44 * sit + 0.24 * recline;
+    if (shinR) shinR.rotation.x += -0.44 * sit + 0.28 * recline;
+
+    // Relaxed ankles with soft toe-out splay
     const footL = bone("FootL");
     const footR = bone("FootR");
-    // Relaxed ankles: slight plantarflexion and a small outward turn.
     if (footL) {
-      footL.rotation.x += 0.18 * sit + 0.32 * recline;
-      footL.rotation.z += 0.14 * recline;
+      footL.rotation.x += 0.14 * sit + 0.28 * recline;
+      footL.rotation.z += 0.16 * recline;
     }
     if (footR) {
-      footR.rotation.x += 0.18 * sit + 0.32 * recline;
-      footR.rotation.z -= 0.14 * recline;
+      footR.rotation.x += 0.14 * sit + 0.32 * recline;
+      footR.rotation.z -= 0.18 * recline;
     }
+
+    // Cozy relaxed arms: shoulders dropped, elbows softly folded with both hands resting naturally on belly/lap
     const armL = bone("UpperArmL");
     const armR = bone("UpperArmR");
     const foreL = bone("ForearmL");
@@ -353,34 +369,37 @@ export function createRoamSystem(ctx) {
     const handL = bone("HandL");
     const handR = bone("HandR");
     if (armL) {
-      armL.rotation.z += 0.08 * sit + 0.1 * recline;
-      armL.rotation.x += 0.06 * sit + 0.12 * recline;
+      armL.rotation.x -= 0.16 * sit + 0.26 * recline;
+      armL.rotation.z += 0.08 * sit + 0.10 * recline;
     }
     if (armR) {
-      armR.rotation.z -= 0.08 * sit + 0.1 * recline;
-      armR.rotation.x += 0.06 * sit + 0.12 * recline;
+      armR.rotation.x -= 0.14 * sit + 0.20 * recline;
+      armR.rotation.z -= 0.08 * sit + 0.10 * recline;
     }
     if (foreL) {
-      foreL.rotation.x -= 0.36 * sit + 0.42 * recline;
-      foreL.rotation.y += 0.08 * recline;
+      foreL.rotation.x -= 0.52 * sit + 0.68 * recline;
+      foreL.rotation.y += 0.42 * recline;
     }
     if (foreR) {
-      foreR.rotation.x -= 0.36 * sit + 0.42 * recline;
-      foreR.rotation.y -= 0.08 * recline;
+      foreR.rotation.x -= 0.46 * sit + 0.56 * recline;
+      foreR.rotation.y -= 0.36 * recline;
     }
-    if (handL) handL.rotation.x += 0.14 * recline;
-    if (handR) handR.rotation.x += 0.14 * recline;
+    if (handL) handL.rotation.x += 0.10 * recline;
+    if (handR) handR.rotation.x += 0.10 * recline;
+
+    // Head rests naturally against the upper backrest while gazing gently out toward the ocean & sky
     const neck = bone("Neck");
     const head = bone("Head");
-    // Let the head fall back into the upper sling.
-    if (neck) neck.rotation.x -= 0.18 * recline;
+    if (neck) neck.rotation.x += 0.16 * recline;
     if (head) {
-      head.rotation.x -= 0.22 * recline;
-      head.rotation.y += Math.sin(elapsed * 0.55) * 0.035 * recline;
+      head.rotation.x += 0.18 * recline;
+      head.rotation.y += Math.sin(elapsed * 0.48) * 0.045 * recline;
     }
-    const breath = Math.sin(elapsed * 1.55) * 0.028;
+
+    // Subtle idle breathing
+    const breath = Math.sin(elapsed * 1.35) * 0.022;
     if (chest) chest.rotation.x += breath * recline;
-    if (spine) spine.position.y += breath * 0.35 * recline;
+    if (spine) spine.position.y += breath * 0.3 * recline;
   }
 
   function applyLiePose(elapsed, blend = 1) {

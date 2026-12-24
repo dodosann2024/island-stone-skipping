@@ -432,35 +432,116 @@ export function createCabinInterior(scene) {
   lanternCap.position.set(lanternX, tableTopY + 0.15, lanternZ);
   group.add(lanternCap);
 
-  // Ergonomic Chair (seat 0.38 W x 0.30 D at 0.24 m above floor, backrest top 0.62 m above floor)
+  // Vintage Old-World Cottage Spindle-Back Chair (seat 0.38 W x 0.30 D at 0.24 m, backrest top 0.62 m)
   const chair = new THREE.Group();
   chair.name = "cabin_chair";
-  const seatThick = 0.036;
+  const vintageChairMat = new THREE.MeshStandardMaterial({
+    map: plankTexture("#7b4d2b", "rgba(44, 24, 12, 0.65)", "#9b653c", 7),
+    roughness: 0.78,
+    metalness: 0.04,
+  });
+  const vintageDarkMat = new THREE.MeshStandardMaterial({
+    map: plankTexture("#5e391f", "rgba(32, 16, 8, 0.72)", "#7a4c2b", 6),
+    roughness: 0.82,
+    metalness: 0.04,
+  });
+  const seatThick = 0.034;
   const seatTopY = floorTop + CH.seatHeightM; // 0.06 + 0.24 = 0.30 m
-  const seat = new THREE.Mesh(new THREE.BoxGeometry(CH.seatWidthM, seatThick, CH.seatDepthM), woodMat);
+
+  // Chamfered vintage wooden saddle seat (layered bevel)
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(CH.seatWidthM, seatThick * 0.68, CH.seatDepthM), vintageChairMat);
   seat.name = "cabin_chair_seat";
-  seat.position.y = seatTopY - seatThick * 0.5;
+  seat.position.y = seatTopY - seatThick * 0.34;
   seat.castShadow = true;
   seat.receiveShadow = true;
   chair.add(seat);
+  const seatUnder = new THREE.Mesh(new THREE.BoxGeometry(CH.seatWidthM - 0.024, seatThick * 0.42, CH.seatDepthM - 0.024), vintageDarkMat);
+  seatUnder.position.y = seatTopY - seatThick * 0.82;
+  seatUnder.userData.skipSupport = true;
+  chair.add(seatUnder);
 
-  const backH = CH.backrestTopHeightM - CH.seatHeightM; // 0.38 m
-  const chairBack = new THREE.Mesh(new THREE.BoxGeometry(CH.seatWidthM, backH, 0.04), trimMat);
-  chairBack.name = "cabin_chair_back";
-  chairBack.position.set(0, seatTopY + backH * 0.5, -(CH.seatDepthM * 0.5 - 0.02));
-  chairBack.castShadow = true;
-  chairBack.userData.skipSupport = true;
-  chair.add(chairBack);
-
-  const chairLegH = CH.seatHeightM - seatThick; // 0.204 m
-  const clx = CH.seatWidthM * 0.5 - 0.035;
-  const clz = CH.seatDepthM * 0.5 - 0.035;
-  for (const [x, z] of [[-clx, -clz], [clx, -clz], [-clx, clz], [clx, clz]]) {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.036, chairLegH, 0.036), trimMat);
-    leg.position.set(x, floorTop + chairLegH * 0.5, z);
+  // Turned tapered cylindrical legs with subtle splay & H-stretchers
+  const chairLegH = CH.seatHeightM - seatThick; // 0.206 m
+  const clx = CH.seatWidthM * 0.5 - 0.042;
+  const clz = CH.seatDepthM * 0.5 - 0.042;
+  for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.012, chairLegH + 0.008, 10), vintageDarkMat);
+    leg.position.set(sx * clx, floorTop + chairLegH * 0.5, sz * clz);
+    leg.rotation.z = -sx * 0.045;
+    leg.rotation.x = sz * 0.045;
     leg.castShadow = true;
+    leg.userData.skipSupport = true;
     chair.add(leg);
+    // Decorative turned lathe collar ring near mid-leg
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.020, 0.019, 0.018, 10), vintageChairMat);
+    collar.position.set(sx * clx, floorTop + chairLegH * 0.46, sz * clz);
+    collar.userData.skipSupport = true;
+    chair.add(collar);
   }
+  // H-stretcher rungs between turned legs
+  const rungY = floorTop + 0.075;
+  for (const sx of [-1, 1]) {
+    const sideRung = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, clz * 2, 8), vintageDarkMat);
+    sideRung.rotation.x = Math.PI / 2;
+    sideRung.position.set(sx * clx, rungY, 0);
+    sideRung.userData.skipSupport = true;
+    chair.add(sideRung);
+  }
+  const crossRung = new THREE.Mesh(new THREE.CylinderGeometry(0.010, 0.010, clx * 2, 8), vintageDarkMat);
+  crossRung.rotation.z = Math.PI / 2;
+  crossRung.position.set(0, rungY, 0);
+  crossRung.userData.skipSupport = true;
+  chair.add(crossRung);
+
+  // Vintage reclined spindle-backrest (top at floorTop + 0.62 m)
+  const backGroup = new THREE.Group();
+  backGroup.name = "cabin_chair_back";
+  backGroup.position.set(0, seatTopY, -(CH.seatDepthM * 0.5 - 0.022));
+  backGroup.rotation.x = -0.14; // gentle vintage ~8 deg recline
+  const backH = CH.backrestTopHeightM - CH.seatHeightM; // 0.38 m
+
+  // Two turned outer stiles with acorn finials
+  for (const sx of [-1, 1]) {
+    const stile = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.017, backH - 0.02, 10), vintageDarkMat);
+    stile.position.set(sx * (CH.seatWidthM * 0.5 - 0.028), (backH - 0.02) * 0.5, 0);
+    stile.castShadow = true;
+    stile.userData.skipSupport = true;
+    backGroup.add(stile);
+    const finial = new THREE.Mesh(new THREE.SphereGeometry(0.019, 10, 8), vintageChairMat);
+    finial.scale.set(1, 1.35, 1);
+    finial.position.set(sx * (CH.seatWidthM * 0.5 - 0.028), backH - 0.01, 0);
+    finial.userData.skipSupport = true;
+    backGroup.add(finial);
+  }
+  // Curved arched vintage top crest rail + lower lumbar rail
+  const crestRail = new THREE.Mesh(new THREE.BoxGeometry(CH.seatWidthM - 0.03, 0.068, 0.024), vintageChairMat);
+  crestRail.position.set(0, backH - 0.055, 0.004);
+  crestRail.castShadow = true;
+  crestRail.userData.skipSupport = true;
+  backGroup.add(crestRail);
+  const crestArch = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.024, 16, 1, false, 0, Math.PI), vintageChairMat);
+  crestArch.rotation.x = Math.PI / 2;
+  crestArch.rotation.y = Math.PI / 2;
+  crestArch.scale.set(1.0, 1.0, 0.35);
+  crestArch.position.set(0, backH - 0.026, 0.004);
+  crestArch.userData.skipSupport = true;
+  backGroup.add(crestArch);
+
+  const midRail = new THREE.Mesh(new THREE.BoxGeometry(CH.seatWidthM - 0.04, 0.030, 0.018), vintageDarkMat);
+  midRail.position.set(0, 0.095, 0);
+  midRail.userData.skipSupport = true;
+  backGroup.add(midRail);
+
+  // 4 slender turned vertical spindles
+  for (const xOff of [-0.105, -0.035, 0.035, 0.105]) {
+    const spindle = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.008, backH - 0.08, 8), vintageChairMat);
+    spindle.position.set(xOff, (backH - 0.08) * 0.5 + 0.01, 0);
+    spindle.castShadow = true;
+    spindle.userData.skipSupport = true;
+    backGroup.add(spindle);
+  }
+  chair.add(backGroup);
+
   chair.rotation.y = Math.PI;
   chair.position.set(L.chairCenter.x, 0, L.chairCenter.z);
   group.add(chair);
