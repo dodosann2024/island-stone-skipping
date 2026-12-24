@@ -129,7 +129,7 @@ export function createRoamSystem(ctx) {
       id: "lounge",
       label: "躺上躺椅",
       hint: "躺着看海",
-      pos: new THREE.Vector3(5.4 + Math.sin(-0.28) * 0.19, loungeGndY + 0.03, 6.9 + Math.cos(-0.28) * 0.19),
+      pos: new THREE.Vector3(5.4 + Math.sin(-0.28) * 0.09, loungeGndY + 0.02, 6.9 + Math.cos(-0.28) * 0.09),
       approach: new THREE.Vector3(6.02, loungeGndY, 7.22),
       radius: 1.85,
       yaw: -0.28,
@@ -468,19 +468,19 @@ export function createRoamSystem(ctx) {
     const pelvis = bone("Pelvis");
     if (pelvis) {
       pelvis.position.y -= 0.03 * sit + 0.015 * recline + 0.008 * settle;
-      pelvis.rotation.x -= 0.28 * sit + 0.88 * recline;
+      pelvis.rotation.x -= 0.28 * sit + 0.98 * recline;
     }
 
     // Subtle relaxed spine curve + casual twist into the striped canvas
     const spine = bone("Spine");
     const chest = bone("Chest");
     if (spine) {
-      spine.rotation.x += 0.05 * recline;
-      spine.rotation.y += 0.05 * recline;
-      spine.rotation.z += 0.04 * recline;
+      spine.rotation.x -= 0.05 * recline;
+      spine.rotation.y += 0.04 * recline;
+      spine.rotation.z += 0.03 * recline;
     }
     if (chest) {
-      chest.rotation.x += 0.04 * recline;
+      chest.rotation.x -= 0.04 * recline;
       chest.rotation.y += 0.03 * recline;
     }
 
@@ -550,9 +550,9 @@ export function createRoamSystem(ctx) {
     // Head resting lazily against the upper canvas, gently tilted & turned toward the sea breeze
     const neck = bone("Neck");
     const head = bone("Head");
-    if (neck) neck.rotation.x += 0.15 * recline;
+    if (neck) neck.rotation.x += 0.03 * recline;
     if (head) {
-      head.rotation.x += 0.17 * recline;
+      head.rotation.x += 0.04 * recline;
       head.rotation.z += 0.11 * recline;
       head.rotation.y += (0.16 + Math.sin(elapsed * 0.42) * 0.05) * recline;
     }
@@ -1221,11 +1221,13 @@ export function createRoamSystem(ctx) {
     }
 
     lastElapsed = elapsed;
-    const blendDur = restKind === "lounge" || restKind === "lie" ? 1.15 : 0.55;
-    const blendU = THREE.MathUtils.clamp((elapsed - restBlendStamp) / blendDur, 0, 1);
-    restBlend = restBlendTarget > 0.5 ? blendU : 1 - blendU;
-    if (restBlendTarget <= 0 && blendU >= 1) restBlend = 0;
-    if (restBlendTarget >= 1 && blendU >= 1) restBlend = 1;
+    const blendDur = (restKind === "lounge" && exitingPose) ? 1.50 : (restKind === "lounge" || restKind === "lie" ? 1.15 : 0.55);
+    const step = Math.min(0.25, Math.max(0, dt) / blendDur);
+    if (restBlendTarget > 0.5) {
+      restBlend = Math.min(1, restBlend + step);
+    } else {
+      restBlend = Math.max(0, restBlend - step);
+    }
     loungeDeformer?.update(dt, elapsed);
     if (exitingPose && !sitStateMachine?.isActive() && restBlend <= 0.02) finishStand();
 
@@ -1319,7 +1321,14 @@ export function createRoamSystem(ctx) {
       }
     } else if (restBlendTarget > 0 || restBlend > 0.02) {
       const t = easeInOut(restBlend);
-      if (exitingPose) {
+      if (exitingPose && restKind === "lounge") {
+        // 2-Stage Smooth Lounge Exit (zero teleport!):
+        // Stage 1 (restBlend 1.0 -> 0.36): SitUp on lounger while pelvis stays on seat
+        // Stage 2 (restBlend 0.36 -> 0.0): StepOff to sand (facility.approach) & extend legs to Standing
+        const stepOffT = easeInOut(THREE.MathUtils.clamp((0.36 - restBlend) / 0.36, 0, 1));
+        boyPos.lerpVectors(restFrom, restTo, stepOffT);
+        yaw = angLerp(restFromYaw, restToYaw + 0.72, stepOffT);
+      } else if (exitingPose) {
         boyPos.lerpVectors(restTo, restFrom, t);
         yaw = angLerp(restToYaw, restFromYaw, t);
       } else {

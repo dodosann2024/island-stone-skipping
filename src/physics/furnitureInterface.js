@@ -163,7 +163,7 @@ export function buildUnifiedFurnitureDescriptor(kindId, ctx) {
       seatTopY: topY,
       seatDepth: 0.24,
       seatWidth: 1.20,
-      seatFrontZ: 0.195, // clear cylindrical log front curvature (r~0.14m + sandal clearance) so shins/feet never clip log
+      seatFrontZ: 0.220, // crisp calf & sandal daylight clear of cylindrical log front curve
       hasBackrest: false,
       backrestZ: -0.12,
       backrestAngleRad: 0,
@@ -191,7 +191,7 @@ export function buildUnifiedFurnitureDescriptor(kindId, ctx) {
       name: "床边坐姿",
       seatCenter: bPos,
       seatYaw: 0.05,
-      seatTopY: cabinFloorY + S.bed.mattressTopHeightM - 0.035,
+      seatTopY: cabinFloorY + S.bed.mattressTopHeightM - 0.045,
       seatDepth: 0.24,
       seatWidth: 0.92,
       seatFrontZ: 0.12,
@@ -201,7 +201,7 @@ export function buildUnifiedFurnitureDescriptor(kindId, ctx) {
       backrestTopY: cabinFloorY + S.bed.mattressTopHeightM,
       groundYFn: gndCab,
       handStyle: "bed_edge",
-      feetMustGround: false,
+      feetMustGround: true,
       supportMaterial: "fabric_mattress",
       allowedActions: ["sit", "lie", "rest", "stand"],
       obstacleZones: [],

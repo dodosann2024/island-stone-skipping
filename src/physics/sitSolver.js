@@ -17,7 +17,7 @@ export const SKIN_OFFSETS = Object.freeze({
   heelLocalZ: -0.068,
   ballLocalZ: 0.085,
   toeLocalZ: 0.145,
-  buttockBelowPelvisM: 0.069, // Pelvis joint to seated buttocks underside (natural weight settle, minimal shorts overlap)
+  buttockBelowPelvisM: 0.061, // Pelvis joint to seated buttocks underside (flush on wooden slats, zero hover)
   buttockRearPelvisM: 0.088,  // Pelvis joint to rear glute surface
   buttockHalfSpanX: 0.056,    // L/R buttock contact lateral offset
   thighUndersideR: 0.058,     // Mid-thigh bone axis to shorts/thigh underside
@@ -803,9 +803,13 @@ export function createSitSolver({ scene, getBoy, getBones }) {
     const ikL = solveLegTwoBoneIK(bones.ThighL, bones.ShinL, bones.FootL, ankleTargetL, poleL, boy);
     const ikR = solveLegTwoBoneIK(bones.ThighR, bones.ShinR, bones.FootR, ankleTargetR, poleR, boy);
 
-    // Align sandals flat on ground (or relaxed gravity dangle if elevated)
-    const footPitchL = feetDangling ? 0.25 : (phaseState?.footPitchL ?? 0);
-    const footPitchR = feetDangling ? 0.25 : (phaseState?.footPitchR ?? 0);
+    // Align sandals flat on ground (only pitch toes down when genuinely high above floor; never sink into floorboards!)
+    const gndL = desc.groundYFn(ankleTargetL.x, ankleTargetL.z);
+    const gndR = desc.groundYFn(ankleTargetR.x, ankleTargetR.z);
+    const highDangleL = feetDangling && (ankleTargetL.y - SKIN_OFFSETS.soleBelowFootM > gndL + 0.045);
+    const highDangleR = feetDangling && (ankleTargetR.y - SKIN_OFFSETS.soleBelowFootM > gndR + 0.045);
+    const footPitchL = highDangleL ? 0.22 : (phaseState?.footPitchL ?? 0);
+    const footPitchR = highDangleR ? 0.22 : (phaseState?.footPitchR ?? 0);
     alignFootToGround(bones.FootL, "L", yaw + 0.10, footPitchL);
     alignFootToGround(bones.FootR, "R", yaw - 0.09, footPitchR);
 
