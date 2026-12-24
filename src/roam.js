@@ -131,7 +131,7 @@ export function createRoamSystem(ctx) {
       id: "bench",
       label: "坐上木长椅",
       hint: "望向栈桥与潟湖",
-      pos: new THREE.Vector3(2.75 + Math.sin(-0.18) * 0.07, benchGndY, 7.55 + Math.cos(-0.18) * 0.07),
+      pos: new THREE.Vector3(2.75 + Math.sin(-0.18) * 0.045, benchGndY, 7.55 + Math.cos(-0.18) * 0.045),
       approach: new THREE.Vector3(2.65, benchGndY, 8.15),
       radius: 1.85,
       yaw: -0.18,
@@ -258,110 +258,224 @@ export function createRoamSystem(ctx) {
     if (spine) spine.rotation.y += Math.sin(elapsed * 8.2) * 0.05 * speed01;
   }
 
-  function restArmsOnLap(blend, elapsed, warm = false) {
+  function restArmsOnLap(blend, elapsed, warm = false, cozyBench = false) {
     const armL = bone("UpperArmL");
     const armR = bone("UpperArmR");
     const foreL = bone("ForearmL");
     const foreR = bone("ForearmR");
     const handL = bone("HandL");
     const handR = bone("HandR");
-    const sway = warm ? Math.sin(elapsed * 1.7) * 0.025 : 0;
-    // Keep the upper arms close to the ribs and fold the elbows so the
-    // hands settle onto the thighs instead of hovering in front of the chest.
-    if (armL) {
-      armL.rotation.x -= (0.42 + sway) * blend;
-      armL.rotation.z += 0.08 * blend;
+    const sway = warm ? Math.sin(elapsed * 1.7) * 0.03 : Math.sin(elapsed * 0.85) * 0.012;
+
+    if (warm) {
+      // Campfire warming: lean slightly forward with both elbows bent forward toward the fire
+      if (armL) { armL.rotation.x -= (0.48 + sway) * blend; armL.rotation.z += 0.08 * blend; }
+      if (armR) { armR.rotation.x -= (0.48 - sway) * blend; armR.rotation.z -= 0.08 * blend; }
+      if (foreL) { foreL.rotation.x += 0.72 * blend; foreL.rotation.z -= 0.22 * blend; }
+      if (foreR) { foreR.rotation.x += 0.72 * blend; foreR.rotation.z += 0.22 * blend; }
+      if (handL) handL.rotation.x -= 0.12 * blend;
+      if (handR) handR.rotation.x -= 0.12 * blend;
+      return;
     }
-    if (armR) {
-      armR.rotation.x -= (0.42 - sway) * blend;
-      armR.rotation.z -= 0.08 * blend;
+
+    if (cozyBench) {
+      // Cozy seaside bench: left arm relaxed back onto the mossy bench plank beside hip,
+      // right arm dropped casually down with hand resting loosely on right thigh/knee (zero hovering!)
+      if (armL) {
+        armL.rotation.x += (0.20 + sway) * blend;
+        armL.rotation.z += 0.24 * blend;
+      }
+      if (foreL) {
+        foreL.rotation.x += 0.22 * blend;
+        foreL.rotation.z += 0.06 * blend;
+      }
+      if (handL) handL.rotation.x += 0.18 * blend;
+
+      if (armR) {
+        armR.rotation.x += (0.34 - sway) * blend;
+        armR.rotation.z -= 0.10 * blend;
+      }
+      if (foreR) {
+        foreR.rotation.x += 0.24 * blend;
+        foreR.rotation.z += 0.22 * blend;
+      }
+      if (handR) handR.rotation.x += 0.16 * blend;
+      return;
+    }
+
+    // Relaxed indoor chair / bed sit: subtle natural asymmetry on lap
+    if (armL) {
+      armL.rotation.x -= (0.22 + sway) * blend;
+      armL.rotation.z += 0.10 * blend;
     }
     if (foreL) {
-      foreL.rotation.x -= 0.96 * blend;
-      foreL.rotation.y += 0.12 * blend;
+      foreL.rotation.x += 0.72 * blend;
+      foreL.rotation.z -= 0.28 * blend;
+    }
+    if (armR) {
+      armR.rotation.x -= (0.14 - sway) * blend;
+      armR.rotation.z -= 0.12 * blend;
     }
     if (foreR) {
-      foreR.rotation.x -= 0.96 * blend;
-      foreR.rotation.y -= 0.12 * blend;
+      foreR.rotation.x += 0.56 * blend;
+      foreR.rotation.z += 0.22 * blend;
     }
-    if (handL) handL.rotation.x += 0.18 * blend;
-    if (handR) handR.rotation.x += 0.18 * blend;
+    if (handL) handL.rotation.x += 0.14 * blend;
+    if (handR) handR.rotation.x += 0.12 * blend;
   }
 
-  function applySitPose(warm, elapsed, drop = 0.16, thigh = 1.42, shin = -1.22, blend = 1) {
+  function applySitPose(warm, elapsed, drop = 0.16, thigh = 1.42, shin = -1.22, blend = 1, style = "bench") {
+    const isBench = !warm && style === "bench";
+    const isChair = !warm && style === "chair";
     const pelvis = bone("Pelvis");
-    if (pelvis) pelvis.position.y -= drop * blend;
+    const spine = bone("Spine");
+    const chest = bone("Chest");
+    const neck = bone("Neck");
+    const head = bone("Head");
     const thighL = bone("ThighL");
     const thighR = bone("ThighR");
     const shinL = bone("ShinL");
     const shinR = bone("ShinR");
     const footL = bone("FootL");
     const footR = bone("FootR");
-    // Thighs rest along the seat. Negative shin.x drops the calves so the
-    // feet hang or reach the ground instead of parking on the seat.
-    if (thighL) thighL.rotation.x -= thigh * blend;
-    if (thighR) thighR.rotation.x -= thigh * blend;
-    if (shinL) shinL.rotation.x += shin * blend;
-    if (shinR) shinR.rotation.x += shin * blend;
-    if (footL) footL.rotation.x += 0.22 * blend;
-    if (footR) footR.rotation.x += 0.22 * blend;
-    const spine = bone("Spine");
-    if (spine) spine.rotation.x += (warm ? 0.06 : -0.03) * blend;
-    restArmsOnLap(blend, elapsed, warm);
+
+    // Recline pelvis & upper torso comfortably back onto the wooden backrest (bench ~18 deg, chair ~11 deg)
+    const pelvisLean = isBench ? -0.22 : isChair ? -0.11 : 0.0;
+    const spineLean = warm ? 0.08 : isBench ? -0.14 : isChair ? -0.05 : -0.03;
+    const chestLean = isBench ? -0.07 : isChair ? -0.03 : 0.0;
+
+    if (pelvis) {
+      pelvis.position.y -= drop * blend;
+      pelvis.rotation.x += pelvisLean * blend;
+    }
+    if (spine) {
+      spine.rotation.x += spineLean * blend;
+      if (isBench) {
+        spine.rotation.y += 0.06 * blend;
+        spine.rotation.z += 0.03 * blend;
+      } else if (isChair) {
+        spine.rotation.y -= 0.04 * blend;
+      }
+    }
+    const breath = Math.sin(elapsed * 1.4) * 0.018;
+    if (chest) {
+      chest.rotation.x += (chestLean + breath) * blend;
+    }
+
+    // Relaxed asymmetric legs: both sandals grounded, one foot slightly forward with open knee, gentle outward splay
+    const thighBase = thigh + pelvisLean; // keep thighs resting cleanly on seat pan while pelvis reclines
+    if (isBench || isChair) {
+      if (thighL) {
+        thighL.rotation.x -= (thighBase - 0.04) * blend;
+        thighL.rotation.z -= 0.08 * blend;
+      }
+      if (thighR) {
+        thighR.rotation.x -= (thighBase + 0.03) * blend;
+        thighR.rotation.z += 0.07 * blend;
+      }
+      if (shinL) shinL.rotation.x += (shin + 0.16) * blend;
+      if (shinR) shinR.rotation.x += (shin - 0.04) * blend;
+      if (footL) {
+        footL.rotation.x += 0.26 * blend;
+        footL.rotation.z += 0.08 * blend;
+      }
+      if (footR) {
+        footR.rotation.x += 0.18 * blend;
+        footR.rotation.z -= 0.06 * blend;
+      }
+    } else {
+      if (thighL) thighL.rotation.x -= thigh * blend;
+      if (thighR) thighR.rotation.x -= thigh * blend;
+      if (shinL) shinL.rotation.x += shin * blend;
+      if (shinR) shinR.rotation.x += shin * blend;
+      if (footL) footL.rotation.x += 0.22 * blend;
+      if (footR) footR.rotation.x += 0.22 * blend;
+    }
+
+    restArmsOnLap(blend, elapsed, warm, isBench);
+
+    // Gentle relaxed head posture & gaze toward the ocean breeze
     if (warm) {
-      const head = bone("Head");
       if (head) head.rotation.x += (0.08 + Math.sin(elapsed * 1.3) * 0.03) * blend;
+    } else if (isBench) {
+      if (neck) neck.rotation.x += 0.10 * blend;
+      if (head) {
+        head.rotation.x += 0.11 * blend;
+        head.rotation.z -= 0.06 * blend;
+        head.rotation.y += (0.14 + Math.sin(elapsed * 0.45) * 0.05) * blend;
+      }
+    } else if (isChair) {
+      if (neck) neck.rotation.x += 0.05 * blend;
+      if (head) {
+        head.rotation.x += 0.06 * blend;
+        head.rotation.z += 0.04 * blend;
+        head.rotation.y += (-0.08 + Math.sin(elapsed * 0.4) * 0.03) * blend;
+      }
     }
   }
 
   function applyLoungePose(elapsed, blend = 1) {
-    // Cozy, natural sunbathing pose matched flush to vintage lounge_chair_s0.glb (~30 deg backrest, low hip scoop, horizontal leg deck)
+    // Lazy, deeply relaxed seaside lounging pose matched flush to vintage lounge_chair_s0.glb
     const sit = easeInOut(THREE.MathUtils.clamp(blend / 0.34, 0, 1));
     const recline = easeInOut(THREE.MathUtils.clamp((blend - 0.18) / 0.62, 0, 1));
     const settle = easeInOut(THREE.MathUtils.clamp((blend - 0.68) / 0.32, 0, 1));
 
     const pelvis = bone("Pelvis");
     if (pelvis) {
-      // Pitch torso back ~66 deg from vertical (~24-30 deg above horizontal) so back & shoulders rest flush on the vintage canvas
       pelvis.position.y -= 0.03 * sit + 0.015 * recline + 0.008 * settle;
       pelvis.rotation.x -= 0.28 * sit + 0.88 * recline;
     }
 
-    // Gentle natural thoracic curve cradling into the sling
+    // Subtle relaxed spine curve + casual twist into the striped canvas
     const spine = bone("Spine");
     const chest = bone("Chest");
-    if (spine) spine.rotation.x += 0.04 * recline;
-    if (chest) chest.rotation.x += 0.03 * recline;
+    if (spine) {
+      spine.rotation.x += 0.05 * recline;
+      spine.rotation.y += 0.05 * recline;
+      spine.rotation.z += 0.04 * recline;
+    }
+    if (chest) {
+      chest.rotation.x += 0.04 * recline;
+      chest.rotation.y += 0.03 * recline;
+    }
 
-    // Thighs & calves rest cleanly ON TOP of the horizontal leg deck with a soft ~12 deg relaxed knee bend
+    // Lazy asymmetric beach legs:
+    // - Left leg stretched lazily along the canvas with soft knee bend & foot flopped outward
+    // - Right knee bent comfortably up (~40 deg) resting casually on the canvas
     const thighL = bone("ThighL");
     const thighR = bone("ThighR");
     const shinL = bone("ShinL");
     const shinR = bone("ShinR");
     if (thighL) {
       thighL.rotation.x -= 0.54 * sit - 0.08 * recline;
-      thighL.rotation.z += 0.055 * recline;
+      thighL.rotation.z -= 0.09 * recline;
+    }
+    if (shinL) {
+      shinL.rotation.x += -0.44 * sit + 0.26 * recline;
     }
     if (thighR) {
-      thighR.rotation.x -= 0.54 * sit - 0.04 * recline;
-      thighR.rotation.z -= 0.065 * recline;
+      thighR.rotation.x -= 0.54 * sit + 0.62 * recline;
+      thighR.rotation.z += 0.14 * recline;
     }
-    if (shinL) shinL.rotation.x += -0.44 * sit + 0.24 * recline;
-    if (shinR) shinR.rotation.x += -0.44 * sit + 0.28 * recline;
+    if (shinR) {
+      shinR.rotation.x += -0.44 * sit - 0.72 * recline;
+    }
 
-    // Relaxed ankles with soft toe-out splay
+    // Relaxed, asymmetric ankles
     const footL = bone("FootL");
     const footR = bone("FootR");
     if (footL) {
-      footL.rotation.x += 0.14 * sit + 0.28 * recline;
-      footL.rotation.z += 0.16 * recline;
+      footL.rotation.x += 0.14 * sit + 0.34 * recline;
+      footL.rotation.z += 0.24 * recline;
     }
     if (footR) {
-      footR.rotation.x += 0.14 * sit + 0.32 * recline;
-      footR.rotation.z -= 0.18 * recline;
+      footR.rotation.x += 0.10 * sit + 0.06 * recline;
+      footR.rotation.z -= 0.12 * recline;
     }
 
-    // Cozy relaxed arms: shoulders dropped, elbows softly folded with both hands resting naturally on belly/lap
+    // Cozy asymmetric arms (with natural forward elbow flexion):
+    // - Left arm bent lazily inward with hand resting comfortably on his belly
+    // - Right arm draped casually outward along the canvas/hip
     const armL = bone("UpperArmL");
     const armR = bone("UpperArmR");
     const foreL = bone("ForearmL");
@@ -369,34 +483,36 @@ export function createRoamSystem(ctx) {
     const handL = bone("HandL");
     const handR = bone("HandR");
     if (armL) {
-      armL.rotation.x -= 0.16 * sit + 0.26 * recline;
-      armL.rotation.z += 0.08 * sit + 0.10 * recline;
-    }
-    if (armR) {
-      armR.rotation.x -= 0.14 * sit + 0.20 * recline;
-      armR.rotation.z -= 0.08 * sit + 0.10 * recline;
+      armL.rotation.x -= 0.10 * sit + 0.08 * recline;
+      armL.rotation.z += 0.14 * sit + 0.16 * recline;
     }
     if (foreL) {
-      foreL.rotation.x -= 0.52 * sit + 0.68 * recline;
-      foreL.rotation.y += 0.42 * recline;
+      foreL.rotation.x += 0.30 * sit + 0.88 * recline;
+      foreL.rotation.z -= 0.52 * recline;
+    }
+    if (handL) handL.rotation.x += 0.14 * recline;
+
+    if (armR) {
+      armR.rotation.x += 0.42 * recline;
+      armR.rotation.z -= 0.18 * sit + 0.28 * recline;
     }
     if (foreR) {
-      foreR.rotation.x -= 0.46 * sit + 0.56 * recline;
-      foreR.rotation.y -= 0.36 * recline;
+      foreR.rotation.x -= 0.18 * recline;
+      foreR.rotation.z += 0.08 * recline;
     }
-    if (handL) handL.rotation.x += 0.10 * recline;
-    if (handR) handR.rotation.x += 0.10 * recline;
+    if (handR) handR.rotation.x += 0.12 * recline;
 
-    // Head rests naturally against the upper backrest while gazing gently out toward the ocean & sky
+    // Head resting lazily against the upper canvas, gently tilted & turned toward the sea breeze
     const neck = bone("Neck");
     const head = bone("Head");
-    if (neck) neck.rotation.x += 0.16 * recline;
+    if (neck) neck.rotation.x += 0.15 * recline;
     if (head) {
-      head.rotation.x += 0.18 * recline;
-      head.rotation.y += Math.sin(elapsed * 0.48) * 0.045 * recline;
+      head.rotation.x += 0.17 * recline;
+      head.rotation.z += 0.11 * recline;
+      head.rotation.y += (0.16 + Math.sin(elapsed * 0.42) * 0.05) * recline;
     }
 
-    // Subtle idle breathing
+    // Gentle idle breathing
     const breath = Math.sin(elapsed * 1.35) * 0.022;
     if (chest) chest.rotation.x += breath * recline;
     if (spine) spine.position.y += breath * 0.3 * recline;
@@ -1166,7 +1282,8 @@ export function createRoamSystem(ctx) {
         chair ? 0.12 : bedSit ? 0.11 : 0.13,
         chair ? 1.50 : 1.46,
         chair ? -1.58 : bedSit ? -1.36 : -1.42,
-        blend
+        blend,
+        chair ? "chair" : bedSit ? "bed" : "bench"
       );
       if (blend > 0.98) settleRestContact();
       return true;
