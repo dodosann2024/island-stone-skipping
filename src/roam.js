@@ -47,6 +47,7 @@ export function createRoamSystem(ctx) {
     pierSpot,
     getBodyProxies,
     getContactWorld,
+    gaitArena = false,
   } = ctx;
 
   const restQ = {};
@@ -542,6 +543,7 @@ export function createRoamSystem(ctx) {
   }
 
   function blocked(x, z, y) {
+    if (gaitArena) return Math.abs(x) > 11.2 || Math.abs(z) > 11.2;
     if (insideCabin) {
       const lx = x - CABIN_INTERIOR_ORIGIN.x;
       const lz = z - CABIN_INTERIOR_ORIGIN.z;
@@ -575,6 +577,7 @@ export function createRoamSystem(ctx) {
   }
 
   function groundY(x, z) {
+    if (gaitArena) return 0;
     if (insideCabin) return CABIN_INTERIOR_ORIGIN.y + 0.06;
     if (modularIsland?.islandBase && modularIsland?.pier) {
       groundOrigin.set(x, 14, z);
@@ -1044,7 +1047,7 @@ export function createRoamSystem(ctx) {
         pose = insideCabin ? "cabin" : "stand";
         walkingNow = false;
       }
-      const planted = (loco.feet.L.phase === "contact_confirm" || loco.feet.R.phase === "contact_confirm");
+      const planted = (loco.feet.L.phase === "initial_contact" || loco.feet.R.phase === "initial_contact");
       if (planted) {
         stepTimer += dt;
         if (stepTimer > 0.12) {

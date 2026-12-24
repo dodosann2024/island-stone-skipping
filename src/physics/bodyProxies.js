@@ -330,10 +330,13 @@ export function createBodyProxies(boyScene, worldScene) {
     R: fitSoleAnchors("FootR", "R"),
   };
   function soleNormalLocal(side) {
-    const heel = soleLocal[side].heel;
-    const ball = soleLocal[side].ball;
-    const toe = soleLocal[side].toe;
-    return new THREE.Vector3().crossVectors(ball.clone().sub(heel), toe.clone().sub(heel)).normalize();
+    // Compute true upward sole normal from the bind-pose world +Y axis transformed
+    // into Foot.L/R local space. Avoids degenerate cross-products of near-collinear
+    // heel/ball/toe anchors (which previously flipped FootR normal to -Y).
+    const bone = bones[`Foot${side}`];
+    const qWorld = new THREE.Quaternion();
+    bone.getWorldQuaternion(qWorld);
+    return new THREE.Vector3(0, 1, 0).applyQuaternion(qWorld.invert()).normalize();
   }
   const soleBindNormal = { L: soleNormalLocal("L"), R: soleNormalLocal("R") };
   const bindSoleWorld = {

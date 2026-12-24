@@ -1,4 +1,18 @@
 import * as THREE from "three";
+import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from "three-mesh-bvh";
+
+if (!THREE.BufferGeometry.prototype.computeBoundsTree) {
+  THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
+  THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
+}
+const _origMeshRaycast = THREE.Mesh.prototype.raycast;
+let _bvhEnabled = true;
+THREE.Mesh.prototype.raycast = function bvhAwareRaycast(raycaster, intersects) {
+  if (_bvhEnabled && this.geometry?.boundsTree) {
+    return acceleratedRaycast.call(this, raycaster, intersects);
+  }
+  return _origMeshRaycast.call(this, raycaster, intersects);
+};
 import { CABIN_INTERIOR_ORIGIN } from "../cabinInterior.js";
 import { PROXY_IDS } from "./bodyProxies.js";
 
@@ -32,11 +46,18 @@ function hitNormal(hit) {
   return new THREE.Vector3(0, 1, 0);
 }
 
+const _raycastPerf = { enabled: false, ms: 0, calls: 0 };
 function raycastY(roots, x, z, fromY, skip) {
+  const _t0 = _raycastPerf.enabled ? performance.now() : 0;
   _origin.set(x, fromY, z);
   _ray.set(_origin, _down);
   _ray.far = 48;
+  _ray.firstHitOnly = !skip;
   const hits = _ray.intersectObjects(roots, true);
+  if (_raycastPerf.enabled) {
+    _raycastPerf.ms += performance.now() - _t0;
+    _raycastPerf.calls += 1;
+  }
   for (const hit of hits) {
     if (!hit.object.isMesh || !hit.object.visible) continue;
     if (skip && skip(hit.object)) continue;
@@ -77,6 +98,7 @@ export function createContactWorld(ctx) {
     modularIsland,
     cabinInterior,
     getRoamState,
+    gaitArena = false,
   } = ctx;
 
   let contactShadowsEnabled = true;
@@ -138,6 +160,32 @@ export function createContactWorld(ctx) {
     return roots;
   }
 
+  const bvhStats = { meshes: 0, triangles: 0, buildMs: 0 };
+  function buildBvhForRoots(roots) {
+    const t0 = performance.now();
+    for (const root of roots) {
+      if (!root) continue;
+      root.traverse((obj) => {
+        if (!obj.isMesh || !obj.geometry || obj.geometry.boundsTree) return;
+        const pos = obj.geometry.attributes?.position;
+        if (!pos || pos.count < 3) return;
+        try {
+          obj.geometry.computeBoundsTree();
+          bvhStats.meshes += 1;
+          const idx = obj.geometry.index;
+          bvhStats.triangles += idx ? idx.count / 3 : pos.count / 3;
+        } catch (e) {
+          console.warn("BVH build skipped for", obj.name, e);
+        }
+      });
+    }
+    bvhStats.buildMs += performance.now() - t0;
+  }
+  if (!gaitArena) {
+    buildBvhForRoots([...terrainRoots(), ...furnitureRoots()]);
+    if (cabinInterior?.group) buildBvhForRoots([cabinInterior.group]);
+  }
+
   const terrainCache = new Map();
   const TERRAIN_CACHE_MAX = 16384;
 
@@ -155,6 +203,17 @@ export function createContactWorld(ctx) {
   }
 
   function sampleTerrainMesh(x, z, refY = 14) {
+    if (gaitArena) {
+      return {
+        y: 0,
+        normal: new THREE.Vector3(0, 1, 0),
+        stiffness: 1,
+        surfaceId: "gait_arena_floor",
+        feature: "flat_arena",
+        kind: "static_rigid",
+        source: "analytical",
+      };
+    }
     const castY = Math.max(refY, 14);
     const key = castY === 14 ? `${Math.round(x * 1000)},${Math.round(z * 1000)}` : null;
     if (key && terrainCache.has(key)) {
@@ -207,6 +266,24 @@ export function createContactWorld(ctx) {
     return out ? { ...out, normal: out.normal.clone() } : null;
   }
 
+  if (gaitArena) {
+    surfaces.push({
+      id: "gait_arena_floor",
+      kind: "static_rigid",
+      stiffness: 1,
+      sampleSurface() {
+        return {
+          y: 0,
+          normal: new THREE.Vector3(0, 1, 0),
+          stiffness: 1,
+          surfaceId: "gait_arena_floor",
+          kind: "static_rigid",
+          source: "analytical",
+        };
+      },
+    });
+  }
+
   // --- static rigid ---
   surfaces.push({
     id: "island_terrain",
@@ -249,6 +326,7 @@ export function createContactWorld(ctx) {
   const surfaceById = Object.fromEntries(surfaces.map((s) => [s.id, s]));
 
   function defaultSurfaceIds() {
+    if (gaitArena) return ["gait_arena_floor"];
     const st = getRoamState?.() || {};
     if (st.insideCabin) {
       if (st.pose === "lie" || st.facility === "bed") {
@@ -266,9 +344,11 @@ export function createContactWorld(ctx) {
   }
 
   function querySupportAt(x, z, refY = 4, surfaceFilter = null) {
-    const ids = surfaceFilter
-      ? (Array.isArray(surfaceFilter) ? surfaceFilter : [surfaceFilter])
-      : defaultSurfaceIds();
+    const ids = gaitArena
+      ? ["gait_arena_floor"]
+      : (surfaceFilter
+        ? (Array.isArray(surfaceFilter) ? surfaceFilter : [surfaceFilter])
+        : defaultSurfaceIds());
     let best = null;
     for (const id of ids) {
       const surf = surfaceById[id] || (id === "pier" || id === "stairs" ? surfaceById.island_terrain : null);
@@ -332,6 +412,7 @@ export function createContactWorld(ctx) {
   }
 
   function rigidObstacles(insideCabin) {
+    if (gaitArena) return [];
     if (insideCabin) {
       const o = CABIN_INTERIOR_ORIGIN;
       return [
@@ -580,5 +661,11 @@ export function createContactWorld(ctx) {
     listSurfaceIds: () => surfaces.map((s) => s.id),
     getFixedDt: () => FIXED_DT,
     getLastStep: () => lastStep,
+    getBvhStats: () => ({ ...bvhStats, enabled: _bvhEnabled }),
+    setRaycastPerfEnabled: (on) => { _raycastPerf.enabled = Boolean(on); },
+    resetRaycastPerf: () => { _raycastPerf.ms = 0; _raycastPerf.calls = 0; },
+    getRaycastPerf: () => ({ ms: _raycastPerf.ms, calls: _raycastPerf.calls }),
+    setBvhEnabled: (on) => { _bvhEnabled = Boolean(on); terrainCache.clear(); },
+    clearTerrainCache: () => { terrainCache.clear(); },
   };
 }

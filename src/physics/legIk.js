@@ -88,7 +88,7 @@ export function kneeFlexRad(bones, side) {
 export function solveTwoBonePositions(hip, target, pole, lenThigh, lenShin) {
   _toTarget.subVectors(target, hip);
   let dist = _toTarget.length();
-  const maxReach = lenThigh + lenShin - 0.0008;
+  const maxReach = (lenThigh + lenShin) * 0.996;
   const minReach = Math.abs(lenThigh - lenShin) + 0.0008;
   dist = clamp(dist, minReach, maxReach);
   if (_toTarget.lengthSq() < 1e-12) _toTarget.set(0, -1, 0);
@@ -383,4 +383,75 @@ export function lowestSole(anchors, side) {
   if (heel.y <= ball.y && heel.y <= toe.y) return heel;
   if (ball.y <= toe.y) return ball;
   return toe;
+}
+
+/**
+ * Fast zero-raycast foot alignment to a world yaw and exact rocker sole pitch.
+ *   pitchRad > 0 : toes UP / dorsiflexion (heel-first contact)
+ *   pitchRad = 0 : flat sole parallel to horizontal ground
+ *   pitchRad < 0 : heel UP / plantarflexion (ball push-off)
+ */
+export function alignFootToPitch(bones, side, yaw, pitchRad, bodyProxies, bindSoleNormal = null) {
+  const foot = bones[`Foot${side}`];
+  if (!foot || !bodyProxies) return;
+
+  // 1) Level sole normal to world +Y
+  if (bindSoleNormal) {
+    foot.getWorldQuaternion(_boneQ);
+    _soleN.copy(bindSoleNormal).applyQuaternion(_boneQ).normalize();
+  } else {
+    bodyProxies.update();
+    const normals = bodyProxies.getSoleNormals();
+    _soleN.copy(normals[side] || _up);
+  }
+  if (_soleN.lengthSq() > 1e-6) {
+    _soleN.normalize();
+    if (_soleN.y < 0) _soleN.negate();
+    if (_soleN.dot(_up) < 0.99999) {
+      _deltaQ.setFromUnitVectors(_soleN, _up);
+      rotateBoneWorld(foot, _deltaQ);
+    }
+  }
+
+  // 2) Align horizontal heel->toe heading to desired yaw
+  bodyProxies.update();
+  const anchors = bodyProxies.getSoleAnchors();
+  _heel.copy(anchors[`heel${side}`]);
+  _toe.copy(anchors[`toe${side}`]);
+  _footDir.subVectors(_toe, _heel);
+  _footDir.y = 0;
+  _desiredFoot.set(Math.sin(yaw), 0, Math.cos(yaw));
+  if (_footDir.lengthSq() > 1e-6) {
+    _footDir.normalize();
+    const crossY = _footDir.z * _desiredFoot.x - _footDir.x * _desiredFoot.z;
+    const dot = clamp(_footDir.dot(_desiredFoot), -1, 1);
+    const dyaw = Math.atan2(crossY, dot);
+    if (Math.abs(dyaw) > 1e-4) {
+      _q.setFromAxisAngle(_yawAxis, dyaw);
+      rotateBoneWorld(foot, _q);
+    }
+  }
+
+  // 3) Apply rocker pitch around boy's right axis (-cos(yaw), 0, sin(yaw)):
+  //    right x forward = +up, so +pitchRad lifts the toes UP (dorsiflexion).
+  if (Math.abs(pitchRad) > 1e-4) {
+    _right.set(-Math.cos(yaw), 0, Math.sin(yaw));
+    _q.setFromAxisAngle(_right, pitchRad);
+    rotateBoneWorld(foot, _q);
+  }
+}
+
+/**
+ * Compute ankle world target so a chosen sole anchor ('heel' | 'ball' | 'toe')
+ * lands at desiredAnchorWorld.
+ */
+export function ankleTargetFromPivot(desiredAnchorWorld, bones, side, bodyProxies, pivotKey = "ball") {
+  const foot = bones[`Foot${side}`];
+  foot.getWorldPosition(_ankle);
+  bodyProxies.update();
+  const anchors = bodyProxies.getSoleAnchors();
+  const key = `${pivotKey}${side}`;
+  _ball.copy(anchors[key] || anchors[`ball${side}`]);
+  _target.copy(desiredAnchorWorld).sub(_ball).add(_ankle);
+  return _target.clone();
 }

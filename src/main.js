@@ -20,6 +20,7 @@ import { createBodyProxies } from "./physics/bodyProxies.js";
 import { createContactWorld } from "./physics/contactWorld.js";
 import { auditBoyArmature } from "./physics/boneAudit.js";
 import { createJointHarness } from "./physics/jointHarness.js";
+import { createGaitArena } from "./gaitArena.js";
 
 // --- Exact Pier Standing Coordinates on the 26m Modular Island Pier ---
 const PIER_SPOT = MODULAR_PIER_SPOT.clone();
@@ -92,7 +93,9 @@ statBestEl.textContent = String(bestSkips);
 statDistEl.textContent = `${Math.round(bestDist)}m`;
 
 // --- Renderer, Scene, Camera, OrbitControls ---
+const CAPTURE_MODE = new URLSearchParams(window.location.search).get("gaitArena") === "1" || new URLSearchParams(window.location.search).get("capture") === "1";
 const renderer = new THREE.WebGLRenderer({
+  preserveDrawingBuffer: CAPTURE_MODE,
   antialias: true,
   powerPreference: "high-performance",
 });
@@ -181,6 +184,9 @@ let walkMap = null;
 let roamMode = false;
 let bodyProxies = null;
 let contactWorld = null;
+let gaitArena = null;
+const GAIT_ARENA_MODE = new URLSearchParams(window.location.search).get("gaitArena") === "1";
+let fixedCamState = null;
 let boneAudit = null;
 let jointHarness = null;
 let physicsHud = null;
@@ -818,6 +824,7 @@ async function initAssets() {
       fadeThen,
       getBodyProxies: () => bodyProxies,
       getContactWorld: () => contactWorld,
+      gaitArena: GAIT_ARENA_MODE,
       onPrompt(info) {
         if (!roamMode) {
           interactPill.hidden = true;
@@ -860,6 +867,7 @@ async function initAssets() {
       walkMap,
       modularIsland,
       cabinInterior,
+      gaitArena: GAIT_ARENA_MODE,
       getRoamState: () => (roam ? roam.getState() : { pose: "stand", insideCabin: false }),
     });
     contactWorld.onContactShadowChange((on) => {
@@ -867,14 +875,36 @@ async function initAssets() {
     });
     installPhysicsDebug();
     const bootParams = new URLSearchParams(window.location.search);
+    if (GAIT_ARENA_MODE) {
+      gaitArena = createGaitArena(scene);
+      if (modularIsland?.group) modularIsland.group.visible = false;
+      if (ocean?.mesh) ocean.mesh.visible = false;
+      if (seabed?.mesh) seabed.mesh.visible = false;
+      if (sky?.mesh) sky.mesh.visible = false;
+      if (cabinInterior?.group) cabinInterior.group.visible = false;
+      if (ambientLife?.group) ambientLife.group.visible = false;
+      if (targetRings?.group) targetRings.group.visible = false;
+      scene.background = new THREE.Color(0xf0f4f8);
+      scene.fog = null;
+      renderer.shadowMap.enabled = false;
+      contactWorld.setContactShadows(false);
+      // Hide mobile/roam HUD clutter in test arena
+      if (roamUi) roamUi.style.display = "none";
+      document.querySelectorAll(".hud, .hud-top, .top-bar, .cam-pills, .score-card, #hud, #top-bar, #cam-bar, header").forEach((el) => { el.style.display = "none"; });
+    }
     if (bootParams.get("shadows") === "off") {
       contactWorld.setContactShadows(false);
     }
     if (bootParams.get("proxies") === "1") {
       bodyProxies.setShowProxies(true);
     }
-    if (bootParams.get("roam") === "1") {
+    if (bootParams.get("roam") === "1" || GAIT_ARENA_MODE) {
       setCameraPreset("hero", true);
+    }
+    if (GAIT_ARENA_MODE && roam) {
+      roam.debugTeleport(-1.5, 0, Math.PI / 2);
+      roam.debugFollowCam(false);
+      window.__GAME__.setFixedCamera("side", { origin: [0, 0, 0], walkYaw: Math.PI / 2 });
     }
 
     interactPill.addEventListener("click", () => {
@@ -1386,6 +1416,27 @@ function animate() {
     if (t >= 1) camGlide = null;
   }
 
+  if (fixedCamState) {
+    if (fixedCamState.track && roam) {
+      const b = roam.getState().boy;
+      const dx = b[0] - fixedCamState.anchor[0];
+      const dz = b[2] - fixedCamState.anchor[2];
+      camera.position.set(
+        fixedCamState.basePos[0] + dx,
+        fixedCamState.basePos[1],
+        fixedCamState.basePos[2] + dz
+      );
+      controls.target.set(
+        fixedCamState.baseTarget[0] + dx,
+        fixedCamState.baseTarget[1],
+        fixedCamState.baseTarget[2] + dz
+      );
+    } else {
+      camera.position.set(fixedCamState.basePos[0], fixedCamState.basePos[1], fixedCamState.basePos[2]);
+      controls.target.set(fixedCamState.baseTarget[0], fixedCamState.baseTarget[1], fixedCamState.baseTarget[2]);
+    }
+    camera.lookAt(controls.target);
+  }
   controls.update();
   renderWatercolorFrame();
 }
@@ -1484,7 +1535,80 @@ window.__GAME__ = {
   roamInteract: (id) => roam && roam.debugInteract(id),
   roamStand: () => roam && roam.standUp(),
   roamWalkTo: (x, z) => roam && roam.debugWalkTo(x, z),
-  roamFollowCam: (on) => roam && roam.debugFollowCam(on),
+  roamFollowCam: (on) => {
+    if (on) fixedCamState = null;
+    return roam && roam.debugFollowCam(on);
+  },
+  setFixedCamera: (preset, opts = {}) => {
+    if (!preset) {
+      fixedCamState = null;
+      camera.fov = window.innerWidth < 680 ? 54 : 46;
+      camera.updateProjectionMatrix();
+      return null;
+    }
+    camGlide = null;
+    followStoneActive = false;
+    if (roam) roam.debugFollowCam(false);
+    const st = roam ? roam.getState() : { boy: [0, 0, 0], yaw: Math.PI / 2 };
+    const origin = opts.origin || [st.boy[0], st.boy[1] || 0, st.boy[2]];
+    const walkYaw = opts.walkYaw !== undefined ? opts.walkYaw : st.yaw;
+    const fx = Math.sin(walkYaw);
+    const fz = Math.cos(walkYaw);
+    // Camera-side lateral vector: for walkYaw = PI/2 (+X), places camera at +Z looking toward -Z
+    // so character walks cleanly left-to-right with reference poles behind him.
+    const rx = -fz;
+    const rz = fx;
+
+    const fov = opts.fov || (preset === "closeup" ? 32 : 38);
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
+
+    let pos, target;
+    const ox = origin[0], oy = origin[1], oz = origin[2];
+    if (preset === "side") {
+      // Fixed side camera perpendicular to walk path; character crosses full frame (3+ gait cycles)
+      const dist = opts.dist || 2.70;
+      pos = [ox + rx * dist, oy + 0.72, oz + rz * dist];
+      target = [ox, oy + 0.64, oz];
+    } else if (preset === "front") {
+      // Fixed front camera ahead of walk path; character walks straight toward camera
+      const dist = opts.dist || 2.40;
+      pos = [ox + fx * dist, oy + 0.72, oz + fz * dist];
+      target = [ox, oy + 0.64, oz];
+    } else if (preset === "back") {
+      // Fixed rear camera behind walk path; character walks straight away from camera
+      const dist = opts.dist || 2.25;
+      pos = [ox - fx * dist, oy + 0.76, oz - fz * dist];
+      target = [ox + fx * 0.5, oy + 0.65, oz + fz * 0.5];
+    } else if (preset === "angle45") {
+      // Fixed 45-degree front-three-quarter camera
+      const d = opts.dist || 2.65;
+      const s = Math.SQRT1_2 * d;
+      pos = [ox + (fx + rx) * s, oy + 0.86, oz + (fz + rz) * s];
+      target = [ox, oy + 0.65, oz];
+    } else if (preset === "closeup") {
+      // Tight lower-body macro camera focused on feet, ankles, shins, knees & floor grid
+      const dist = opts.dist || 1.18;
+      pos = [ox + rx * dist, oy + 0.30, oz + rz * dist];
+      target = [ox, oy + 0.27, oz];
+    } else {
+      throw new Error(`Unknown fixed camera preset: ${preset}`);
+    }
+
+    fixedCamState = {
+      preset,
+      basePos: pos,
+      baseTarget: target,
+      anchor: [st.boy[0], st.boy[1] || 0, st.boy[2]],
+      track: Boolean(opts.track),
+    };
+    camera.position.set(pos[0], pos[1], pos[2]);
+    controls.target.set(target[0], target[1], target[2]);
+    camera.lookAt(controls.target);
+    controls.update();
+    renderWatercolorFrame();
+    return { preset, pos, target, fov, track: fixedCamState.track };
+  },
   enterRoam: () => setCameraPreset("hero", true),
   debugSimSteps: (n = 1) => {
     if (!roam || !mixer) return null;
@@ -1509,6 +1633,33 @@ window.__GAME__ = {
       }
     }
     return roam.locomotion?.getSummary?.() || null;
+  },
+  debugSimWithOuterDt: (outerDt, totalSec) => {
+    if (!roam || !mixer) return null;
+    const frames = Math.max(1, Math.round(totalSec / outerDt));
+    let t = clock.elapsedTime;
+    for (let i = 0; i < frames; i++) {
+      t += outerDt;
+      roam.update(outerDt, t);
+      mixer.update(outerDt);
+      roam.applyPose(t);
+      if (boyRoot && bodyProxies && contactWorld) {
+        boyRoot.updateMatrixWorld(true);
+        const proxies = bodyProxies.update();
+        const push = contactWorld.step(outerDt, {
+          proxies,
+          locomoting: Boolean(roam.isLocomoting()),
+          insideCabin: Boolean(roam.getState().insideCabin),
+        });
+        if (push.hits && (Math.abs(push.x) > 1e-5 || Math.abs(push.z) > 1e-5)) {
+          roam.applyWorldPush(push.x, push.z);
+          roam.replantFeet?.();
+          boyRoot.updateMatrixWorld(true);
+          bodyProxies.update();
+        }
+      }
+    }
+    return { frames, outerDt, totalSec: +(frames * outerDt).toFixed(4), boy: roam.getState().boy, summary: roam.locomotion?.getSummary?.() || null };
   },
   debugSetMove: (x, z, speed01 = 1) => roam && roam.debugSetMove(x, z, speed01),
   debugClearMove: () => roam && roam.debugClearMove(),
@@ -1614,6 +1765,119 @@ function installPhysicsDebug() {
     listSurfaces() {
       return contactWorld?.listSurfaceIds() || [];
     },
+    profile7Parts(frames = 60, opts = {}) {
+      if (!roam || !mixer || !boyRoot || !bodyProxies || !contactWorld) return null;
+      const clearCache = Boolean(opts.clearCachePerFrame);
+      const loco = roam.locomotion;
+      contactWorld.setRaycastPerfEnabled(true);
+      contactWorld.resetRaycastPerf();
+      loco?.setPerfEnabled?.(true);
+      loco?.resetPerf?.();
+
+      let proxyUpdateMs = 0;
+      let boneMatrixMs = 0;
+      let gaitTotalMs = 0;
+      let renderMs = 0;
+      let debugTelemetryMs = 0;
+
+      for (let i = 0; i < frames; i++) {
+        if (clearCache) contactWorld.clearTerrainCache();
+        const t = clock.elapsedTime + i / 60;
+
+        // Gait + pose (includes internal IK + raycasts which we subtract cleanly below)
+        const tg0 = performance.now();
+        roam.update(1 / 60, t);
+        mixer.update(1 / 60);
+        roam.applyPose(t);
+        gaitTotalMs += performance.now() - tg0;
+
+        // Bone matrix update
+        const tb0 = performance.now();
+        boyRoot.updateMatrixWorld(true);
+        boneMatrixMs += performance.now() - tb0;
+
+        // Collision proxy update + contactWorld.step
+        const tp0 = performance.now();
+        const proxies = bodyProxies.update();
+        const push = contactWorld.step(1 / 60, {
+          proxies,
+          locomoting: Boolean(roam.isLocomoting()),
+          insideCabin: Boolean(roam.getState().insideCabin),
+        });
+        if (push.hits && (Math.abs(push.x) > 1e-5 || Math.abs(push.z) > 1e-5)) {
+          roam.applyWorldPush(push.x, push.z);
+          roam.replantFeet?.();
+        }
+        proxyUpdateMs += performance.now() - tp0;
+
+        // Render
+        const tr0 = performance.now();
+        renderWatercolorFrame();
+        renderMs += performance.now() - tr0;
+
+        // Debug telemetry collection (paused raycastPerf so gameplay raycasts are not double-counted)
+        contactWorld.setRaycastPerfEnabled(false);
+        const td0 = performance.now();
+        jointHarness?.measureCurrentPose("perf");
+        contactWorld.querySoleContacts(bodyProxies.getSoleAnchors());
+        debugTelemetryMs += performance.now() - td0;
+        contactWorld.setRaycastPerfEnabled(true);
+      }
+
+      const rayPerf = contactWorld.getRaycastPerf();
+      const locoPerf = loco?.getPerf?.() || { ikMs: 0 };
+      contactWorld.setRaycastPerfEnabled(false);
+      loco?.setPerfEnabled?.(false);
+
+      // Isolate pure gait computation by subtracting IK & terrain raycast inside gait+pose
+      // (Note: rayPerf also includes raycasts from debugTelemetry querySoleContacts; measure telemetry raycasts separately or note total raycast)
+      const terrainRaycastMs = rayPerf.ms / frames;
+      const ikSolveMs = locoPerf.ikMs / frames;
+      const pureGaitMs = Math.max(0.01, (gaitTotalMs - locoPerf.ikMs - rayPerf.ms) / frames);
+      return {
+        frames,
+        bvhEnabled: contactWorld.getBvhStats().enabled,
+        clearCachePerFrame: clearCache,
+        raycastCallsPerFrame: +(rayPerf.calls / frames).toFixed(2),
+        terrainRaycastMs: +terrainRaycastMs.toFixed(3),
+        collisionProxyUpdateMs: +(proxyUpdateMs / frames).toFixed(3),
+        boneMatrixUpdateMs: +(boneMatrixMs / frames).toFixed(3),
+        ikSolveMs: +ikSolveMs.toFixed(3),
+        gaitComputationMs: +pureGaitMs.toFixed(3),
+        renderMs: +(renderMs / frames).toFixed(3),
+        debugTelemetryMs: +(debugTelemetryMs / frames).toFixed(3),
+        totalNonRenderMs: +((gaitTotalMs + boneMatrixMs + proxyUpdateMs) / frames).toFixed(3),
+      };
+    },
+    getBvhStats() {
+      return contactWorld?.getBvhStats?.() || null;
+    },
+    setBvhEnabled(on) {
+      contactWorld?.setBvhEnabled?.(on);
+    },
+    clearTerrainCache() {
+      contactWorld?.clearTerrainCache?.();
+    },
+    sampleTerrainMesh(x, z, refY = 14) {
+      return contactWorld?.sampleTerrainMesh?.(x, z, refY) || null;
+    },
+    getBoneAxes() {
+      if (!bones) return null;
+      boyRoot?.updateMatrixWorld(true);
+      const out = {};
+      for (const [k, bn] of Object.entries(bones)) {
+        const wp = new THREE.Vector3();
+        bn.getWorldPosition(wp);
+        const m = bn.matrixWorld.elements;
+        out[k] = {
+          wp: wp.toArray().map((v) => +v.toFixed(4)),
+          lx: [+m[0].toFixed(2), +m[1].toFixed(2), +m[2].toFixed(2)],
+          ly: [+m[4].toFixed(2), +m[5].toFixed(2), +m[6].toFixed(2)],
+          lz: [+m[8].toFixed(2), +m[9].toFixed(2), +m[10].toFixed(2)],
+        };
+      }
+      return out;
+    },
     getFootContacts() {
       if (!bodyProxies || !contactWorld) return null;
       return contactWorld.queryFootContacts(bodyProxies.update());
@@ -1638,8 +1902,15 @@ function installPhysicsDebug() {
     runJointCapabilityTests() {
       return jointHarness?.runCapabilityTests() || null;
     },
-    measureCurrentPose(label) {
-      return jointHarness?.measureCurrentPose(label) || null;
+    runNegativeFaultTests() {
+      if (!jointHarness) return null;
+      const groundFn = contactWorld
+        ? (x, z, y) => contactWorld.querySupportAt(x, z, y + 1.5)?.y ?? 0
+        : () => 0;
+      return jointHarness.runNegativeFaultTests(groundFn);
+    },
+    measureCurrentPose(label, opts) {
+      return jointHarness?.measureCurrentPose(label, opts) || null;
     },
     getLocomotionState() {
       return roam?.locomotion?.getState?.() || null;

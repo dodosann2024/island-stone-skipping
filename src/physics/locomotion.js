@@ -1,49 +1,76 @@
 import * as THREE from "three";
 import {
-  alignFootToGround,
-  ankleTargetFromSole,
+  alignFootToPitch,
+  ankleTargetFromPivot,
   lowestSole,
   measureLegLengths,
+  rotateBoneWorld,
   solveLegIk,
 } from "./legIk.js";
+import {
+  GAIT_SPEEDS,
+  STANCE_END,
+  classifyGaitPhase,
+  gaitParamsForSpeed,
+  rockerPivotForPhase,
+  sampleBodyGait,
+  sampleLegGait,
+  wrap01,
+} from "./gaitCurves.js";
 
 /**
- * L1 flat-ground locomotion: distance-driven gait, world-space foot locking,
- * dual-foot root height, and Idle/Start/Walk/Stop transitions.
- * Furniture rest poses stay in roam.js / restContact.js.
+ * L1 Natural Human Biomechanical Locomotion (8-Phase Gait Cycle — Round 3):
+ * Single-pass pipeline:
+ *   0.20s lateral weight-shift Start anticipation / ~0.45s settling Stop /
+ *   Alternating-step Turn-in-Place & brake-then-pivot 180 deg Walking Reversal ->
+ *   Base 8-phase FK pose (9 body parts + wrists, dynamic abduction for zero vest clipping) ->
+ *   Pelvis & CoM upright Mid-Stance vault + 2x vertical bob + hip-led 1x lateral shift ->
+ *   Single-pass 2-bone Leg IK + 3-Rocker contact constraint (heel -> full/ball -> toe).
+ *
+ * Furniture rest poses remain untouched in roam.js / restContact.js.
  */
 
 export const FIXED_DT = 1 / 60;
-const MAX_SPEED = 0.88;
-const FAST_SPEED = 1.10;
-const SLOW_SPEED = 0.55;
-const ACCEL = 2.4;
-const DECEL = 3.2;
-const SUDDEN_DECEL = 6.5;
-const YAW_RATE = 3.6;
-const PIVOT_STEP = THREE.MathUtils.degToRad(40);
-const STANCE_DUTY = 0.58;
-const LIFT_END = 0.70;
-const SWING_END = 0.86;
-const PLANT_END = 0.96;
-const CONTACT_GAP_M = 0.005;
-const PLANT_AHEAD = 0.078;
-const SAFE_HORIZ = 0.140;
-const PELVIS_DROP_MAX = 0.018;
-const PELVIS_RISE_MAX = 0.005;
+const SLOW_SPEED = GAIT_SPEEDS.slow.speed;       // 0.42 m/s
+const NORMAL_SPEED = GAIT_SPEEDS.normal.speed;   // 0.62 m/s
+const FAST_SPEED = GAIT_SPEEDS.fast.speed;       // 0.85 m/s
+
+const ACCEL = 1.50;
+const DECEL = 1.38;
+const SUDDEN_DECEL = 4.6;
+const YAW_RATE = 2.55;
+const TURN_IN_PLACE_RATE = 1.68;
+const PIVOT_STEP = THREE.MathUtils.degToRad(32);
+const PIVOT_PREP_S = 0.068;
+const PIVOT_SWING_S = 0.245;
 const TELEMETRY_CAP = 8000;
 
-const PHASES = ["stance", "lift", "swing_forward", "plant_descent", "contact_confirm"];
+const START_ANTICIPATION_S = 0.24;
+const START_RAMP_S = 0.60;
+const STOP_SETTLE_S = 0.38;
 
 const _v = new THREE.Vector3();
 const _hip = new THREE.Vector3();
 const _sole = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
+const _left = new THREE.Vector3();
 const _right = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+const _q = new THREE.Quaternion();
+const _qTmp = new THREE.Quaternion();
 const _plant = new THREE.Vector3();
 
 function clamp(v, a, b) {
   return Math.max(a, Math.min(b, v));
+}
+
+function smoothstep(edge0, edge1, x) {
+  const t = clamp((x - edge0) / Math.max(1e-6, edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function degToRad(d) {
+  return (d * Math.PI) / 180;
 }
 
 function angDelta(a, b) {
@@ -51,10 +78,6 @@ function angDelta(a, b) {
   while (d > Math.PI) d -= Math.PI * 2;
   while (d < -Math.PI) d += Math.PI * 2;
   return d;
-}
-
-function angLerp(a, b, t) {
-  return a + angDelta(a, b) * t;
 }
 
 function percentile(values, p) {
@@ -69,19 +92,40 @@ function mean(values) {
   return values.reduce((a, b) => a + b, 0) / values.length;
 }
 
+function resolveTargetSpeed(intent) {
+  if (!intent || !intent.wantMove) return 0;
+  const s = intent.speed01;
+  if (s === "slow") return SLOW_SPEED;
+  if (s === "fast") return FAST_SPEED;
+  if (s === "normal" || s === undefined || s === null) return NORMAL_SPEED;
+  const n = Number(s);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  if (n <= 0.72) return SLOW_SPEED * (n / 0.72);
+  if (n <= 1.0) return SLOW_SPEED + (NORMAL_SPEED - SLOW_SPEED) * ((n - 0.72) / 0.28);
+  return NORMAL_SPEED + (FAST_SPEED - NORMAL_SPEED) * Math.min(1, (n - 1.0) / 0.37);
+}
+
 function makeFoot(side) {
   return {
     side,
-    phase: "stance",
-    phaseU: 0,
+    phase: "mid_stance",
+    phase01: 0.25,
+    pivot: "full",
     locked: true,
+    lockedPivotKey: "ball",
     lockedWorldPos: new THREE.Vector3(),
+    lockedHeelPos: new THREE.Vector3(),
+    lockedBallPos: new THREE.Vector3(),
+    lockedToePos: new THREE.Vector3(),
+    ballCaptured: true,
+    toeCaptured: true,
     lockedYaw: 0,
     plantTarget: new THREE.Vector3(),
     swingFrom: new THREE.Vector3(),
     contactAge: 0,
     justLocked: false,
     stanceDriftMm: 0,
+    footPitchDeg: 0,
     lastSole: new THREE.Vector3(),
   };
 }
@@ -99,39 +143,50 @@ export function createLocomotion(ctx) {
   let lengths = { L: { thigh: 0.163, shin: 0.153 }, R: { thigh: 0.163, shin: 0.153 } };
   let restCaptured = false;
   let bindSoleNormals = null;
-  const groundCache = new Map();
   const restQ = {};
   const restP = {};
-  let ankleSole = { L: 0.04, R: 0.04 };
-  let hipStandY = 0.42;
+  let ankleSole = { L: 0.071, R: 0.071 };
+  let footStanceHalfWidth = 0.095;
+  let heelToBallM = 0.084;
+  let hipStandY = 0.411;
   let hipStandCaptured = false;
-  let pelvisBob = 0;
-  let pelvisShift = 0;
+  let pelvisBobMm = 0;
+  let pelvisShiftMm = 0;
+  let pelvisDropMm = 0;
 
   let locoState = "Idle";
   let speed = 0;
   let desiredSpeed = 0;
+  let walkBlend = 0;
+  let startTimer = 0;
+  let inStartAnticipation = false;
   let yaw = 0;
   let desiredYaw = 0;
-  let headingX = 0;
-  let headingZ = 1;
   let distance = 0;
   let gaitDistance = 0;
-  let cycleLength = 0.34;
-  let stepLength = 0.17;
+  let gaitPhase = 0.25; // 0 = L initial_contact, 0.5 = R initial_contact
+  let cycleLength = GAIT_SPEEDS.normal.cycleLength;
+  let stepLength = GAIT_SPEEDS.normal.stepLength;
   let pivotYawAccum = 0;
   let pivotSide = "L";
-  let standPelvisY = 0;
-  let liftAge = { L: 0, R: 0 };
+  let pivotSwingU = 0;
+  let pivotStepping = false;
+  let pivotPreparing = false;
+  let pivotPrepU = 0;
+  let turnLeadDir = 0;
+  let stopSettleTimer = 0;
+  let stopSettleAmp = 0;
+  let stopSettleArmL = 0;
+  let stopSettleArmR = 0;
+  let lastArmLSwing = 0;
+  let lastArmRSwing = 0;
   let suddenStop = false;
   let turnInPlace = false;
   let turnRemaining = 0;
-  let plantedOnce = false;
+  let resumeWalkAfterTurn = false;
+  let reversingBrake = false;
   let lastSupportY = 0;
-  let pelvisCarryY = null;
-  let accum = 0;
   let elapsed = 0;
-  let lastIntent = { mx: 0, mz: 0, speed01: 1, wantMove: false };
 
   const telemetry = [];
   const phaseLog = [];
@@ -149,45 +204,28 @@ export function createLocomotion(ctx) {
     ["ForearmL", "HandL"], ["ForearmR", "HandR"],
   ];
 
-  function bones() {
-    return getBones();
-  }
+  function bones() { return getBones(); }
+  function proxies() { return getBodyProxies?.(); }
+  function world() { return getContactWorld?.(); }
 
-  function proxies() {
-    return getBodyProxies?.();
-  }
-
-  function world() {
-    return getContactWorld?.();
-  }
-
-  function supportYAt(x, z, fallbackY) {
-    const cw = world();
-    const refY = Number.isFinite(fallbackY) ? fallbackY + 1.6 : 4;
-    const hit = cw?.querySupportAt?.(x, z, refY);
-    if (hit && Number.isFinite(hit.y)) return hit.y;
-    return groundAt(x, z, fallbackY);
-  }
-
-  function oppositeInContact(side) {
-    const other = feet[side === "L" ? "R" : "L"];
-    return Boolean(other.locked && (other.phase === "stance" || other.phase === "contact_confirm"));
-  }
-
-  function groundAt(x, z, fallbackY) {
-    const key = `${x.toFixed(3)},${z.toFixed(3)}`;
-    if (groundCache.has(key)) return groundCache.get(key);
-    let y = null;
-    const cw = world();
-    if (cw?.sampleTerrainMesh) {
-      const hit = cw.sampleTerrainMesh(x, z, 14);
-      if (hit) y = hit.y;
+  function groundAt(x, z, refY = 4) {
+    const w = world();
+    if (w) {
+      const sample = w.querySupportAt(x, z, Math.max(refY + 1.4, 14));
+      if (sample) return sample.y;
     }
-    if (y == null) y = sampleGroundY?.(x, z);
-    if (y == null) y = fallbackY;
-    groundCache.set(key, y);
-    if (groundCache.size > 400) groundCache.clear();
-    return y;
+    return sampleGroundY ? sampleGroundY(x, z) : 0;
+  }
+
+  function measureLengths(b) {
+    const out = {};
+    for (const [a, c] of LENGTH_PAIRS) {
+      if (!b[a] || !b[c]) continue;
+      b[a].getWorldPosition(_v);
+      b[c].getWorldPosition(_hip);
+      out[`${a}-${c}`] = _v.distanceTo(_hip);
+    }
+    return out;
   }
 
   function captureRest() {
@@ -195,909 +233,1086 @@ export function createLocomotion(ctx) {
     const b = bones();
     const boy = getBoy();
     const px = proxies();
-    if (!b?.Pelvis || !boy || !px) return;
+    if (!b?.Pelvis || !boy) return;
     boy.updateMatrixWorld(true);
-    for (const [name, bone] of Object.entries(b)) {
-      if (!bone) continue;
-      restQ[name] = bone.quaternion.clone();
-      restP[name] = bone.position.clone();
+    for (const [k, bn] of Object.entries(b)) {
+      restQ[k] = bn.quaternion.clone();
+      restP[k] = bn.position.clone();
     }
-    lengths = { L: measureLegLengths(b, "L"), R: measureLegLengths(b, "R") };
-    bindSoleNormals = px.getBindSoleNormals?.() || px.getSoleNormals();
-    px.update();
-    const anchors = px.getSoleAnchors();
-    for (const side of ["L", "R"]) {
-      b[`Foot${side}`].getWorldPosition(_v);
-      const sole = lowestSole(anchors, side);
-      ankleSole[side] = Math.max(0.012, _v.y - sole.y);
-      feet[side].lockedWorldPos.copy(anchors[`ball${side}`]);
-      feet[side].lastSole.copy(anchors[`ball${side}`]);
-      feet[side].lockedYaw = yaw;
-      feet[side].locked = true;
-      feet[side].phase = "stance";
+    lengths = {
+      L: measureLegLengths(b, "L"),
+      R: measureLegLengths(b, "R"),
+    };
+    bindLens = measureLengths(b);
+    if (px) {
+      px.update();
+      const anchors = px.getSoleAnchors();
+      bindSoleNormals = {};
+      for (const side of ["L", "R"]) {
+        const footBone = b[`Foot${side}`];
+        footBone.getWorldPosition(_v);
+        const sole = lowestSole(anchors, side);
+        ankleSole[side] = Math.max(0.025, _v.y - sole.y);
+        const worldN = px.getSoleNormals()[side]?.clone() || new THREE.Vector3(0, 1, 0);
+        if (worldN.y < 0) worldN.negate();
+        footBone.getWorldQuaternion(_q);
+        bindSoleNormals[side] = worldN.applyQuaternion(_q.clone().invert()).normalize();
+      }
+      const dLR = anchors.ballL.distanceTo(anchors.ballR);
+      if (dLR > 0.08 && dLR < 0.35) footStanceHalfWidth = dLR * 0.5;
+      const hb = anchors.heelL.distanceTo(anchors.ballL);
+      if (hb > 0.04 && hb < 0.16) heelToBallM = hb;
+      if (!hipStandCaptured) {
+        b.Pelvis.getWorldPosition(_hip);
+        const lowY = Math.min(lowestSole(anchors, "L").y, lowestSole(anchors, "R").y);
+        hipStandY = clamp(Math.max(_hip.y - lowY, 0.409), 0.38, 0.46);
+        hipStandCaptured = true;
+      }
     }
-    b.Pelvis.getWorldPosition(_hip);
-    if (!hipStandCaptured) {
-      hipStandY = Math.max(0.34, _hip.y - boy.position.y);
-      standPelvisY = _hip.y;
-      hipStandCaptured = true;
-    }
-    bindLens = measureLens(b);
     restCaptured = true;
   }
 
-  function measureLens(b) {
-    const out = {};
-    const a = new THREE.Vector3();
-    const c = new THREE.Vector3();
-    for (const [p, q] of LENGTH_PAIRS) {
-      if (!b[p] || !b[q]) continue;
-      b[p].getWorldPosition(a);
-      b[q].getWorldPosition(c);
-      out[`${p}-${q}`] = a.distanceTo(c);
-    }
-    return out;
-  }
-
-  function currentStretchMm() {
+  function resetSkeletonToRest() {
     const b = bones();
-    if (!bindLens || !b?.Pelvis) return 0;
-    const now = measureLens(b);
-    let max = 0;
-    for (const key of Object.keys(bindLens)) {
-      max = Math.max(max, Math.abs((now[key] - bindLens[key]) * 1000));
+    if (!b) return;
+    for (const [k, q] of Object.entries(restQ)) {
+      if (b[k]) b[k].quaternion.copy(q);
     }
-    maxBoneStretchMm = Math.max(maxBoneStretchMm, max);
-    return max;
-  }
-
-  function resetLegsToRest() {
-    const b = bones();
-    for (const name of ["ThighL", "ThighR", "ShinL", "ShinR", "FootL", "FootR"]) {
-      if (b[name] && restQ[name]) {
-        b[name].quaternion.copy(restQ[name]);
-        b[name].position.copy(restP[name]);
-      }
+    if (b.Pelvis && restP.Pelvis) {
+      b.Pelvis.position.copy(restP.Pelvis);
     }
-  }
-
-  function gaitPhase01() {
-    if (cycleLength < 1e-4) return 0;
-    const u = (gaitDistance / cycleLength) % 1;
-    return u < 0 ? u + 1 : u;
-  }
-
-  function footCycleU(side) {
-    const g = gaitPhase01();
-    return side === "L" ? g : (g + 0.5) % 1;
-  }
-
-  function phaseFromU(u, moving) {
-    if (!moving && speed < 0.04) return "stance";
-    if (u < STANCE_DUTY) return "stance";
-    if (u < LIFT_END) return "lift";
-    if (u < SWING_END) return "swing_forward";
-    if (u < PLANT_END) return "plant_descent";
-    return "contact_confirm";
-  }
-
-  function phaseLocalU(u, phase) {
-    if (phase === "stance") return u / STANCE_DUTY;
-    if (phase === "lift") return (u - STANCE_DUTY) / (LIFT_END - STANCE_DUTY);
-    if (phase === "swing_forward") return (u - LIFT_END) / (SWING_END - LIFT_END);
-    if (phase === "plant_descent") return (u - SWING_END) / (PLANT_END - SWING_END);
-    return (u - PLANT_END) / Math.max(1e-4, 1 - PLANT_END);
-  }
-
-  function updateStride(spd) {
-    // Full stride stays inside the upright reach cone of the 0.316 m legs.
-    stepLength = clamp(0.155 + Math.max(spd, 0.4) * 0.012, 0.155, 0.180);
-    cycleLength = stepLength * 2;
-  }
-
-  function horizReachLimit(side) {
-    const b = bones();
-    b[`Thigh${side}`].getWorldPosition(_hip);
-    const ankleY = feet[side].lockedWorldPos.y + ankleSole[side];
-    // The pose may lower the pelvis by up to 0.06 m to keep a locked foot
-    // planted, so the reachable horizontal span is the one at that lower pelvis,
-    // not at the current (possibly upright) hip height.
-    const lowHipY = Math.min(_hip.y, lastSupportY + hipStandY - 0.095);
-    const vert = Math.max(0.04, lowHipY - ankleY);
-    const leg = lengths[side].thigh + lengths[side].shin;
-    const reach = Math.sqrt(Math.max(0.0004, leg * leg - vert * vert));
-    return Math.min(SAFE_HORIZ, reach);
-  }
-
-  function horizHipToLock(side) {
-    bones()[`Thigh${side}`].getWorldPosition(_hip);
-    return Math.hypot(_hip.x - feet[side].lockedWorldPos.x, _hip.z - feet[side].lockedWorldPos.z);
   }
 
   function lateralSign(side) {
-    return side === "L" ? -1 : 1;
+    // At yaw = 0 facing +Z, boy's Left is +X, Right is -X
+    return side === "L" ? 1 : -1;
   }
 
-  function hipWidth() {
-    return 0.078;
+  function idlePlant(side, boyPos, faceYaw, pivotKey = "ball") {
+    const s = lateralSign(side);
+    const fx = Math.sin(faceYaw);
+    const fz = Math.cos(faceYaw);
+    const lx = Math.cos(faceYaw) * footStanceHalfWidth * s;
+    const lz = -Math.sin(faceYaw) * footStanceHalfWidth * s;
+    const backOffset = pivotKey === "heel" ? -heelToBallM : 0;
+    const x = boyPos.x + lx + fx * backOffset;
+    const z = boyPos.z + lz + fz * backOffset;
+    const y = groundAt(x, z, boyPos.y);
+    return new THREE.Vector3(x, y, z);
   }
 
-  function hipPlantXZ(side, faceYaw, lead) {
-    const hip = bones()[`Thigh${side}`];
-    if (hip) hip.getWorldPosition(_hip);
-    else _hip.set(0, 0, 0);
-    _fwd.set(Math.sin(faceYaw), 0, Math.cos(faceYaw));
-    _plant.set(_hip.x, 0, _hip.z);
-    _plant.addScaledVector(_fwd, lead);
-    return _plant;
+  function predictHeelFoothold(side, boyPos, faceYaw, curStepLen, legPhase = STANCE_END) {
+    const s = lateralSign(side);
+    const remSwing = clamp(1.0 - legPhase, 0, 1 - STANCE_END);
+    const futureBodyTravel = remSwing * curStepLen * 2.0;
+    const aheadAtIC = curStepLen * 0.34;
+    const ahead = futureBodyTravel + aheadAtIC;
+    const fx = Math.sin(faceYaw);
+    const fz = Math.cos(faceYaw);
+    const lx = Math.cos(faceYaw);
+    const lz = -Math.sin(faceYaw);
+    const x = boyPos.x + fx * ahead + lx * (footStanceHalfWidth * 0.90) * s;
+    const z = boyPos.z + fz * ahead + lz * (footStanceHalfWidth * 0.90) * s;
+    const y = groundAt(x, z, boyPos.y);
+    return _plant.set(x, y, z).clone();
   }
 
-  function predictFoothold(side, boyPos, faceYaw, spd) {
-    const lead = clamp(PLANT_AHEAD * (0.92 + clamp(spd / MAX_SPEED, 0, 1.2) * 0.08), 0.080, 0.095);
-    hipPlantXZ(side, faceYaw, lead);
-    _plant.y = groundAt(_plant.x, _plant.z, boyPos.y);
-    return _plant.clone();
-  }
-
-  function idlePlant(side, boyPos, faceYaw) {
-    hipPlantXZ(side, faceYaw, 0.02);
-    if (!_plant.x && !_plant.z) {
-      _plant.set(boyPos.x, 0, boyPos.z);
-    }
-    _plant.y = groundAt(_plant.x, _plant.z, boyPos.y);
-    return _plant.clone();
-  }
-
-  function setPhase(foot, phase) {
-    if (foot.phase === phase) return;
+  function setPhase(foot, stage) {
+    if (foot.phase === stage) return;
     phaseLog.push({
-      t: elapsed,
+      t: +elapsed.toFixed(3),
       side: foot.side,
       from: foot.phase,
-      to: phase,
-      gait: gaitPhase01(),
-      distance,
-      speed,
+      to: stage,
+      gait: +gaitPhase.toFixed(3),
+      dist: +distance.toFixed(3),
+      speed: +speed.toFixed(3),
     });
     if (phaseLog.length > 800) phaseLog.shift();
-    foot.phase = phase;
+    foot.phase = stage;
   }
 
-  function lockFoot(foot, sole, faceYaw) {
+  function lockFoot(foot, worldPos, faceYaw, pivotKey = "ball") {
     foot.locked = true;
-    foot.lockedWorldPos.copy(sole);
-    foot.lockedWorldPos.y = groundAt(sole.x, sole.z, sole.y);
+    foot.lockedPivotKey = pivotKey;
+    foot.lockedWorldPos.copy(worldPos);
+    foot.lockedWorldPos.y = groundAt(worldPos.x, worldPos.z, worldPos.y);
+    if (pivotKey === "heel") {
+      foot.lockedHeelPos.copy(foot.lockedWorldPos);
+      foot.lockedBallPos.copy(foot.lockedWorldPos);
+      foot.lockedToePos.copy(foot.lockedWorldPos);
+      foot.ballCaptured = false;
+      foot.toeCaptured = false;
+    } else {
+      foot.lockedBallPos.copy(foot.lockedWorldPos);
+      foot.lockedToePos.copy(foot.lockedWorldPos);
+      foot.ballCaptured = true;
+      foot.toeCaptured = false;
+    }
     foot.lockedYaw = faceYaw;
     foot.stanceDriftMm = 0;
     foot.contactAge = 0;
     foot.justLocked = true;
   }
 
-  function releaseFoot(foot, sole) {
+  function releaseFoot(foot, worldPos) {
     foot.locked = false;
-    foot.swingFrom.copy(sole);
+    foot.swingFrom.copy(worldPos);
   }
 
-  function dualFootRootY(boyPos) {
+  function beginPivotTurn(boyPos, deltaYaw, resumeWalk) {
+    // Capture live ball positions & trailing/pitched status BEFORE flattening stance feet
+    const px = proxies();
+    const anc = px ? (px.update(), px.getSoleAnchors()) : null;
+    const prevPitchL = Math.abs(feet.L.footPitchDeg || 0);
+    const prevPitchR = Math.abs(feet.R.footPitchDeg || 0);
+    const prevToeL = feet.L.lockedPivotKey === "toe" || feet.L.phase01 > 0.34;
+    const prevToeR = feet.R.lockedPivotKey === "toe" || feet.R.phase01 > 0.34;
+
+    for (const side of ["L", "R"]) {
+      const f = feet[side];
+      const b = anc?.[`ball${side}`];
+      const pos = b ? new THREE.Vector3(b.x, groundAt(b.x, b.z, boyPos.y), b.z) : idlePlant(side, boyPos, yaw, "ball");
+      lockFoot(f, pos, f.lockedYaw || yaw, "ball");
+      f.phase01 = 0.25;
+      f.pivot = "full";
+      f.footPitchDeg = 0;
+      setPhase(f, "mid_stance");
+    }
+    turnInPlace = true;
+    turnRemaining = deltaYaw;
+    resumeWalkAfterTurn = resumeWalk;
+    reversingBrake = false;
+    pivotYawAccum = 0;
+
+    // Score each foot for how urgently it needs to lift first (pitched/trailing rear foot or stretched foot!)
+    const dL = Math.hypot(feet.L.lockedBallPos.x - boyPos.x, feet.L.lockedBallPos.z - boyPos.z);
+    const dR = Math.hypot(feet.R.lockedBallPos.x - boyPos.x, feet.R.lockedBallPos.z - boyPos.z);
+    const scoreL = dL + (prevToeL ? 0.08 : 0) + prevPitchL * 0.004;
+    const scoreR = dR + (prevToeR ? 0.08 : 0) + prevPitchR * 0.004;
+    const urgent = Math.max(dL, dR) > 0.105 || prevToeL || prevToeR || Math.max(prevPitchL, prevPitchR) > 4;
+    if (urgent) {
+      pivotSide = scoreL >= scoreR ? "L" : "R";
+      // Lift the trailing/stretched foot IMMEDIATELY so it never tries to flatten behind the hip!
+      pivotStepping = true;
+      pivotSwingU = 0;
+      pivotPreparing = false;
+      pivotPrepU = 0;
+      turnLeadDir = deltaYaw >= 0 ? 1 : -1;
+      stopSettleTimer = 0;
+      inStartAnticipation = false;
+      locoState = "Start";
+      const foot = feet[pivotSide];
+      releaseFoot(foot, foot.lockedBallPos);
+      const leadYaw = yaw + clamp(turnRemaining, -PIVOT_STEP * 0.62, PIVOT_STEP * 0.62);
+      foot.plantTarget.copy(idlePlant(pivotSide, boyPos, leadYaw, "ball"));
+      setPhase(foot, "initial_swing");
+      return;
+    }
+    pivotSide = deltaYaw >= 0 ? "L" : "R";
+    pivotStepping = false;
+    pivotSwingU = 0;
+    pivotPreparing = false;
+    pivotPrepU = 0;
+    turnLeadDir = deltaYaw >= 0 ? 1 : -1;
+    stopSettleTimer = 0;
+    inStartAnticipation = false;
+    locoState = "Start";
+  }
+
+  function integrate(boyPos, dt, intent, tryMove) {
+    elapsed += dt;
+    desiredSpeed = resolveTargetSpeed(intent);
+    const wantMove = Boolean(intent.wantMove && desiredSpeed > 0.01);
+
+    // 1) Turn-in-place (and 180 deg walking reversal pivot!) with alternating lifting/planting steps
+    if (turnInPlace) {
+      speed = Math.max(0, speed - DECEL * 2.2 * dt);
+      walkBlend = Math.max(0, walkBlend - 5.0 * dt);
+
+      if (resumeWalkAfterTurn) {
+        if (wantMove) {
+          desiredYaw = Math.atan2(intent.mx, intent.mz);
+          turnRemaining = angDelta(yaw, desiredYaw);
+        } else {
+          resumeWalkAfterTurn = false;
+          turnRemaining = 0;
+        }
+      }
+
+      if (Math.abs(turnRemaining) > 0.02) {
+        turnLeadDir = turnRemaining >= 0 ? 1 : -1;
+      }
+
+      // Smooth S-curve yaw modulation coupled to stepping rhythm: hold yaw steady during weight-shift prep!
+      const endEase = 0.30 + 0.70 * smoothstep(0.0, 0.38, Math.abs(turnRemaining));
+      const stepMod = pivotStepping
+        ? (0.45 + 1.00 * Math.sin(Math.PI * clamp(pivotSwingU, 0, 1)))
+        : pivotPreparing
+          ? 0.0
+          : 0.70;
+      const maxYawStep = TURN_IN_PLACE_RATE * stepMod * endEase * dt;
+      const stepYaw = clamp(turnRemaining, -maxYawStep, maxYawStep);
+      yaw += stepYaw;
+      turnRemaining -= stepYaw;
+      pivotYawAccum += Math.abs(stepYaw);
+
+      // Weight-driven step initiation: shift pelvis onto planted foot BEFORE lifting stepping foot!
+      if (!pivotStepping && !pivotPreparing) {
+        const lagL = Math.abs(angDelta(feet.L.lockedYaw, yaw));
+        const lagR = Math.abs(angDelta(feet.R.lockedYaw, yaw));
+        const needStep = pivotYawAccum >= PIVOT_STEP * 0.34
+          || (Math.abs(turnRemaining) < 0.025 && Math.max(lagL, lagR) > degToRad(13));
+        if (needStep) {
+          if (Math.abs(turnRemaining) < 0.025) {
+            pivotSide = lagL >= lagR ? "L" : "R";
+          }
+          pivotPreparing = true;
+          pivotPrepU = 0;
+        }
+      }
+
+      if (pivotPreparing) {
+        const footCheck = feet[pivotSide];
+        const stretchNow = Math.hypot(footCheck.lockedBallPos.x - boyPos.x, footCheck.lockedBallPos.z - boyPos.z);
+        pivotPrepU += dt / (stretchNow > 0.105 ? 0.02 : PIVOT_PREP_S);
+        if (pivotPrepU >= 1) {
+          pivotPreparing = false;
+          pivotPrepU = 1;
+          pivotStepping = true;
+          pivotSwingU = 0;
+          const foot = feet[pivotSide];
+          releaseFoot(foot, foot.lockedBallPos);
+          const leadYaw = yaw + clamp(turnRemaining, -PIVOT_STEP * 0.62, PIVOT_STEP * 0.62);
+          foot.plantTarget.copy(idlePlant(pivotSide, boyPos, leadYaw, "ball"));
+          setPhase(foot, "initial_swing");
+        }
+      }
+
+      if (pivotStepping) {
+        pivotSwingU += dt / PIVOT_SWING_S;
+        const foot = feet[pivotSide];
+        foot.phase01 = STANCE_END + clamp(pivotSwingU, 0, 1) * (1 - STANCE_END);
+        setPhase(foot, classifyGaitPhase(foot.phase01));
+        if (pivotSwingU < 0.55) {
+          const leadYaw = yaw + clamp(turnRemaining, -PIVOT_STEP * 0.55, PIVOT_STEP * 0.55);
+          foot.plantTarget.lerp(idlePlant(pivotSide, boyPos, leadYaw, "ball"), 0.30);
+        }
+        if (pivotSwingU >= 1) {
+          const target = foot.plantTarget.clone();
+          target.y = groundAt(target.x, target.z, boyPos.y);
+          lockFoot(foot, target, yaw, "ball");
+          foot.phase01 = 0.25;
+          setPhase(foot, "mid_stance");
+          pivotStepping = false;
+          pivotYawAccum = 0;
+          pivotSide = pivotSide === "L" ? "R" : "L";
+        }
+      }
+
+      const doneThreshold = resumeWalkAfterTurn ? 0.26 : 0.018;
+      const lagMax = Math.max(
+        Math.abs(angDelta(feet.L.lockedYaw, yaw)),
+        Math.abs(angDelta(feet.R.lockedYaw, yaw))
+      );
+      if (Math.abs(turnRemaining) < doneThreshold && !pivotStepping && !pivotPreparing && (resumeWalkAfterTurn || lagMax <= degToRad(13))) {
+        turnInPlace = false;
+        if (resumeWalkAfterTurn && wantMove) {
+          resumeWalkAfterTurn = false;
+          startTimer = START_ANTICIPATION_S * 0.50;
+          inStartAnticipation = true;
+          gaitPhase = 0.74;
+          feet.L.phase01 = 0.74;
+          feet.R.phase01 = 0.24;
+          locoState = "Start";
+        } else {
+          resumeWalkAfterTurn = false;
+          stopSettleTimer = STOP_SETTLE_S * 0.78;
+          stopSettleAmp = 0.45;
+          stopSettleArmL = 0;
+          stopSettleArmR = 0;
+          locoState = "Idle";
+        }
+      }
+      return { yaw, speed, locoState };
+    }
+
+    // 2) Heading & Speed integration with organic Start anticipation, 180 deg Reversal brake-pivot & smooth Stop
+    if (wantMove) {
+      suddenStop = false;
+      stopSettleTimer = 0;
+      desiredYaw = Math.atan2(intent.mx, intent.mz);
+      const dYaw = angDelta(yaw, desiredYaw);
+
+      // Sharp reversal (> ~83 deg): decelerate cleanly first, then pivot with alternating steps!
+      if (Math.abs(dYaw) > 1.45) {
+        reversingBrake = true;
+      } else if (Math.abs(dYaw) < 0.85) {
+        reversingBrake = false;
+      }
+
+      if (reversingBrake) {
+        inStartAnticipation = false;
+        // Hold heading strictly steady while braking so locked stance foot NEVER twists or slides!
+        speed = Math.max(0, speed - DECEL * 2.4 * dt);
+        locoState = speed > 0.03 ? "Stop" : "Start";
+        if (speed < 0.10 && feet.L.locked && feet.R.locked) {
+          beginPivotTurn(boyPos, angDelta(yaw, desiredYaw), true);
+          return { yaw, speed, locoState };
+        }
+        if (speed < 0.04) {
+          // Finish any remaining swing foot quickly before pivoting
+          gaitPhase = wrap01(gaitPhase + dt * 1.6);
+        }
+      } else {
+        const turnRate = speed < 0.15 ? YAW_RATE * 1.15 : YAW_RATE;
+        yaw += clamp(dYaw, -turnRate * dt, turnRate * dt);
+
+        const turnScale = Math.abs(dYaw) > 0.9 ? 0.55 : Math.abs(dYaw) > 0.5 ? 0.78 : 1.0;
+        const targetV = desiredSpeed * turnScale;
+
+        if (locoState === "Idle") {
+          // Begin unmistakable 0.20s lateral weight-shift anticipation onto Right stance foot
+          startTimer = 0;
+          inStartAnticipation = true;
+          gaitPhase = 0.74; // R is at 0.24 (mid_stance under hip), L lifts cleanly after weight shift
+          feet.L.phase01 = 0.74;
+          feet.R.phase01 = 0.24;
+          locoState = "Start";
+        } else if (locoState === "Stop") {
+          startTimer = START_ANTICIPATION_S;
+          inStartAnticipation = false;
+          locoState = "Start";
+        }
+
+        if (locoState === "Start") {
+          startTimer += dt;
+          if (startTimer < START_ANTICIPATION_S) {
+            inStartAnticipation = true;
+            // Subtle ease-in creep only in final 30% of anticipation so weight shift leads cleanly
+            const creepU = smoothstep(START_ANTICIPATION_S * 0.65, START_ANTICIPATION_S, startTimer);
+            speed = targetV * 0.08 * creepU;
+          } else {
+            inStartAnticipation = false;
+            const rampU = smoothstep(START_ANTICIPATION_S, START_RAMP_S, startTimer);
+            const easedTarget = targetV * (0.08 + 0.92 * rampU);
+            if (speed < easedTarget) speed = Math.min(easedTarget, speed + ACCEL * 1.35 * dt);
+            else speed = Math.max(easedTarget, speed - DECEL * dt);
+            if (startTimer >= START_RAMP_S && speed >= targetV * 0.85) {
+              locoState = "Walk";
+            }
+          }
+        } else {
+          inStartAnticipation = false;
+          if (speed < targetV) speed = Math.min(targetV, speed + ACCEL * dt);
+          else speed = Math.max(targetV, speed - DECEL * dt);
+        }
+      }
+    } else {
+      reversingBrake = false;
+      inStartAnticipation = false;
+      const decel = suddenStop ? SUDDEN_DECEL : DECEL;
+      // Smooth ease-out deceleration tail (~0.45s from normal walk) so stop settles organically
+      const effDecel = (!suddenStop && speed < 0.24) ? decel * (0.50 + 0.50 * (speed / 0.24)) : decel;
+      speed = Math.max(0, speed - effDecel * dt);
+      if (speed > 0.015) {
+        locoState = "Stop";
+      } else {
+        speed = 0;
+        suddenStop = false;
+        if (locoState !== "Idle") locoState = "Stop";
+        else if (stopSettleTimer > 0) stopSettleTimer = Math.max(0, stopSettleTimer - dt);
+      }
+    }
+
+    // 3) Smooth walkBlend (0 = Idle, 1 = Full Walk; gentle CoM settle into relaxed two-foot idle)
+    let targetBlend = 0;
+    if (locoState === "Start" && inStartAnticipation) {
+      targetBlend = 0.26 * smoothstep(0, START_ANTICIPATION_S, startTimer);
+    } else if (locoState !== "Idle") {
+      targetBlend = clamp(speed / 0.34, 0.20, 1.0);
+    }
+    const blendRate = targetBlend > walkBlend ? 4.6 : 3.6;
+    walkBlend += (targetBlend - walkBlend) * clamp(blendRate * dt, 0, 1);
+    if (locoState === "Idle" && walkBlend < 0.008) walkBlend = 0;
+
+    // 4) World displacement & distance-locked gait phase advance
+    const params = gaitParamsForSpeed(Math.max(speed, wantMove && !reversingBrake ? 0.22 : speed));
+    stepLength = params.stepLength;
+    cycleLength = params.cycleLength;
+
+    const prevX = boyPos.x;
+    const prevZ = boyPos.z;
+    if (speed > 0.001) {
+      const nx = boyPos.x + Math.sin(yaw) * speed * dt;
+      const nz = boyPos.z + Math.cos(yaw) * speed * dt;
+      if (tryMove) tryMove(nx, nz, dt);
+      else {
+        boyPos.x = nx;
+        boyPos.z = nz;
+      }
+    }
+    const moved = Math.hypot(boyPos.x - prevX, boyPos.z - prevZ);
+    distance += moved;
+
+    if (inStartAnticipation) {
+      gaitPhase = 0.74;
+    } else if (moved > 1e-5) {
+      gaitDistance += moved;
+      gaitPhase = wrap01(gaitPhase + moved / cycleLength);
+    } else if (locoState === "Stop" || reversingBrake) {
+      // Smoothly finish the shortened final settling / closing step into balanced two-foot stance
+      gaitPhase = wrap01(gaitPhase + dt * 1.35);
+    }
+
+    return { yaw, speed, locoState };
+  }
+
+  function updateFeetPhases(boyPos, faceYaw) {
+    if (turnInPlace) return;
+
+    if (locoState === "Idle") {
+      for (const side of ["L", "R"]) {
+        const foot = feet[side];
+        if (!foot.locked) {
+          lockFoot(foot, idlePlant(side, boyPos, faceYaw, "ball"), faceYaw, "ball");
+        }
+        foot.phase01 = 0.25;
+        foot.pivot = "full";
+        foot.footPitchDeg = 0;
+        setPhase(foot, "mid_stance");
+      }
+      return;
+    }
+
+    if (inStartAnticipation) {
+      const pxAnt = proxies();
+      if (pxAnt) {
+        pxAnt.update();
+        const anc = pxAnt.getSoleAnchors();
+        if (anc?.toeR) {
+          feet.R.lockedToePos.set(anc.toeR.x, groundAt(anc.toeR.x, anc.toeR.z, boyPos.y), anc.toeR.z);
+          feet.R.toeCaptured = true;
+        }
+      }
+      feet.L.phase01 = 0.55;
+      feet.R.phase01 = 0.24;
+      feet.L.pivot = "full";
+      feet.R.pivot = "full";
+      setPhase(feet.L, "pre_swing");
+      setPhase(feet.R, "mid_stance");
+      return;
+    }
+
+    const px = proxies();
+    const liveAnchors = px ? (px.update(), px.getSoleAnchors()) : null;
+
+    for (const side of ["L", "R"]) {
+      const foot = feet[side];
+      const p = side === "L" ? gaitPhase : wrap01(gaitPhase + 0.5);
+      const prevStance = foot.locked;
+      const nowStance = p < STANCE_END;
+      foot.phase01 = p;
+      foot.pivot = rockerPivotForPhase(p);
+      setPhase(foot, classifyGaitPhase(p));
+
+      if (prevStance && !nowStance) {
+        const liveHeel = liveAnchors?.[`heel${side}`];
+        const startHeel = liveHeel ? liveHeel.clone() : foot.lockedHeelPos.clone();
+        releaseFoot(foot, startHeel);
+        if ((locoState === "Stop" || reversingBrake) && speed < 0.26) {
+          foot.plantTarget.copy(idlePlant(side, boyPos, faceYaw, "heel"));
+        } else {
+          const targetLen = (locoState === "Stop" || reversingBrake) ? stepLength * 0.50 : stepLength;
+          foot.plantTarget.copy(predictHeelFoothold(side, boyPos, faceYaw, targetLen, p));
+        }
+      } else if (!prevStance && nowStance) {
+        let strikePos = foot.plantTarget.clone();
+        const liveHeel = liveAnchors?.[`heel${side}`];
+        if (liveHeel && liveHeel.distanceTo(boyPos) < 0.8) {
+          strikePos.set(liveHeel.x, groundAt(liveHeel.x, liveHeel.z, boyPos.y), liveHeel.z);
+        }
+        if ((locoState === "Stop" || reversingBrake) && speed < 0.10) {
+          const liveBall = liveAnchors?.[`ball${side}`];
+          const flatPos = liveBall
+            ? new THREE.Vector3(liveBall.x, groundAt(liveBall.x, liveBall.z, boyPos.y), liveBall.z)
+            : idlePlant(side, boyPos, faceYaw, "ball");
+          lockFoot(foot, flatPos, faceYaw, "ball");
+        } else {
+          lockFoot(foot, strikePos, faceYaw, "heel");
+        }
+      } else if (!nowStance) {
+        const swingU = (p - STANCE_END) / (1 - STANCE_END);
+        if (swingU < 0.72) {
+          const next = ((locoState === "Stop" || reversingBrake) && speed < 0.26)
+            ? idlePlant(side, boyPos, faceYaw, "heel")
+            : predictHeelFoothold(side, boyPos, faceYaw, (locoState === "Stop" || reversingBrake) ? stepLength * 0.50 : stepLength, p);
+          foot.plantTarget.lerp(next, 0.45);
+          foot.plantTarget.y = groundAt(foot.plantTarget.x, foot.plantTarget.z, boyPos.y);
+        }
+      } else {
+        foot.contactAge += FIXED_DT;
+      }
+    }
+
+    const bL = liveAnchors?.ballL || feet.L.lockedBallPos;
+    const bR = liveAnchors?.ballR || feet.R.lockedBallPos;
+    const endSpread = Math.max(
+      Math.hypot(bL.x - boyPos.x, bL.z - boyPos.z),
+      Math.hypot(bR.x - boyPos.x, bR.z - boyPos.z)
+    );
+    if (locoState === "Stop" && !reversingBrake && speed <= 0.015 && feet.L.locked && feet.R.locked && endSpread <= 0.145) {
+      if (liveAnchors) {
+        for (const s of ["L", "R"]) {
+          const b = liveAnchors[`ball${s}`];
+          if (b) {
+            feet[s].lockedBallPos.set(b.x, groundAt(b.x, b.z, boyPos.y), b.z);
+            feet[s].lockedPivotKey = "ball";
+            feet[s].ballCaptured = true;
+          }
+        }
+      }
+      stopSettleTimer = STOP_SETTLE_S;
+      stopSettleAmp = 0.92;
+      stopSettleArmL = lastArmLSwing;
+      stopSettleArmR = lastArmRSwing;
+      locoState = "Idle";
+    }
+  }
+
+  function applyWorldBoneRot(bone, axis, angleRad) {
+    if (!bone || Math.abs(angleRad) < 1e-5) return;
+    _qTmp.setFromAxisAngle(axis, angleRad);
+    rotateBoneWorld(bone, _qTmp);
+  }
+
+  function applyPelvisShift(b, shiftWorld) {
+    if (!b.Pelvis || !restP.Pelvis || Math.abs(shiftWorld) < 1e-6) return;
+    const parent = b.Pelvis.parent;
+    if (!parent) return;
+    parent.getWorldQuaternion(_q);
+    const worldScale = new THREE.Vector3();
+    parent.getWorldScale(worldScale);
+    _v.copy(_left).multiplyScalar(shiftWorld).applyQuaternion(_q.clone().invert());
+    b.Pelvis.position.set(
+      restP.Pelvis.x + _v.x / (worldScale.x || 1),
+      restP.Pelvis.y + _v.y / (worldScale.y || 1),
+      restP.Pelvis.z + _v.z / (worldScale.z || 1)
+    );
+  }
+
+  function applyWholeBodyFK(body, faceYaw, blend) {
+    const b = bones();
+    if (!b) return;
+
+    _fwd.set(Math.sin(faceYaw), 0, Math.cos(faceYaw));
+    _left.set(Math.cos(faceYaw), 0, -Math.sin(faceYaw));
+    _right.set(-Math.cos(faceYaw), 0, Math.sin(faceYaw));
+
+    // Weight-driven Turn-in-Place: pre-step lateral shift onto planted foot + head/chest yaw lead (~13-15 deg)
+    if (turnInPlace) {
+      const supportSign = pivotSide === "L" ? -1 : 1; // shift toward the OTHER (planted) foot
+      let stepEnv = 0.25;
+      if (pivotPreparing) {
+        stepEnv = 0.25 + 0.75 * smoothstep(0, 1, pivotPrepU);
+      } else if (pivotStepping) {
+        stepEnv = 0.30 + 0.70 * Math.sin(Math.PI * clamp(pivotSwingU, 0, 1));
+      }
+      const shiftWorld = supportSign * 0.023 * stepEnv;
+      applyPelvisShift(b, shiftWorld);
+      pelvisShiftMm = shiftWorld * 1000;
+
+      const leadEnv = smoothstep(0.03, 0.35, Math.abs(turnRemaining));
+      const rollDeg = supportSign * 3.2 * stepEnv;
+      const spineLead = turnLeadDir * 3.0 * leadEnv;
+      const chestLead = turnLeadDir * 5.8 * leadEnv;
+      const neckLead = turnLeadDir * 2.5 * leadEnv;
+      const headLead = turnLeadDir * 4.2 * leadEnv;
+
+      if (b.Pelvis) applyWorldBoneRot(b.Pelvis, _fwd, degToRad(rollDeg));
+      if (b.Spine) {
+        applyWorldBoneRot(b.Spine, _fwd, degToRad(-rollDeg * 0.58));
+        applyWorldBoneRot(b.Spine, _up, degToRad(spineLead));
+        applyWorldBoneRot(b.Spine, _left, degToRad(1.8 * leadEnv));
+      }
+      if (b.Chest) {
+        applyWorldBoneRot(b.Chest, _fwd, degToRad(-rollDeg * 0.42));
+        applyWorldBoneRot(b.Chest, _up, degToRad(chestLead));
+      }
+      if (b.Neck) applyWorldBoneRot(b.Neck, _up, degToRad(neckLead));
+      if (b.Head) {
+        applyWorldBoneRot(b.Head, _up, degToRad(headLead));
+        applyWorldBoneRot(b.Head, _left, degToRad(-1.4 * leadEnv));
+      }
+      // Relaxed counter-balance arms during turn
+      const abd = degToRad(6.2);
+      const armTurnSwing = turnLeadDir * 4.5 * stepEnv;
+      if (b.UpperArmL) {
+        applyWorldBoneRot(b.UpperArmL, _fwd, abd);
+        applyWorldBoneRot(b.UpperArmL, _right, degToRad(-armTurnSwing));
+      }
+      if (b.UpperArmR) {
+        applyWorldBoneRot(b.UpperArmR, _fwd, -abd);
+        applyWorldBoneRot(b.UpperArmR, _right, degToRad(armTurnSwing));
+      }
+      if (b.ForearmL) applyWorldBoneRot(b.ForearmL, _right, degToRad(14.0 * stepEnv));
+      if (b.ForearmR) applyWorldBoneRot(b.ForearmR, _right, degToRad(14.0 * stepEnv));
+      return;
+    }
+
+    // Organic damped Stop momentum follow-through when settling into Idle (~0.38s)
+    if (locoState === "Idle" && stopSettleTimer > 0 && !inStartAnticipation) {
+      const s = clamp(1 - stopSettleTimer / STOP_SETTLE_S, 0, 1);
+      const env = Math.exp(-4.0 * s) * Math.sin(Math.PI * 1.45 * s + 0.35) * stopSettleAmp;
+      const decay = (1 - s) * (1 - s);
+
+      if (b.Spine) applyWorldBoneRot(b.Spine, _left, degToRad(3.8 * env));
+      if (b.Chest) applyWorldBoneRot(b.Chest, _left, degToRad(1.4 * env));
+      if (b.Head) applyWorldBoneRot(b.Head, _left, degToRad(-3.0 * env));
+
+      const armL = stopSettleArmL * decay + 4.2 * env;
+      const armR = stopSettleArmR * decay + 4.2 * env;
+      const abd = degToRad(5.5 * decay);
+      if (b.UpperArmL) {
+        applyWorldBoneRot(b.UpperArmL, _fwd, abd);
+        applyWorldBoneRot(b.UpperArmL, _right, degToRad(armL));
+      }
+      if (b.UpperArmR) {
+        applyWorldBoneRot(b.UpperArmR, _fwd, -abd);
+        applyWorldBoneRot(b.UpperArmR, _right, degToRad(armR));
+      }
+      const elb = 16.0 * decay + Math.max(0, 6.0 * env);
+      if (b.ForearmL) applyWorldBoneRot(b.ForearmL, _right, degToRad(elb));
+      if (b.ForearmR) applyWorldBoneRot(b.ForearmR, _right, degToRad(elb));
+      const wrist = -6.5 * env;
+      if (b.HandL) applyWorldBoneRot(b.HandL, _right, degToRad(wrist));
+      if (b.HandR) applyWorldBoneRot(b.HandR, _right, degToRad(wrist));
+      return;
+    }
+
+    if (blend <= 1e-4 && !inStartAnticipation) return;
+
+    const antU = inStartAnticipation ? smoothstep(0, START_ANTICIPATION_S, startTimer) : 0;
+
+    // 1) Pelvis: hip-led lateral CoM shift + yaw + coronal obliquity (roll)
+    if (b.Pelvis && restP.Pelvis) {
+      const shiftWorld = inStartAnticipation
+        ? -0.028 * antU // unmistakable lateral weight shift onto Right support foot before L lifts!
+        : body.pelvisShiftM * blend;
+      applyPelvisShift(b, shiftWorld);
+
+      const pelvYaw = inStartAnticipation ? 3.0 * antU : body.pelvisYawDeg * blend;
+      const pelvRoll = inStartAnticipation ? -4.2 * antU : body.pelvisRollDeg * blend;
+      applyWorldBoneRot(b.Pelvis, _up, degToRad(pelvYaw));
+      applyWorldBoneRot(b.Pelvis, _fwd, degToRad(pelvRoll));
+    }
+
+    // 2) Spine: forward walk lean + counter yaw/roll
+    if (b.Spine) {
+      const spPitch = inStartAnticipation ? 3.2 * antU : body.spinePitchDeg * blend;
+      const spYaw = inStartAnticipation ? -1.5 * antU : body.spineYawDeg * blend;
+      const spRoll = inStartAnticipation ? 2.5 * antU : body.spineRollDeg * blend;
+      applyWorldBoneRot(b.Spine, _left, degToRad(spPitch));
+      applyWorldBoneRot(b.Spine, _up, degToRad(spYaw));
+      applyWorldBoneRot(b.Spine, _fwd, degToRad(spRoll));
+    }
+
+    // 3) Chest: strong counter-rotation opposing pelvis yaw & roll
+    if (b.Chest) {
+      const chYaw = inStartAnticipation ? -2.2 * antU : body.chestYawDeg * blend;
+      const chRoll = inStartAnticipation ? 1.8 * antU : body.chestRollDeg * blend;
+      applyWorldBoneRot(b.Chest, _up, degToRad(chYaw));
+      applyWorldBoneRot(b.Chest, _fwd, degToRad(chRoll));
+    }
+
+    // 4) Neck & Head: counter-stabilize yaw, roll, and pitch so head & straw hat stay poised
+    if (b.Neck) {
+      applyWorldBoneRot(b.Neck, _up, degToRad(body.neckYawDeg * blend));
+      applyWorldBoneRot(b.Neck, _fwd, degToRad(body.neckRollDeg * blend));
+    }
+    if (b.Head) {
+      applyWorldBoneRot(b.Head, _up, degToRad(body.headYawDeg * blend));
+      applyWorldBoneRot(b.Head, _fwd, degToRad(body.headRollDeg * blend));
+      applyWorldBoneRot(b.Head, _left, degToRad((inStartAnticipation ? -2.4 * antU : body.headPitchDeg * blend)));
+    }
+
+    // 5) Shoulders / Upper Arms: counter-phase swing + dynamic outward abduction (ZERO vest/armpit clipping!)
+    const curArmL = inStartAnticipation ? -5.0 * antU : body.armLSwingDeg * blend;
+    const curArmR = inStartAnticipation ? +5.0 * antU : body.armRSwingDeg * blend;
+    lastArmLSwing = curArmL;
+    lastArmRSwing = curArmR;
+    if (b.UpperArmL) {
+      applyWorldBoneRot(b.UpperArmL, _fwd, degToRad((inStartAnticipation ? 5.5 * antU : (body.armLAbductDeg || 6.5) * blend)));
+      applyWorldBoneRot(b.UpperArmL, _right, degToRad(curArmL));
+    }
+    if (b.UpperArmR) {
+      applyWorldBoneRot(b.UpperArmR, _fwd, -degToRad((inStartAnticipation ? 5.5 * antU : (body.armRAbductDeg || 6.5) * blend)));
+      applyWorldBoneRot(b.UpperArmR, _right, degToRad(curArmR));
+    }
+
+    // 6) Elbows / Forearms: dynamic phase-lagged anatomical forward curl (+12 deg back -> +45 deg forward)
+    if (b.ForearmL) {
+      applyWorldBoneRot(b.ForearmL, _right, degToRad(body.elbowLFlexDeg * blend));
+    }
+    if (b.ForearmR) {
+      applyWorldBoneRot(b.ForearmR, _right, degToRad(body.elbowRFlexDeg * blend));
+    }
+
+    // 7) Wrists / Hands: subtle overlapping follow-through (+/-10 deg delayed behind forearm)
+    if (b.HandL) {
+      applyWorldBoneRot(b.HandL, _right, degToRad((body.wristLFlexDeg || 0) * blend));
+    }
+    if (b.HandR) {
+      applyWorldBoneRot(b.HandR, _right, degToRad((body.wristRFlexDeg || 0) * blend));
+    }
+  }
+
+  const _locoPerf = { enabled: false, ikMs: 0, boneMatrixMs: 0, gaitMs: 0 };
+  function solveFootSinglePass(side, targetWorld, targetYaw, pitchRad, pivotKey, isStance) {
+    const _ikT0 = _locoPerf.enabled ? performance.now() : 0;
+    const b = bones();
+    const px = proxies();
+    const lengthsSide = lengths[side];
+    const bindN = bindSoleNormals?.[side] || null;
+    const foot = feet[side];
+
+    alignFootToPitch(b, side, targetYaw, pitchRad, px, bindN);
+    let ankle = ankleTargetFromPivot(targetWorld, b, side, px, pivotKey);
+
+    // Pass 1: analytic 2-bone IK + exact rocker pitch
+    solveLegIk(b, side, ankle, targetYaw, lengthsSide);
+    alignFootToPitch(b, side, targetYaw, pitchRad, px, bindN);
+    px.update();
+
+    // Pass 2 (micro-correction if pivot error > 0.8 mm)
+    let anchors = px.getSoleAnchors();
+    let curPivot = anchors[`${pivotKey}${side}`];
+    const errX = targetWorld.x - curPivot.x;
+    const errZ = targetWorld.z - curPivot.z;
+    const errY = targetWorld.y - curPivot.y;
+    if (Math.hypot(errX, errZ) > 0.0008 || Math.abs(errY) > 0.0008) {
+      b[`Foot${side}`].getWorldPosition(_v);
+      ankle = _v.clone();
+      ankle.x += errX;
+      ankle.z += errZ;
+      ankle.y += errY;
+      solveLegIk(b, side, ankle, targetYaw, lengthsSide);
+      alignFootToPitch(b, side, targetYaw, pitchRad, px, bindN);
+      px.update();
+      anchors = px.getSoleAnchors();
+    }
+
+    // Penetration guard across ALL 3 sole anchors (heel, ball, toe) against each anchor's true terrain height
+    let minGap = Infinity;
+    for (const k of [`heel${side}`, `ball${side}`, `toe${side}`]) {
+      const pt = anchors[k];
+      if (!pt) continue;
+      const gY = groundAt(pt.x, pt.z, targetWorld.y);
+      const g = pt.y - gY;
+      if (g < minGap) minGap = g;
+    }
+    const gap = Number.isFinite(minGap) ? minGap : 0;
+    const minAllow = isStance ? -0.0012 : 0.004;
+    if (gap < minAllow) {
+      const liftY = (minAllow - gap) + 0.0005;
+      b[`Foot${side}`].getWorldPosition(_v);
+      ankle = _v.clone();
+      const cp = anchors[`${pivotKey}${side}`];
+      ankle.x += targetWorld.x - cp.x;
+      ankle.z += targetWorld.z - cp.z;
+      ankle.y += liftY;
+      solveLegIk(b, side, ankle, targetYaw, lengthsSide);
+      alignFootToPitch(b, side, targetYaw, pitchRad, px, bindN);
+      px.update();
+      anchors = px.getSoleAnchors();
+    }
+
+    if (isStance && foot.locked) {
+      const livePivot = anchors[`${pivotKey}${side}`];
+      foot.stanceDriftMm = Math.hypot(livePivot.x - targetWorld.x, livePivot.z - targetWorld.z) * 1000;
+
+      if (!foot.ballCaptured && foot.phase01 >= 0.12) {
+        const ball = anchors[`ball${side}`];
+        const toe = anchors[`toe${side}`];
+        foot.lockedBallPos.set(ball.x, groundAt(ball.x, ball.z, targetWorld.y), ball.z);
+        foot.lockedToePos.set(toe.x, groundAt(toe.x, toe.z, targetWorld.y), toe.z);
+        foot.lockedPivotKey = "ball";
+        foot.ballCaptured = true;
+        foot.toeCaptured = true;
+      }
+      if (!foot.toeCaptured && foot.phase01 >= 0.20) {
+        const toe = anchors[`toe${side}`];
+        foot.lockedToePos.set(toe.x, groundAt(toe.x, toe.z, targetWorld.y), toe.z);
+        foot.toeCaptured = true;
+      }
+      if (foot.toeCaptured && foot.phase01 >= 0.33 && foot.lockedPivotKey !== "toe") {
+        foot.lockedPivotKey = "toe";
+      }
+      foot.justLocked = false;
+    } else {
+      foot.stanceDriftMm = 0;
+    }
+    foot.lastSole.copy(lowestSole(anchors, side));
+    if (_locoPerf.enabled) _locoPerf.ikMs += performance.now() - _ikT0;
+  }
+
+  function dualFootSupportY(boyPos) {
     const samples = [];
     for (const side of ["L", "R"]) {
       const foot = feet[side];
-      const x = foot.locked ? foot.lockedWorldPos.x : boyPos.x;
-      const z = foot.locked ? foot.lockedWorldPos.z : boyPos.z;
-      samples.push(groundAt(x, z, boyPos.y));
+      if (foot.locked) {
+        const p = foot.lockedPivotKey === "heel"
+          ? foot.lockedHeelPos
+          : foot.lockedPivotKey === "toe"
+            ? foot.lockedToePos
+            : foot.lockedBallPos;
+        samples.push(groundAt(p.x, p.z, boyPos.y));
+      }
     }
-    // Flat L1: both supports agree. Use the higher contact so a sole never
-    // sinks, then IK each foot independently — never hide a float by averaging.
-    const support = Math.max(samples[0], samples[1]);
+    const support = samples.length === 2
+      ? (samples[0] + samples[1]) * 0.5
+      : samples.length === 1
+        ? samples[0]
+        : groundAt(boyPos.x, boyPos.z, boyPos.y);
     lastSupportY = support;
     return support;
   }
 
-  function pelvisTargetY(boyPos, supportY) {
-    const moving = speed > 0.05;
-    const g = gaitPhase01();
-    pelvisBob = moving ? Math.sin(g * Math.PI * 2) * 0.006 * clamp(speed / MAX_SPEED, 0.25, 1) : 0;
-    const stanceL = feet.L.phase === "stance" || feet.L.locked;
-    const stanceR = feet.R.phase === "stance" || feet.R.locked;
-    pelvisShift = 0;
-    if (stanceL && !stanceR) pelvisShift = -0.008;
-    if (stanceR && !stanceL) pelvisShift = 0.008;
-    const stand = supportY + hipStandY;
-    const bob = clamp(pelvisBob, -PELVIS_DROP_MAX, PELVIS_RISE_MAX);
-    return stand + bob;
-  }
-
-  function swingSole(foot, boyPos, faceYaw, u) {
-    const from = foot.swingFrom;
-    const to = foot.plantTarget;
-    // u is local to the current swing sub-phase and restarts at 0 on each
-    // transition, so map it onto one continuous 0..1 swing progress.
-    const lu = clamp(u, 0, 1);
-    const t = foot.phase === "lift" ? 0.28 * lu
-      : foot.phase === "swing_forward" ? 0.28 + 0.42 * lu
-      : foot.phase === "plant_descent" ? 0.70 + 0.24 * lu
-      : 0.94 + 0.06 * lu;
-    const ease = t * t * (3 - 2 * t);
-    _sole.lerpVectors(from, to, ease);
-    const lift = t < 0.28 ? 0.012 + 0.043 * (t / 0.28)
-      : t < 0.62 ? 0.055
-      : t < 0.86 ? 0.055 * (1 - (t - 0.62) / 0.24)
-      : 0;
-    const ground = groundAt(_sole.x, _sole.z, boyPos.y);
-    _sole.y = ground + lift;
-    return _sole.clone();
-  }
-
-  function applyUpperBody(speed01) {
-    const b = bones();
-    const g = gaitPhase01();
-    const swing = Math.sin(g * Math.PI * 2) * 0.42 * speed01;
-    if (b.UpperArmL && restQ.UpperArmL) {
-      b.UpperArmL.quaternion.copy(restQ.UpperArmL);
-      b.UpperArmL.rotation.x += -swing * 0.7;
-    }
-    if (b.UpperArmR && restQ.UpperArmR) {
-      b.UpperArmR.quaternion.copy(restQ.UpperArmR);
-      b.UpperArmR.rotation.x += swing * 0.7;
-    }
-    if (b.Spine && restQ.Spine) {
-      b.Spine.quaternion.copy(restQ.Spine);
-      b.Spine.rotation.y += Math.sin(g * Math.PI * 2) * 0.04 * speed01;
-    }
-  }
-
-  function plantFoot(side, soleTarget, faceYaw, boy) {
-    const b = bones();
-    const px = proxies();
-    const lengthsSide = lengths[side];
-    let ankle = ankleTargetFromSole(soleTarget, b, side, px);
-    const bindN = bindSoleNormals?.[side] || null;
-    for (let i = 0; i < 7; i++) {
-      solveLegIk(b, side, ankle, faceYaw, lengthsSide);
-      alignFootToGround(b, side, faceYaw, px, 0, bindN, groundAt);
-      px.update();
-      const anchors = px.getSoleAnchors();
-      const ball = anchors[`ball${side}`];
-      const heel = anchors[`heel${side}`];
-      const sole = lowestSole(anchors, side);
-      const ground = groundAt(sole.x, sole.z, soleTarget.y);
-      const errX = soleTarget.x - ball.x;
-      const errZ = soleTarget.z - ball.z;
-      // Swing targets sit above the ground; stance/contact targets always seat on their local ground.
-      const onGround = feet[side].locked || feet[side].phase === "stance" || feet[side].phase === "contact_confirm";
-      const errY = (onGround ? ground : Math.max(ground, soleTarget.y)) - sole.y;
-      b[`Foot${side}`].getWorldPosition(_v);
-      ankle = _v.clone();
-      ankle.x += errX;
-      ankle.z += errZ;
-      ankle.y += errY;
-      if (Math.hypot(errX, errZ) < 0.0012 && Math.abs(errY) < 0.0012) break;
-    }
-    solveLegIk(b, side, ankle, faceYaw, lengthsSide);
-    alignFootToGround(b, side, faceYaw, px, 0, bindN, groundAt, true);
-    px.update();
-    const anchors = px.getSoleAnchors();
-    const ball = anchors[`ball${side}`];
-    const sole = lowestSole(anchors, side);
-    const ground = groundAt(sole.x, sole.z, soleTarget.y);
-    const onGround = feet[side].locked || feet[side].phase === "stance" || feet[side].phase === "contact_confirm";
-    const errX = soleTarget.x - ball.x;
-    const errZ = soleTarget.z - ball.z;
-    const errY = (onGround ? ground : Math.max(ground, soleTarget.y)) - sole.y;
-    if (Math.abs(errY) > 0.001 || Math.hypot(errX, errZ) > 0.0015) {
-      b[`Foot${side}`].getWorldPosition(_v);
-      ankle = _v.clone();
-      ankle.x += errX;
-      ankle.z += errZ;
-      ankle.y += errY;
-      solveLegIk(b, side, ankle, faceYaw, lengthsSide);
-      alignFootToGround(b, side, faceYaw, px, 0, bindN, groundAt, true);
-      px.update();
-    }
-  }
-
-  function settleIdleSoles(boyPos) {
-    const px = proxies();
-    const boy = getBoy();
-    if (!px || !boy) return;
-    px.update();
-    const anchors = px.getSoleAnchors();
-    for (const side of ["L", "R"]) {
-      const plant = idlePlant(side, boyPos, yaw);
-      const heelY = supportYAt(plant.x, plant.z - 0.04, plant.y);
-      const ballY = supportYAt(plant.x, plant.z, plant.y);
-      plant.y = (heelY + ballY) * 0.5;
-      lockFoot(feet[side], plant, yaw);
-      feet[side].lockedWorldPos.y = ballY;
-      setPhase(feet[side], "stance");
-      plantFoot(side, feet[side].lockedWorldPos, yaw, boy);
-    }
-    boyPos.y = boy.position.y;
-  }
-
-  function stanceSoleGaps() {
-    const px = proxies();
-    px.update();
-    const anchors = px.getSoleAnchors();
-    const gaps = {};
-    for (const side of ["L", "R"]) {
-      const sole = lowestSole(anchors, side);
-      const ground = groundAt(sole.x, sole.z, sole.y);
-      gaps[side] = sole.y - ground;
-    }
-    return gaps;
-  }
-
-  function settleRootToStanceSoles(boy, boyPos) {
-    // Lower or raise the pelvis from the independently measured stance soles.
-    // A floating foot is never hidden by averaging it with the other foot.
-    for (let i = 0; i < 2; i++) {
-      const gaps = stanceSoleGaps();
-      const stance = [];
-      if (feet.L.locked || feet.L.phase === "stance") stance.push(gaps.L);
-      if (feet.R.locked || feet.R.phase === "stance") stance.push(gaps.R);
-      if (!stance.length) return;
-      const maxHover = Math.max(...stance);
-      const minGap = Math.min(...stance);
-      let dy = 0;
-      // Raise if any sole penetrates. Lower only when the lowest sole is still hovering.
-      if (minGap < -0.0015) dy = -minGap;
-      else if (minGap > 0.0015) dy = -minGap;
-      else break;
-      boy.position.y += dy;
-      // Keep the root near standing height; pelvis clamp happens after this settle.
-      boyPos.y = boy.position.y;
-      boy.updateMatrixWorld(true);
-      for (const side of ["L", "R"]) {
-        const foot = feet[side];
-        if (!(foot.locked || foot.phase === "stance")) continue;
-        const target = foot.lockedWorldPos.clone();
-        target.y = groundAt(target.x, target.z, lastSupportY);
-        plantFoot(side, target, foot.lockedYaw, boy);
-      }
-    }
-  }
-
-  function reachLimitedTarget(side, desired, boy) {
-    const b = bones();
-    b[`Thigh${side}`].getWorldPosition(_hip);
-    const maxReach = (lengths[side].thigh + lengths[side].shin) * 0.985;
-    _v.subVectors(desired, _hip);
-    const dist = _v.length();
-    if (dist <= maxReach) return desired;
-    _v.multiplyScalar(maxReach / dist);
-    return _hip.clone().add(_v);
-  }
-
-  function applyIkPose(boyPos, faceYaw) {
+  function applyPoseInternal(boyPos, faceYaw) {
     const boy = getBoy();
     const b = bones();
     const px = proxies();
     if (!boy || !b?.Pelvis || !px) return;
     captureRest();
-    resetLegsToRest();
+
+    // Step 1: Clean slate from rest pose
+    resetSkeletonToRest();
+    boy.position.copy(boyPos);
+    boy.rotation.y = faceYaw;
     boy.updateMatrixWorld(true);
 
-    const supportY = dualFootRootY(boyPos);
-    const targetPelvis = pelvisTargetY(boyPos, supportY);
-    b.Pelvis.getWorldPosition(_hip);
-    const dy = targetPelvis - _hip.y;
-    boy.position.y += dy;
-    b.Pelvis.getWorldPosition(_hip);
-    const stand = supportY + hipStandY;
-    const pelvisDelta = _hip.y - stand;
-    if (pelvisDelta < -PELVIS_DROP_MAX) boy.position.y += -PELVIS_DROP_MAX - pelvisDelta;
-    if (pelvisDelta > PELVIS_RISE_MAX) boy.position.y -= pelvisDelta - PELVIS_RISE_MAX;
-    boyPos.y = boy.position.y;
-    boy.updateMatrixWorld(true);
+    // Step 2: Sample 8-phase whole-body and per-leg biomechanical curves
+    const params = gaitParamsForSpeed(speed);
+    const amp = (locoState === "Idle" && walkBlend < 0.01) ? 0 : Math.max(params.amp, walkBlend * 0.65);
+    const blend = turnInPlace ? 0 : walkBlend;
+    const body = sampleBodyGait(gaitPhase, amp, params.leanDeg);
+    const legL = sampleLegGait(feet.L.phase01, amp);
+    const legR = sampleLegGait(feet.R.phase01, amp);
+    const legs = { L: legL, R: legR };
 
-    const speed01 = clamp(speed / MAX_SPEED, 0, 1);
-    applyUpperBody(locoState === "Idle" ? 0 : speed01);
-
-    for (const side of ["L", "R"]) {
-      const foot = feet[side];
-      let soleTarget;
-      if (foot.locked || foot.phase === "stance") {
-        soleTarget = foot.lockedWorldPos.clone();
-        soleTarget.y = groundAt(soleTarget.x, soleTarget.z, supportY);
-      } else if (foot.phase === "contact_confirm" && foot.plantTarget.lengthSq() > 0) {
-        // The incoming foot lands on its predicted foothold, not the lock it left.
-        soleTarget = foot.plantTarget.clone();
-        soleTarget.y = groundAt(soleTarget.x, soleTarget.z, supportY);
-      } else {
-        soleTarget = swingSole(foot, boyPos, faceYaw, foot.phaseU);
-      }
-      const ankleGuess = soleTarget.clone();
-      ankleGuess.y += ankleSole[side];
-      const reachable = reachLimitedTarget(side, ankleGuess, boy);
-      reachable.y = ankleGuess.y;
-      plantFoot(side, soleTarget, foot.locked ? foot.lockedYaw : faceYaw, boy);
-    }
-
-    // Independent sole settle: each stance foot must meet ITS ground, not a shared average.
-    px.update();
-    const anchors = px.getSoleAnchors();
-    for (const side of ["L", "R"]) {
-      const foot = feet[side];
-      if (!(foot.locked || foot.phase === "stance")) continue;
-      const sole = lowestSole(anchors, side);
-      const ground = groundAt(sole.x, sole.z, supportY);
-      const gap = sole.y - ground;
-      if (Math.abs(gap) > 0.0015) {
-        const target = foot.lockedWorldPos.clone();
-        target.y = ground;
-        plantFoot(side, target, foot.lockedYaw, boy);
-      }
-    }
-    settleRootToStanceSoles(boy, boyPos);
-    // Lower the pelvis just enough that every locked ankle can reach the ankle
-    // position that puts its ball anchor on the lock. The ankle sits behind and
-    // above the ball, so the target must include that live ankle-to-ball offset.
-    const dropFor = (hip, ankle, leg) => {
-      const dx = ankle.x - hip.x, dz = ankle.z - hip.z;
-      const horiz2 = dx * dx + dz * dz;
-      const vertNeed2 = leg * leg - horiz2;
-      if (vertNeed2 <= 0) return 0.2;
-      const hipNeed = ankle.y + Math.sqrt(vertNeed2);
-      return hip.y - hipNeed;
-    };
-    for (let iter = 0; iter < 3; iter++) {
-      boy.updateMatrixWorld(true);
-      px.update();
-      const liveA = px.getSoleAnchors();
-      let drop = 0;
-      for (const side of ["L", "R"]) {
-        if (!feet[side].locked) continue;
-        bones()[`Thigh${side}`].getWorldPosition(_hip);
-        const ankle = bones()[`Foot${side}`].getWorldPosition(new THREE.Vector3());
-        const ball = liveA[`ball${side}`];
-        const lock = feet[side].lockedWorldPos;
-        const gy = groundAt(lock.x, lock.z, lastSupportY);
-        const desired = ankle.clone().add(new THREE.Vector3(lock.x - ball.x, gy - ball.y, lock.z - ball.z));
-        const leg = (lengths[side].thigh + lengths[side].shin) * 0.995;
-        drop = Math.max(drop, dropFor(_hip, desired, leg));
-      }
-      if (drop <= 0.0008) break;
-      b.Pelvis.getWorldPosition(_hip);
-      const room = Math.max(0, _hip.y - (lastSupportY + hipStandY - 0.095));
-      const stepDrop = Math.min(drop, room);
-      if (stepDrop <= 0.0005) break;
-      boy.position.y -= stepDrop;
-      boyPos.y = boy.position.y;
-      boy.updateMatrixWorld(true);
-      for (const side of ["L", "R"]) {
-        const foot = feet[side];
-        if (foot.locked || foot.phase === "stance") {
-          const target = foot.lockedWorldPos.clone();
-          target.y = groundAt(target.x, target.z, lastSupportY);
-          plantFoot(side, target, foot.lockedYaw, boy);
-        }
-      }
-    }
-    // Pelvis height changed after the swing foot was posed; re-pose it so the
-    // swing arc keeps its clearance instead of sinking with the pelvis.
-    boy.updateMatrixWorld(true);
-    for (const side of ["L", "R"]) {
-      const foot = feet[side];
-      if (foot.locked || foot.phase === "stance") continue;
-      let soleTarget;
-      if (foot.phase === "contact_confirm" && foot.plantTarget.lengthSq() > 0) {
-        soleTarget = foot.plantTarget.clone();
-        soleTarget.y = groundAt(soleTarget.x, soleTarget.z, lastSupportY);
-      } else {
-        soleTarget = swingSole(foot, boyPos, faceYaw, foot.phaseU);
-      }
-      plantFoot(side, soleTarget, faceYaw, boy);
-    }
-    b.Pelvis.getWorldPosition(_hip);
-    // The pelvis is reset to standing height at the start of every pose, so
-    // releasing a trailing foot used to snap it up by the whole reach drop.
-    // Limit how fast it may rise and re-plant both feet at the carried height.
-    if (pelvisCarryY !== null && _hip.y > pelvisCarryY + 0.006) {
-      boy.position.y -= _hip.y - (pelvisCarryY + 0.006);
-      boyPos.y = boy.position.y;
-      boy.updateMatrixWorld(true);
-      for (const side of ["L", "R"]) {
-        const foot = feet[side];
-        let soleTarget;
-        if (foot.locked || foot.phase === "stance") {
-          soleTarget = foot.lockedWorldPos.clone();
-          soleTarget.y = groundAt(soleTarget.x, soleTarget.z, lastSupportY);
-          plantFoot(side, soleTarget, foot.lockedYaw, boy);
-        } else if (foot.phase === "contact_confirm" && foot.plantTarget.lengthSq() > 0) {
-          soleTarget = foot.plantTarget.clone();
-          soleTarget.y = groundAt(soleTarget.x, soleTarget.z, lastSupportY);
-          plantFoot(side, soleTarget, faceYaw, boy);
-        } else {
-          soleTarget = swingSole(foot, boyPos, faceYaw, foot.phaseU);
-          plantFoot(side, soleTarget, faceYaw, boy);
-        }
-      }
-      b.Pelvis.getWorldPosition(_hip);
-    }
-    pelvisCarryY = _hip.y;
-    const standAfter = lastSupportY + hipStandY;
-    const deltaAfter = _hip.y - standAfter;
-    let clampDy = 0;
-    if (deltaAfter < -0.095) clampDy = -0.095 - deltaAfter;
-    else if (deltaAfter > PELVIS_RISE_MAX) clampDy = -(deltaAfter - PELVIS_RISE_MAX);
-    if (Math.abs(clampDy) > 0.0005) {
-      boy.position.y += clampDy;
-      boyPos.y = boy.position.y;
-      boy.updateMatrixWorld(true);
-      for (const side of ["L", "R"]) {
-        const foot = feet[side];
-        if (foot.locked || foot.phase === "stance") {
-          const target = foot.lockedWorldPos.clone();
-          target.y = groundAt(target.x, target.z, lastSupportY);
-          plantFoot(side, target, foot.lockedYaw, boy);
-        }
-      }
-      b.Pelvis.getWorldPosition(_hip);
-      pelvisCarryY = _hip.y;
-    }
-    boyPos.y = boy.position.y;
-    boy.updateMatrixWorld(true);
-    px.update();
-    const live = px.getSoleAnchors();
-    for (const side of ["L", "R"]) {
-      const foot = feet[side];
-      if (!foot.locked) continue;
-      const ball = live[`ball${side}`];
-      foot.stanceDriftMm = Math.hypot(ball.x - foot.lockedWorldPos.x, ball.z - foot.lockedWorldPos.z) * 1000;
-      foot.lastSole.copy(ball);
-    }
-  }
-
-  function updateFeetPhases(boyPos, faceYaw, moving) {
-    const px = proxies();
-    px?.update();
-    const anchors = px?.getSoleAnchors();
-    for (const side of ["L", "R"]) {
-      const foot = feet[side];
-      const u = moving || speed > 0.04 ? footCycleU(side) : 0;
-      let next = turnInPlace
-        ? (foot.locked ? "stance" : "swing_forward")
-        : phaseFromU(u, moving || speed > 0.04);
-      if (foot.phase === "stance" && next !== "stance" && next !== "contact_confirm" && !oppositeInContact(side)) {
-        next = "stance";
-      }
-      foot.phaseU = phaseLocalU(u, next);
-
-      // A descending foot that has reached its foothold is planted right away,
-      // so double support starts before the trailing leg runs out of reach.
-      let plantTouch = false;
-      if (next === "plant_descent" && !foot.locked && anchors && foot.plantTarget.lengthSq() > 0) {
-        const ball = anchors[`ball${side}`];
-        const ground = groundAt(ball.x, ball.z, boyPos.y);
-        const near = Math.hypot(ball.x - foot.plantTarget.x, ball.z - foot.plantTarget.z) < 0.03;
-        plantTouch = near && Math.abs(ball.y - ground) <= CONTACT_GAP_M;
-      }
-      if (plantTouch) {
-        lockFoot(foot, foot.plantTarget, faceYaw);
-        next = "stance";
-      } else if (next === "stance" || next === "contact_confirm") {
-        if (!foot.locked && anchors) {
-          const ball = anchors[`ball${side}`];
-          const ground = groundAt(ball.x, ball.z, boyPos.y);
-          const gap = Math.abs(ball.y - ground);
-          foot.contactAge += FIXED_DT;
-          if (gap <= CONTACT_GAP_M || foot.contactAge > 0.05 || next === "stance") {
-            const plant = foot.plantTarget.lengthSq() > 0 ? foot.plantTarget : ball;
-            lockFoot(foot, plant, faceYaw);
-          }
-        }
-      } else if (foot.locked) {
-        if (!oppositeInContact(side)) {
-          next = "stance";
-        } else {
-          const sole = anchors ? anchors[`ball${side}`] : foot.lockedWorldPos;
-          releaseFoot(foot, sole);
-          foot.plantTarget.copy(predictFoothold(side, boyPos, faceYaw, speed));
-        }
-      } else if (!foot.locked) {
-        foot.plantTarget.copy(predictFoothold(side, boyPos, faceYaw, Math.max(speed, 0.4)));
-      }
-
-      if (foot.locked && anchors) {
-        const ball = anchors[`ball${side}`];
-        const dx = ball.x - foot.lockedWorldPos.x;
-        const dz = ball.z - foot.lockedWorldPos.z;
-        foot.stanceDriftMm = Math.hypot(dx, dz) * 1000;
-        foot.lastSole.copy(ball);
-        const horiz = horizHipToLock(side);
-        const limit = horizReachLimit(side);
-        if (speed > 0.08 && horiz > 0.90 * limit && oppositeInContact(side) && !foot.justLocked) {
-          releaseFoot(foot, ball);
-          foot.plantTarget.copy(predictFoothold(side, boyPos, faceYaw, speed));
-          setPhase(foot, "lift");
-          liftAge[side] = 0;
-          continue;
-        }
-      }
-
-      // A foot must never stay stuck in lift if support is still under it.
-      const other = feet[side === "L" ? "R" : "L"];
-      if (!foot.locked && !other.locked) {
-        const plant = anchors ? anchors[`ball${side}`] : idlePlant(side, boyPos, faceYaw);
-        lockFoot(foot, plant, faceYaw);
-        setPhase(foot, "stance");
-        liftAge[side] = 0;
-        continue;
-      }
-      if (!foot.locked && (foot.phase === "lift" || next === "lift" || next === "swing_forward")) {
-        liftAge[side] += FIXED_DT;
-        if (liftAge[side] > 0.32) {
-          foot.plantTarget.copy(predictFoothold(side, boyPos, faceYaw, Math.max(speed, 0.35)));
-          setPhase(foot, "plant_descent");
-          lockFoot(foot, foot.plantTarget, faceYaw);
-          liftAge[side] = 0;
-          continue;
-        }
-      } else {
-        liftAge[side] = 0;
-      }
-      setPhase(foot, next);
-      foot.justLocked = false;
-    }
-  }
-
-  function bothPlanted() {
-    return feet.L.locked && feet.R.locked;
-  }
-
-  function stepTurnInPlace(boyPos, dt) {
-    const step = Math.sign(turnRemaining) * Math.min(Math.abs(turnRemaining), YAW_RATE * dt);
-    yaw += step;
-    turnRemaining -= step;
-    pivotYawAccum += Math.abs(step);
-    locoState = "Start";
-
-    const swingSide = pivotSide;
-    const plantSide = swingSide === "L" ? "R" : "L";
-    const swing = feet[swingSide];
-    const planted = feet[plantSide];
-    if (!planted.locked) {
-      lockFoot(planted, planted.lastSole.lengthSq() ? planted.lastSole : idlePlant(plantSide, boyPos, yaw), yaw);
-      setPhase(planted, "stance");
-    } else {
-      setPhase(planted, "stance");
-    }
-
-    const stepIndex = Math.floor((Math.abs(yaw - (desiredYaw - turnRemaining - step)) ) / PIVOT_STEP);
-    const u = (pivotYawAccum % PIVOT_STEP) / PIVOT_STEP;
-    const activeSwing = (Math.floor(pivotYawAccum / PIVOT_STEP) % 2 === 0) ? "L" : "R";
-    pivotSide = activeSwing;
-    const swingFoot = feet[activeSwing];
-    const stanceFoot = feet[activeSwing === "L" ? "R" : "L"];
-    if (!stanceFoot.locked) lockFoot(stanceFoot, idlePlant(stanceFoot.side, boyPos, yaw), yaw);
-    setPhase(stanceFoot, "stance");
-    swingFoot.plantTarget.copy(idlePlant(activeSwing, boyPos, yaw));
-    if (u < 0.18) {
-      if (swingFoot.locked) releaseFoot(swingFoot, swingFoot.lastSole);
-      swingFoot.phaseU = u / 0.18;
-      setPhase(swingFoot, "lift");
-    } else if (u < 0.58) {
-      if (swingFoot.locked) releaseFoot(swingFoot, swingFoot.lastSole);
-      swingFoot.phaseU = (u - 0.18) / 0.40;
-      setPhase(swingFoot, "swing_forward");
-    } else if (u < 0.84) {
-      swingFoot.phaseU = (u - 0.58) / 0.26;
-      setPhase(swingFoot, "plant_descent");
-    } else {
-      swingFoot.phaseU = (u - 0.84) / 0.16;
-      setPhase(swingFoot, "contact_confirm");
-      lockFoot(swingFoot, swingFoot.plantTarget, yaw);
-      setPhase(swingFoot, "stance");
-    }
-
-    if (Math.abs(turnRemaining) < 0.02) {
-      yaw += turnRemaining;
-      turnRemaining = 0;
-      settleIdleSoles(boyPos);
-      if (bothPlanted()) {
-        turnInPlace = false;
-        locoState = "Idle";
-        pivotYawAccum = 0;
-      }
-    }
-  }
-
-  function integrate(boyPos, dt, intent, tryMove) {
-    elapsed += dt;
-    lastIntent = intent;
-    const wantMove = Boolean(intent.wantMove);
-    const inputLen = Math.hypot(intent.mx, intent.mz);
-    if (wantMove && inputLen > 1e-4) {
-      headingX = intent.mx / inputLen;
-      headingZ = intent.mz / inputLen;
-      desiredYaw = Math.atan2(headingX, headingZ);
-      const scale = clamp(intent.speed01 ?? 1, 0.18, 1.2);
-      let cruise = MAX_SPEED;
-      if (scale < 0.55) cruise = SLOW_SPEED;
-      else if (scale > 1.02) cruise = FAST_SPEED;
-      desiredSpeed = cruise * Math.min(1, inputLen);
-      suddenStop = false;
-      turnInPlace = false;
-    } else if (!turnInPlace) {
-      desiredSpeed = 0;
-    }
-
-    const yawErr = angDelta(yaw, desiredYaw);
-    if (!turnInPlace && !wantMove && Math.abs(yawErr) > 0.08 && speed < 0.08) {
-      turnInPlace = true;
-      turnRemaining = yawErr;
-      pivotYawAccum = 0;
-      pivotSide = "L";
-      locoState = "Start";
-    }
+    // Step 3: Pelvis & CoM height (upright Mid-Stance vault + unmistakable 2x vertical bob < 35mm drop!)
+    const supportY = dualFootSupportY(boyPos);
+    const antU = inStartAnticipation ? smoothstep(0, START_ANTICIPATION_S, startTimer) : 0;
+    let bobM = 0;
+    let netDropM = 0.008;
 
     if (turnInPlace) {
-      stepTurnInPlace(boyPos, dt);
-      boyPos.y = dualFootRootY(boyPos);
-      return { moved: 0, yaw };
+      const prepDip = pivotPreparing ? smoothstep(0, 1, pivotPrepU) * 0.0035 : 0;
+      const stepDip = pivotStepping ? Math.sin(Math.PI * clamp(pivotSwingU, 0, 1)) * 0.0045 : prepDip;
+      const sL = feet.L.locked ? Math.hypot(feet.L.lockedBallPos.x - boyPos.x, feet.L.lockedBallPos.z - boyPos.z) : 0;
+      const sR = feet.R.locked ? Math.hypot(feet.R.lockedBallPos.x - boyPos.x, feet.R.lockedBallPos.z - boyPos.z) : 0;
+      const turnSpreadDrop = clamp((Math.max(sL, sR) - 0.105) * 0.35, 0, 0.0125);
+      bobM = -stepDip;
+      netDropM = clamp(0.0205 + stepDip + turnSpreadDrop, 0.0205, 0.0335);
+    } else if (inStartAnticipation) {
+      // Gentle pre-step knee dip as weight shifts onto Right support leg
+      bobM = -0.011 * antU;
+      netDropM = 0.009 + 0.011 * antU;
+    } else if (blend > 0.005) {
+      bobM = body.pelvisBobM * blend;
+      // Speed-adaptive mean walk height: guarantees zero Mid-Stance reach clamping & zero toe-off pull!
+      const fastExtraM = Math.max(0, (speed - NORMAL_SPEED) / (FAST_SPEED - NORMAL_SPEED)) * 0.0040;
+      const meanWalkLowerM = 0.009 + (0.0220 + fastExtraM - 0.009) * blend;
+      const minDropM = 0.0112 + fastExtraM * 1.15;
+      let spreadFloor = minDropM;
+      if (locoState === "Idle" || locoState === "Stop") {
+        const sL = Math.hypot(feet.L.lockedBallPos.x - boyPos.x, feet.L.lockedBallPos.z - boyPos.z);
+        const sR = Math.hypot(feet.R.lockedBallPos.x - boyPos.x, feet.R.lockedBallPos.z - boyPos.z);
+        const slopeDrop = clamp(Math.abs(feet.L.lockedBallPos.y - feet.R.lockedBallPos.y) * 0.85, 0, 0.014);
+        spreadFloor = Math.max(minDropM, 0.009 + clamp((Math.max(sL, sR) - 0.105) * 0.34, 0, 0.020) + slopeDrop);
+      }
+      netDropM = clamp(meanWalkLowerM - bobM, spreadFloor, 0.0335);
+    } else {
+      const settleU = stopSettleTimer > 0 ? clamp(1 - stopSettleTimer / STOP_SETTLE_S, 0, 1) : 1;
+      const settleDip = stopSettleTimer > 0
+        ? Math.sin(Math.PI * settleU) * (1 - settleU) * 0.0065 * stopSettleAmp
+        : 0;
+      bobM = -settleDip;
+      const spreadL = Math.hypot(feet.L.lockedBallPos.x - boyPos.x, feet.L.lockedBallPos.z - boyPos.z);
+      const spreadR = Math.hypot(feet.R.lockedBallPos.x - boyPos.x, feet.R.lockedBallPos.z - boyPos.z);
+      const extraSpreadDrop = clamp((Math.max(spreadL, spreadR) - 0.105) * 0.28, 0, 0.018);
+      const slopeExtraDrop = clamp(Math.abs(feet.L.lockedBallPos.y - feet.R.lockedBallPos.y) * 0.65, 0, 0.012);
+      netDropM = clamp(0.009 + extraSpreadDrop + slopeExtraDrop + settleDip, 0.009, 0.0330);
     }
 
-    if (wantMove && locoState === "Idle") locoState = "Start";
-    if (!wantMove && (locoState === "Walk" || locoState === "Start") && speed > 0.02) locoState = "Stop";
+    const targetPelvisY = supportY + hipStandY - netDropM;
+    b.Pelvis.getWorldPosition(_hip);
+    boy.position.y += targetPelvisY - _hip.y;
+    boyPos.y = boy.position.y;
+    boy.updateMatrixWorld(true);
 
-    const decel = suddenStop ? SUDDEN_DECEL : DECEL;
-    if (speed < desiredSpeed) speed = Math.min(desiredSpeed, speed + ACCEL * dt);
-    else speed = Math.max(desiredSpeed, speed - decel * dt);
+    b.Pelvis.getWorldPosition(_hip);
+    pelvisBobMm = bobM * 1000;
+    pelvisShiftMm = (inStartAnticipation ? -0.024 * antU : body.pelvisShiftM * blend) * 1000;
+    pelvisDropMm = ((supportY + hipStandY) - _hip.y) * 1000;
 
-    if (wantMove) {
-      yaw = angLerp(yaw, desiredYaw, Math.min(1, dt * YAW_RATE));
-    }
+    // Step 4: Apply 9-part Upper Body & Pelvis FK Pose (+ wrists)
+    applyWholeBodyFK(body, faceYaw, blend);
+    boy.updateMatrixWorld(true);
 
-    let moved = 0;
-    if (speed > 0.001) {
-      const nx = boyPos.x + Math.sin(yaw) * speed * dt;
-      const nz = boyPos.z + Math.cos(yaw) * speed * dt;
-      const beforeX = boyPos.x;
-      const beforeZ = boyPos.z;
-      const dx = nx - boyPos.x;
-      const dz = nz - boyPos.z;
-      let hold = false;
-      for (const side of ["L", "R"]) {
-        if (!feet[side].locked || oppositeInContact(side)) continue;
-        const hip = bones()?.[`Thigh${side}`];
-        if (!hip) continue;
-        hip.getWorldPosition(_hip);
-        const nextHoriz = Math.hypot(_hip.x + dx - feet[side].lockedWorldPos.x, _hip.z + dz - feet[side].lockedWorldPos.z);
-        if (nextHoriz > horizReachLimit(side)) hold = true;
-      }
-      if (hold) {
-        gaitDistance += Math.hypot(dx, dz);
-        updateStride(speed);
-        boyPos.y = dualFootRootY(boyPos);
-        return { moved: 0, yaw };
-      }
-      const ok = tryMove ? tryMove(nx, nz, dt) : true;
-      if (!ok && !tryMove) {
-        boyPos.x = nx;
-        boyPos.z = nz;
-      }
-      moved = Math.hypot(boyPos.x - beforeX, boyPos.z - beforeZ);
-      distance += moved;
-      gaitDistance += moved;
-      updateStride(speed);
-    }
+    // Step 5: Single-Pass 3-Rocker Leg IK for L and R
+    for (const side of ["L", "R"]) {
+      const foot = feet[side];
+      const leg = legs[side];
 
-    if (locoState === "Start" && speed > 0.22) locoState = "Walk";
-    if (locoState === "Stop" && speed <= 0.03) {
-      speed = 0;
-      if (bothPlanted()) {
-        locoState = "Idle";
-        settleIdleSoles(boyPos);
+      if (turnInPlace && !foot.locked) {
+        const u = clamp(pivotSwingU, 0, 1);
+        const ease = u * u * (3 - 2 * u);
+        _sole.lerpVectors(foot.swingFrom, foot.plantTarget, ease);
+        _sole.y = groundAt(_sole.x, _sole.z, supportY) + Math.sin(Math.PI * u) * 0.045;
+        foot.footPitchDeg = 0;
+        solveFootSinglePass(side, _sole, faceYaw, 0, "ball", false);
+        continue;
       }
-    }
-    if (locoState === "Idle") {
-      speed = 0;
-      for (const side of ["L", "R"]) {
-        const foot = feet[side];
-        if (!foot.locked) {
-          lockFoot(foot, idlePlant(side, boyPos, yaw), yaw);
-        } else {
-          foot.lockedYaw = angLerp(foot.lockedYaw, yaw, 0.2);
+
+      if (foot.locked) {
+        let pivotKey = "ball";
+        let lockPos = foot.lockedBallPos;
+        if (locoState !== "Idle" && !inStartAnticipation && !turnInPlace) {
+          if (foot.lockedPivotKey === "heel" && !foot.ballCaptured) {
+            pivotKey = "heel";
+            lockPos = foot.lockedHeelPos;
+          } else if (foot.lockedPivotKey === "toe" && foot.toeCaptured) {
+            pivotKey = "toe";
+            lockPos = foot.lockedToePos;
+          }
         }
-        setPhase(foot, "stance");
+        const target = lockPos.clone();
+        target.y = groundAt(target.x, target.z, supportY);
+
+        const pitchDeg = (locoState === "Idle" || inStartAnticipation || turnInPlace) ? 0 : leg.footPitchDeg * blend;
+        foot.footPitchDeg = pitchDeg;
+        solveFootSinglePass(side, target, foot.lockedYaw, degToRad(pitchDeg), pivotKey, true);
+      } else {
+        const u = clamp(leg.swingU, 0, 1);
+        const uAdv = Math.pow(u, 0.84);
+        const easeX = 0.5 - 0.5 * Math.cos(Math.PI * uAdv);
+        _sole.x = foot.swingFrom.x + (foot.plantTarget.x - foot.swingFrom.x) * easeX;
+        _sole.z = foot.swingFrom.z + (foot.plantTarget.z - foot.swingFrom.z) * easeX;
+
+        const pitchDeg = leg.footPitchDeg * blend;
+        const pitchRad = degToRad(pitchDeg);
+        const gY = groundAt(_sole.x, _sole.z, supportY);
+        // Toe-aware heel clearance: when plantarflexed right after toe-off, keep heel high enough
+        // so the toe lifts cleanly upward from the grid with ZERO 4.5mm floor skimming!
+        const toeDropBelowHeel = Math.max(0, -Math.sin(pitchRad)) * 0.165;
+        const toeLiftCurve = Math.sin(Math.PI * Math.pow(u, 0.72)) * 0.036 * Math.min(1.02, Math.max(0.55, amp));
+        const toeClearHeel = Math.min(0.074, toeDropBelowHeel + toeLiftCurve);
+        const startLift = Math.max(0, foot.swingFrom.y - gY);
+        const startDecay = Math.pow(1 - u, 2.2);
+        _sole.y = gY + Math.max(
+          startLift * startDecay,
+          leg.clearanceM + startLift * startDecay * 0.25,
+          toeClearHeel
+        );
+
+        foot.footPitchDeg = pitchDeg;
+        solveFootSinglePass(side, _sole, faceYaw, pitchRad, "heel", false);
       }
     }
 
-    boyPos.y = dualFootRootY(boyPos);
-    return { moved, yaw };
+    // Step 6: Update proxies & measure bone stretch
+    px.update();
+    if (bindLens) {
+      const nowLens = measureLengths(b);
+      for (const key of Object.keys(bindLens)) {
+        const stretchMm = Math.abs((nowLens[key] - bindLens[key]) * 1000);
+        if (stretchMm > maxBoneStretchMm) maxBoneStretchMm = stretchMm;
+      }
+    }
   }
 
   function recordTelemetry(boyPos) {
     const px = proxies();
-    const cw = world();
-    if (!px || !cw) return;
-    px.update();
+    const w = world();
+    if (!px || !w) return;
     const anchors = px.getSoleAnchors();
-    const soles = [];
-    for (const key of ["heelL", "ballL", "toeL", "heelR", "ballR", "toeR"]) {
-      const p = anchors[key];
-      const surfaceY = groundAt(p.x, p.z, p.y);
-      const gapMm = (p.y - surfaceY) * 1000;
-      soles.push({
-        anchor: key,
-        gapMm,
-        state: gapMm > 8 ? "floating" : gapMm < -8 ? "penetrating" : "contact",
-        surfaceId: "island_terrain",
-      });
-    }
-    const stretch = currentStretchMm();
-    const row = {
-      t: elapsed,
+    const soles = w.querySoleContacts(anchors);
+    telemetry.push({
+      t: +elapsed.toFixed(3),
       state: locoState,
-      speed,
-      distance,
-      gait: gaitPhase01(),
-      yaw,
-      stretchMm: stretch,
+      speed: +speed.toFixed(3),
+      gait: +gaitPhase.toFixed(3),
+      stepLength: +stepLength.toFixed(4),
+      cycleLength: +cycleLength.toFixed(4),
+      x: +boyPos.x.toFixed(4),
+      y: +boyPos.y.toFixed(4),
+      z: +boyPos.z.toFixed(4),
+      yaw: +yaw.toFixed(4),
+      pelvisBobMm: +pelvisBobMm.toFixed(2),
+      pelvisShiftMm: +pelvisShiftMm.toFixed(2),
+      pelvisDropMm: +pelvisDropMm.toFixed(2),
       L: {
         phase: feet.L.phase,
+        phase01: +feet.L.phase01.toFixed(3),
+        pivot: feet.L.pivot,
         locked: feet.L.locked,
-        driftMm: feet.L.stanceDriftMm,
-        lock: feet.L.lockedWorldPos.toArray(),
+        driftMm: +feet.L.stanceDriftMm.toFixed(2),
+        pitchDeg: +feet.L.footPitchDeg.toFixed(1),
       },
       R: {
         phase: feet.R.phase,
+        phase01: +feet.R.phase01.toFixed(3),
+        pivot: feet.R.pivot,
         locked: feet.R.locked,
-        driftMm: feet.R.stanceDriftMm,
-        lock: feet.R.lockedWorldPos.toArray(),
+        driftMm: +feet.R.stanceDriftMm.toFixed(2),
+        pitchDeg: +feet.R.footPitchDeg.toFixed(1),
       },
       soles: soles.map((s) => ({
         anchor: s.anchor,
-        gapMm: s.gapMm,
-        state: s.state,
+        gapMm: s.signedGapMm == null ? null : +s.signedGapMm.toFixed(2),
         surfaceId: s.surfaceId,
       })),
-    };
-    telemetry.push(row);
+    });
     if (telemetry.length > TELEMETRY_CAP) telemetry.shift();
   }
 
-  function summarize(samples = telemetry) {
-    const stanceDrift = { L: [], R: [] };
-    const idleGaps = { L: [], R: [] };
-    const walkGaps = { L: [], R: [] };
-    const phases = { L: {}, R: {} };
-    for (const p of PHASES) {
-      phases.L[p] = 0;
-      phases.R[p] = 0;
-    }
-    let maxStretch = 0;
-    for (const row of samples) {
-      maxStretch = Math.max(maxStretch, row.stretchMm || 0);
-      for (const side of ["L", "R"]) {
-        phases[side][row[side].phase] = (phases[side][row[side].phase] || 0) + 1;
-        if (row[side].locked) stanceDrift[side].push(row[side].driftMm || 0);
-      }
-      const idle = row.state === "Idle";
-      for (const s of row.soles || []) {
-        const side = s.anchor.endsWith("L") ? "L" : "R";
-        const gap = Math.abs(s.gapMm ?? 99);
-        if (idle) idleGaps[side].push(gap);
-        else walkGaps[side].push(s.gapMm ?? 0);
+  function summarize() {
+    const samples = telemetry;
+    const driftL = samples.filter((s) => s.L.locked).map((s) => s.L.driftMm);
+    const driftR = samples.filter((s) => s.R.locked).map((s) => s.R.driftMm);
+    const idleSamples = samples.filter((s) => s.state === "Idle");
+    const idleGapL = [];
+    const idleGapR = [];
+    for (const s of idleSamples) {
+      for (const a of s.soles || []) {
+        if (a.gapMm == null) continue;
+        if (a.anchor.endsWith("L")) idleGapL.push(Math.abs(a.gapMm));
+        else idleGapR.push(Math.abs(a.gapMm));
       }
     }
-    const pack = (arr) => ({
-      n: arr.length,
-      mean: mean(arr),
-      p95: percentile(arr, 0.95),
-      max: arr.length ? Math.max(...arr) : 0,
-    });
+    const pitchL = samples.map((s) => s.L.pitchDeg);
+    const pitchR = samples.map((s) => s.R.pitchDeg);
+    const bobVals = samples.map((s) => s.pelvisBobMm);
+    const shiftVals = samples.map((s) => s.pelvisShiftMm);
+    const dropVals = samples.map((s) => s.pelvisDropMm);
+
     return {
-      samples: samples.length,
-      maxBoneStretchMm: maxStretch,
-      stanceDriftMm: { L: pack(stanceDrift.L), R: pack(stanceDrift.R) },
-      idleSoleAbsGapMm: { L: pack(idleGaps.L), R: pack(idleGaps.R) },
-      walkSoleGapMm: { L: pack(walkGaps.L.map(Math.abs)), R: pack(walkGaps.R.map(Math.abs)) },
-      phaseCounts: phases,
+      frames: samples.length,
+      distanceM: +distance.toFixed(3),
+      maxBoneStretchMm: +maxBoneStretchMm.toFixed(5),
+      driftL: { mean: +mean(driftL).toFixed(2), p95: +percentile(driftL, 0.95).toFixed(2), max: driftL.length ? +Math.max(...driftL).toFixed(2) : 0 },
+      driftR: { mean: +mean(driftR).toFixed(2), p95: +percentile(driftR, 0.95).toFixed(2), max: driftR.length ? +Math.max(...driftR).toFixed(2) : 0 },
+      idleSoleGapL: { mean: +mean(idleGapL).toFixed(2), p95: +percentile(idleGapL, 0.95).toFixed(2) },
+      idleSoleGapR: { mean: +mean(idleGapR).toFixed(2), p95: +percentile(idleGapR, 0.95).toFixed(2) },
+      footPitchDegRangeL: pitchL.length ? [+Math.min(...pitchL).toFixed(1), +Math.max(...pitchL).toFixed(1)] : [0, 0],
+      footPitchDegRangeR: pitchR.length ? [+Math.min(...pitchR).toFixed(1), +Math.max(...pitchR).toFixed(1)] : [0, 0],
+      pelvisBobMmRange: bobVals.length ? [+Math.min(...bobVals).toFixed(1), +Math.max(...bobVals).toFixed(1)] : [0, 0],
+      pelvisShiftMmRange: shiftVals.length ? [+Math.min(...shiftVals).toFixed(1), +Math.max(...shiftVals).toFixed(1)] : [0, 0],
+      pelvisDropMmMax: dropVals.length ? +Math.max(...dropVals).toFixed(1) : 0,
       phaseLog: phaseLog.slice(-80),
       lastAnchorGapsMm: samples.length ? Object.fromEntries(
-        (samples[samples.length - 1].soles || []).map((s) => [s.anchor, s.gapMm]),
+        (samples[samples.length - 1].soles || []).map((s) => [s.anchor, s.gapMm])
       ) : {},
     };
   }
@@ -1107,27 +1322,43 @@ export function createLocomotion(ctx) {
     desiredYaw = faceYaw;
     speed = 0;
     desiredSpeed = 0;
+    walkBlend = 0;
+    startTimer = 0;
+    inStartAnticipation = false;
     locoState = "Idle";
     distance = 0;
     gaitDistance = 0;
+    gaitPhase = 0.25;
     suddenStop = false;
     turnInPlace = false;
-    plantedOnce = false;
-    pelvisCarryY = null;
-    restCaptured = false;
-    hipStandCaptured = false;
+    resumeWalkAfterTurn = false;
+    reversingBrake = false;
+    pivotStepping = false;
+    pivotPreparing = false;
+    pivotPrepU = 0;
+    turnLeadDir = 0;
+    stopSettleTimer = 0;
+    stopSettleAmp = 0;
+    stopSettleArmL = 0;
+    stopSettleArmR = 0;
+    lastArmLSwing = 0;
+    lastArmRSwing = 0;
     pivotYawAccum = 0;
     pivotSide = "L";
-    liftAge = { L: 0, R: 0 };
+    pivotSwingU = 0;
     telemetry.length = 0;
     phaseLog.length = 0;
     maxBoneStretchMm = 0;
-    captureRest();
+    if (!restCaptured) captureRest();
+    else resetSkeletonToRest();
     if (boyPos) {
       for (const side of ["L", "R"]) {
-        const plant = idlePlant(side, boyPos, faceYaw);
-        lockFoot(feet[side], plant, faceYaw);
-        setPhase(feet[side], "stance");
+        const plant = idlePlant(side, boyPos, faceYaw, "ball");
+        lockFoot(feet[side], plant, faceYaw, "ball");
+        feet[side].phase01 = 0.25;
+        feet[side].pivot = "full";
+        feet[side].footPitchDeg = 0;
+        setPhase(feet[side], "mid_stance");
       }
     }
   }
@@ -1144,30 +1375,54 @@ export function createLocomotion(ctx) {
       desiredYaw,
       distance,
       gaitDistance,
-      gait: gaitPhase01(),
+      gait: gaitPhase,
       cycleLength,
       stepLength,
       supportY: lastSupportY,
       turnInPlace,
+      pelvisBobMm,
+      pelvisShiftMm,
+      pelvisDropMm,
       feet: {
         L: {
           phase: feet.L.phase,
+          phase01: feet.L.phase01,
+          pivot: feet.L.pivot,
           locked: feet.L.locked,
           driftMm: feet.L.stanceDriftMm,
-          lockedWorldPos: feet.L.lockedWorldPos.toArray(),
+          pitchDeg: feet.L.footPitchDeg,
+          lockedWorldPos: (
+            feet.L.lockedPivotKey === "heel"
+              ? feet.L.lockedHeelPos
+              : feet.L.lockedPivotKey === "toe"
+                ? feet.L.lockedToePos
+                : feet.L.lockedBallPos
+          ).toArray(),
           lockedYaw: feet.L.lockedYaw,
         },
         R: {
           phase: feet.R.phase,
+          phase01: feet.R.phase01,
+          pivot: feet.R.pivot,
           locked: feet.R.locked,
           driftMm: feet.R.stanceDriftMm,
-          lockedWorldPos: feet.R.lockedWorldPos.toArray(),
+          pitchDeg: feet.R.footPitchDeg,
+          lockedWorldPos: (
+            feet.R.lockedPivotKey === "heel"
+              ? feet.R.lockedHeelPos
+              : feet.R.lockedPivotKey === "toe"
+                ? feet.R.lockedToePos
+                : feet.R.lockedBallPos
+          ).toArray(),
           lockedYaw: feet.R.lockedYaw,
         },
       },
     }),
     getTelemetry: () => telemetry.slice(),
     getSummary: () => summarize(),
+    setPerfEnabled: (on) => { _locoPerf.enabled = Boolean(on); },
+    resetPerf: () => { _locoPerf.ikMs = 0; _locoPerf.boneMatrixMs = 0; _locoPerf.gaitMs = 0; },
+    getPerf: () => ({ ..._locoPerf }),
     clearTelemetry: () => {
       telemetry.length = 0;
       phaseLog.length = 0;
@@ -1179,30 +1434,25 @@ export function createLocomotion(ctx) {
       locoState = speed > 0.03 ? "Stop" : locoState;
     },
     requestTurnInPlace(deltaYaw) {
-      turnInPlace = true;
-      turnRemaining = deltaYaw;
+      const boy = getBoy();
+      const pos = boy ? boy.position : new THREE.Vector3();
       desiredYaw = yaw + deltaYaw;
       desiredSpeed = 0;
-      pivotYawAccum = 0;
-      pivotSide = "L";
-      locoState = "Start";
+      beginPivotTurn(pos, deltaYaw, false);
     },
-    /**
-     * Advance locomotion at a fixed 1/60 s. `intent` is world-space move.
-     */
     step(boyPos, dt, intent, tryMove) {
       captureRest();
       const result = integrate(boyPos, dt, intent, tryMove);
-      if (!turnInPlace) updateFeetPhases(boyPos, yaw, intent.wantMove || speed > 0.04);
+      if (!turnInPlace) updateFeetPhases(boyPos, yaw);
       return result;
     },
     applyPose(boyPos, faceYaw) {
       captureRest();
-      applyIkPose(boyPos, faceYaw ?? yaw);
+      applyPoseInternal(boyPos, faceYaw ?? yaw);
       recordTelemetry(boyPos);
     },
     replantAfterPush(boyPos) {
-      applyIkPose(boyPos, yaw);
+      applyPoseInternal(boyPos, yaw);
     },
     debugPlantReport() {
       const b = bones();
@@ -1211,36 +1461,25 @@ export function createLocomotion(ctx) {
       if (!b?.FootL || !px) return null;
       px.update();
       const anchors = px.getSoleAnchors();
-      const report = { boy: boy.position.toArray(), feet: {} };
-      const b0 = b;
+      const report = { boy: boy.position.toArray(), gaitPhase, locoState, speed, feet: {} };
       for (const side of ["L", "R"]) {
         const ankle = new THREE.Vector3();
         const hip = new THREE.Vector3();
         b[`Foot${side}`].getWorldPosition(ankle);
         b[`Thigh${side}`].getWorldPosition(hip);
-        const _e = (bn) => bn.rotation.toArray().slice(0,3).map((v) => +(v*180/Math.PI).toFixed(1));
         report.feet[side] = {
-          thighEuler: _e(b[`Thigh${side}`]), shinEuler: _e(b[`Shin${side}`]), footEuler: _e(b[`Foot${side}`]),
-          knee: b[`Shin${side}`].getWorldPosition(new THREE.Vector3()).toArray(),
           hip: hip.toArray(),
           ankle: ankle.toArray(),
+          heel: anchors[`heel${side}`].toArray(),
           ball: anchors[`ball${side}`].toArray(),
-          lock: feet[side].lockedWorldPos.toArray(),
+          toe: anchors[`toe${side}`].toArray(),
           locked: feet[side].locked,
+          pivot: feet[side].pivot,
           phase: feet[side].phase,
-          hipToLock: hip.distanceTo(feet[side].lockedWorldPos),
-          maxReach: lengths[side].thigh + lengths[side].shin,
+          pitchDeg: feet[side].footPitchDeg,
         };
       }
-      report.ankleSole = { ...ankleSole };
-      report.lens = lengths;
-      for (const sd of ["L","R"]) { const a = new THREE.Vector3(); b0[`Foot${sd}`].getWorldPosition(a); report.feet[sd].hipAnkle = report.feet[sd].hip ? new THREE.Vector3().fromArray(report.feet[sd].hip).distanceTo(a) : null; }
-      report.hipStandY = hipStandY;
-      report.horiz = { L: [horizHipToLock("L"), horizReachLimit("L")], R: [horizHipToLock("R"), horizReachLimit("R")] };
-      report.speed = speed;
       return report;
     },
-    isIdleSettled: () => locoState === "Idle" && speed < 0.02 && bothPlanted(),
-    ownsPose: () => true,
   };
 }
