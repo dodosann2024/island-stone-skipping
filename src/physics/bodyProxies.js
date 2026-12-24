@@ -301,8 +301,19 @@ export function createBodyProxies(boyScene, worldScene) {
     for (const v of verts) minY = Math.min(minY, v.y);
     const sole = verts.filter((v) => v.y <= minY + 0.01);
     const pool = sole.length ? sole : verts;
-    const heelW = pool.reduce((a, b) => (a.z < b.z ? a : b)).clone();
-    const toeW = pool.reduce((a, b) => (a.z > b.z ? a : b)).clone();
+    // The rearmost / foremost vertices of the 10 mm sole band sit on the rounded
+    // heel and toe edges, ~9-10 mm above the sole bottom. Use the lowest vertex
+    // inside the rear and front regions so the anchors lie on the contact plane.
+    const zLo = Math.min(...pool.map((v) => v.z));
+    const zHi = Math.max(...pool.map((v) => v.z));
+    const span = Math.max(1e-4, zHi - zLo);
+    const lowest = (list) => list.reduce((a, b) => (b.y < a.y - 1e-6 || (Math.abs(b.y - a.y) <= 1e-6 && b.z < a.z) ? b : a));
+    const rear = pool.filter((v) => v.z <= zLo + span * 0.25);
+    const front = pool.filter((v) => v.z >= zHi - span * 0.22);
+    const heelW = lowest(rear.length ? rear : pool).clone();
+    const toeW = front.length
+      ? front.reduce((a, b) => (b.y < a.y - 1e-6 || (Math.abs(b.y - a.y) <= 1e-6 && b.z > a.z) ? b : a)).clone()
+      : pool.reduce((a, b) => (a.z > b.z ? a : b)).clone();
     const ballZ = heelW.z + (toeW.z - heelW.z) * 0.68;
     const ballW = pool.reduce((best, v) => (Math.abs(v.z - ballZ) < Math.abs(best.z - ballZ) ? v : best)).clone();
     const toLocal = (p) => bone.worldToLocal(p.clone());
@@ -319,12 +330,19 @@ export function createBodyProxies(boyScene, worldScene) {
     R: fitSoleAnchors("FootR", "R"),
   };
   function soleNormalLocal(side) {
-    const heel = soleLocal[side].heel;
-    const ball = soleLocal[side].ball;
-    const toe = soleLocal[side].toe;
-    return new THREE.Vector3().crossVectors(ball.clone().sub(heel), toe.clone().sub(heel)).normalize();
+    // Compute true upward sole normal from the bind-pose world +Y axis transformed
+    // into Foot.L/R local space. Avoids degenerate cross-products of near-collinear
+    // heel/ball/toe anchors (which previously flipped FootR normal to -Y).
+    const bone = bones[`Foot${side}`];
+    const qWorld = new THREE.Quaternion();
+    bone.getWorldQuaternion(qWorld);
+    return new THREE.Vector3(0, 1, 0).applyQuaternion(qWorld.invert()).normalize();
   }
   const soleBindNormal = { L: soleNormalLocal("L"), R: soleNormalLocal("R") };
+  const bindSoleWorld = {
+    L: soleBindNormal.L.clone().transformDirection(bones.FootL.matrixWorld).normalize(),
+    R: soleBindNormal.R.clone().transformDirection(bones.FootR.matrixWorld).normalize(),
+  };
 
   restoreBones(bones, snap);
   boyScene.updateMatrixWorld(true);
@@ -504,6 +522,13 @@ export function createBodyProxies(boyScene, worldScene) {
     return out;
   }
 
+  function getBindSoleNormals() {
+    return {
+      L: bindSoleWorld.L.clone(),
+      R: bindSoleWorld.R.clone(),
+    };
+  }
+
   function getSnapshot() {
     const parts = {};
     for (const id of PROXY_IDS) {
@@ -582,6 +607,7 @@ export function createBodyProxies(boyScene, worldScene) {
     measureSkinnedBottoms,
     getSoleAnchors,
     getSoleNormals,
+    getBindSoleNormals,
     soleCalibration: {
       note: "Virtual heel/ball/toe anchors fitted to sole vertices. Not toe bones.",
       L: {
