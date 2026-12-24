@@ -138,43 +138,73 @@ export function createContactWorld(ctx) {
     return roots;
   }
 
+  const terrainCache = new Map();
+  const TERRAIN_CACHE_MAX = 16384;
+
   function classifyTerrainHit(hit, x, z) {
     const ny = hit.normal.y;
     const onPier = Boolean(modularIsland?.pier) && hit.y > 0.28 && Math.abs(x) < 1.7 && z > 8.2;
     if (onPier) return { surfaceId: "pier", feature: "deck" };
     if (ny < 0.48) return { surfaceId: "stairs", feature: "riser" };
-    const neighbor = raycastY(terrainRoots(), x, z + 0.14, Math.max(hit.y + 1.8, 14), null);
-    const rise = neighbor ? Math.abs(neighbor.y - hit.y) : 0;
-    if (hit.y > 0.85 && (rise > 0.07 || ny < 0.92)) return { surfaceId: "stairs", feature: "tread" };
+    if (hit.y > 0.85) {
+      const neighbor = raycastY(terrainRoots(), x, z + 0.14, Math.max(hit.y + 1.8, 14), null);
+      const rise = neighbor ? Math.abs(neighbor.y - hit.y) : 0;
+      if (rise > 0.07 || ny < 0.92) return { surfaceId: "stairs", feature: "tread" };
+    }
     return { surfaceId: "island_terrain", feature: "ground" };
   }
 
   function sampleTerrainMesh(x, z, refY = 14) {
-    const hit = raycastY(terrainRoots(), x, z, Math.max(refY, 14), null);
+    const castY = Math.max(refY, 14);
+    const key = castY === 14 ? `${Math.round(x * 1000)},${Math.round(z * 1000)}` : null;
+    if (key && terrainCache.has(key)) {
+      const c = terrainCache.get(key);
+      return c ? { ...c, normal: c.normal.clone() } : null;
+    }
+    let hit = raycastY(terrainRoots(), x, z, castY, null);
+    // A shoe sole spans narrow plank seams/grooves on the wooden pier instead of dipping into them.
+    if (modularIsland?.pier && Math.abs(x) < 1.45 && z > 8.2 && z < 15.8) {
+      const offsets = [[0, 0.04], [0, -0.04]];
+      if (!hit || hit.y < 0.35) offsets.push([0.04, 0], [-0.04, 0], [0, 0.07], [0, -0.07]);
+      for (const [ox, oz] of offsets) {
+        const probe = raycastY(terrainRoots(), x + ox, z + oz, castY, null);
+        if (probe && probe.y > 0.35 && (!hit || probe.y > hit.y)) hit = probe;
+      }
+    }
+    let out;
     if (!hit) {
       // Heightmap is a last-resort fallback only when the mesh ray misses.
       const y = walkMap?.sample(x, z);
-      if (y == null || y < -1.4) return null;
-      return {
-        y,
-        normal: new THREE.Vector3(0, 1, 0),
+      if (y == null || y < -1.4) {
+        out = null;
+      } else {
+        out = {
+          y,
+          normal: new THREE.Vector3(0, 1, 0),
+          stiffness: 1,
+          surfaceId: "island_terrain",
+          feature: "heightmap_fallback",
+          kind: "static_rigid",
+          source: "walkmap",
+        };
+      }
+    } else {
+      const cls = classifyTerrainHit(hit, x, z);
+      out = {
+        y: hit.y,
+        normal: hit.normal,
         stiffness: 1,
-        surfaceId: "island_terrain",
-        feature: "heightmap_fallback",
+        surfaceId: cls.surfaceId,
+        feature: cls.feature,
         kind: "static_rigid",
-        source: "walkmap",
+        source: "mesh",
       };
     }
-    const cls = classifyTerrainHit(hit, x, z);
-    return {
-      y: hit.y,
-      normal: hit.normal,
-      stiffness: 1,
-      surfaceId: cls.surfaceId,
-      feature: cls.feature,
-      kind: "static_rigid",
-      source: "mesh",
-    };
+    if (key) {
+      if (terrainCache.size >= TERRAIN_CACHE_MAX) terrainCache.clear();
+      terrainCache.set(key, out);
+    }
+    return out ? { ...out, normal: out.normal.clone() } : null;
   }
 
   // --- static rigid ---

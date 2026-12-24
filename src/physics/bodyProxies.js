@@ -301,8 +301,19 @@ export function createBodyProxies(boyScene, worldScene) {
     for (const v of verts) minY = Math.min(minY, v.y);
     const sole = verts.filter((v) => v.y <= minY + 0.01);
     const pool = sole.length ? sole : verts;
-    const heelW = pool.reduce((a, b) => (a.z < b.z ? a : b)).clone();
-    const toeW = pool.reduce((a, b) => (a.z > b.z ? a : b)).clone();
+    // The rearmost / foremost vertices of the 10 mm sole band sit on the rounded
+    // heel and toe edges, ~9-10 mm above the sole bottom. Use the lowest vertex
+    // inside the rear and front regions so the anchors lie on the contact plane.
+    const zLo = Math.min(...pool.map((v) => v.z));
+    const zHi = Math.max(...pool.map((v) => v.z));
+    const span = Math.max(1e-4, zHi - zLo);
+    const lowest = (list) => list.reduce((a, b) => (b.y < a.y - 1e-6 || (Math.abs(b.y - a.y) <= 1e-6 && b.z < a.z) ? b : a));
+    const rear = pool.filter((v) => v.z <= zLo + span * 0.25);
+    const front = pool.filter((v) => v.z >= zHi - span * 0.22);
+    const heelW = lowest(rear.length ? rear : pool).clone();
+    const toeW = front.length
+      ? front.reduce((a, b) => (b.y < a.y - 1e-6 || (Math.abs(b.y - a.y) <= 1e-6 && b.z > a.z) ? b : a)).clone()
+      : pool.reduce((a, b) => (a.z > b.z ? a : b)).clone();
     const ballZ = heelW.z + (toeW.z - heelW.z) * 0.68;
     const ballW = pool.reduce((best, v) => (Math.abs(v.z - ballZ) < Math.abs(best.z - ballZ) ? v : best)).clone();
     const toLocal = (p) => bone.worldToLocal(p.clone());

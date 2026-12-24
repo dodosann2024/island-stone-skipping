@@ -28,7 +28,7 @@ const SWING_END = 0.86;
 const PLANT_END = 0.96;
 const CONTACT_GAP_M = 0.005;
 const PLANT_AHEAD = 0.078;
-const SAFE_HORIZ = 0.100;
+const SAFE_HORIZ = 0.140;
 const PELVIS_DROP_MAX = 0.018;
 const PELVIS_RISE_MAX = 0.005;
 const TELEMETRY_CAP = 8000;
@@ -128,6 +128,7 @@ export function createLocomotion(ctx) {
   let turnRemaining = 0;
   let plantedOnce = false;
   let lastSupportY = 0;
+  let pelvisCarryY = null;
   let accum = 0;
   let elapsed = 0;
   let lastIntent = { mx: 0, mz: 0, speed01: 1, wantMove: false };
@@ -298,7 +299,11 @@ export function createLocomotion(ctx) {
     const b = bones();
     b[`Thigh${side}`].getWorldPosition(_hip);
     const ankleY = feet[side].lockedWorldPos.y + ankleSole[side];
-    const vert = Math.max(0.04, _hip.y - ankleY);
+    // The pose may lower the pelvis by up to 0.06 m to keep a locked foot
+    // planted, so the reachable horizontal span is the one at that lower pelvis,
+    // not at the current (possibly upright) hip height.
+    const lowHipY = Math.min(_hip.y, lastSupportY + hipStandY - 0.095);
+    const vert = Math.max(0.04, lowHipY - ankleY);
     const leg = lengths[side].thigh + lengths[side].shin;
     const reach = Math.sqrt(Math.max(0.0004, leg * leg - vert * vert));
     return Math.min(SAFE_HORIZ, reach);
@@ -405,12 +410,19 @@ export function createLocomotion(ctx) {
   function swingSole(foot, boyPos, faceYaw, u) {
     const from = foot.swingFrom;
     const to = foot.plantTarget;
-    const t = clamp(u, 0, 1);
+    // u is local to the current swing sub-phase and restarts at 0 on each
+    // transition, so map it onto one continuous 0..1 swing progress.
+    const lu = clamp(u, 0, 1);
+    const t = foot.phase === "lift" ? 0.28 * lu
+      : foot.phase === "swing_forward" ? 0.28 + 0.42 * lu
+      : foot.phase === "plant_descent" ? 0.70 + 0.24 * lu
+      : 0.94 + 0.06 * lu;
     const ease = t * t * (3 - 2 * t);
     _sole.lerpVectors(from, to, ease);
-    const lift = foot.phase === "lift" ? 0.028 + 0.02 * t
-      : foot.phase === "swing_forward" ? 0.055
-      : 0.055 * (1 - t) + 0.006;
+    const lift = t < 0.28 ? 0.012 + 0.043 * (t / 0.28)
+      : t < 0.62 ? 0.055
+      : t < 0.86 ? 0.055 * (1 - (t - 0.62) / 0.24)
+      : 0;
     const ground = groundAt(_sole.x, _sole.z, boyPos.y);
     _sole.y = ground + lift;
     return _sole.clone();
@@ -451,7 +463,9 @@ export function createLocomotion(ctx) {
       const ground = groundAt(sole.x, sole.z, soleTarget.y);
       const errX = soleTarget.x - ball.x;
       const errZ = soleTarget.z - ball.z;
-      const errY = ground - sole.y;
+      // Swing targets sit above the ground; stance/contact targets always seat on their local ground.
+      const onGround = feet[side].locked || feet[side].phase === "stance" || feet[side].phase === "contact_confirm";
+      const errY = (onGround ? ground : Math.max(ground, soleTarget.y)) - sole.y;
       b[`Foot${side}`].getWorldPosition(_v);
       ankle = _v.clone();
       ankle.x += errX;
@@ -460,18 +474,24 @@ export function createLocomotion(ctx) {
       if (Math.hypot(errX, errZ) < 0.0012 && Math.abs(errY) < 0.0012) break;
     }
     solveLegIk(b, side, ankle, faceYaw, lengthsSide);
-    alignFootToGround(b, side, faceYaw, px, 0, bindN, groundAt);
+    alignFootToGround(b, side, faceYaw, px, 0, bindN, groundAt, true);
     px.update();
     const anchors = px.getSoleAnchors();
+    const ball = anchors[`ball${side}`];
     const sole = lowestSole(anchors, side);
     const ground = groundAt(sole.x, sole.z, soleTarget.y);
-    const errY = ground - sole.y;
-    if (Math.abs(errY) > 0.001) {
+    const onGround = feet[side].locked || feet[side].phase === "stance" || feet[side].phase === "contact_confirm";
+    const errX = soleTarget.x - ball.x;
+    const errZ = soleTarget.z - ball.z;
+    const errY = (onGround ? ground : Math.max(ground, soleTarget.y)) - sole.y;
+    if (Math.abs(errY) > 0.001 || Math.hypot(errX, errZ) > 0.0015) {
       b[`Foot${side}`].getWorldPosition(_v);
       ankle = _v.clone();
+      ankle.x += errX;
+      ankle.z += errZ;
       ankle.y += errY;
       solveLegIk(b, side, ankle, faceYaw, lengthsSide);
-      alignFootToGround(b, side, faceYaw, px, 0, bindN, groundAt);
+      alignFootToGround(b, side, faceYaw, px, 0, bindN, groundAt, true);
       px.update();
     }
   }
@@ -525,13 +545,12 @@ export function createLocomotion(ctx) {
       else if (minGap > 0.0015) dy = -minGap;
       else break;
       boy.position.y += dy;
-      boy.position.y += 0;
       // Keep the root near standing height; pelvis clamp happens after this settle.
       boyPos.y = boy.position.y;
       boy.updateMatrixWorld(true);
       for (const side of ["L", "R"]) {
         const foot = feet[side];
-        if (!(foot.locked || foot.phase === "stance" || foot.phase === "contact_confirm")) continue;
+        if (!(foot.locked || foot.phase === "stance")) continue;
         const target = foot.lockedWorldPos.clone();
         target.y = groundAt(target.x, target.z, lastSupportY);
         plantFoot(side, target, foot.lockedYaw, boy);
@@ -578,8 +597,12 @@ export function createLocomotion(ctx) {
     for (const side of ["L", "R"]) {
       const foot = feet[side];
       let soleTarget;
-      if (foot.locked || foot.phase === "stance" || foot.phase === "contact_confirm") {
+      if (foot.locked || foot.phase === "stance") {
         soleTarget = foot.lockedWorldPos.clone();
+        soleTarget.y = groundAt(soleTarget.x, soleTarget.z, supportY);
+      } else if (foot.phase === "contact_confirm" && foot.plantTarget.lengthSq() > 0) {
+        // The incoming foot lands on its predicted foothold, not the lock it left.
+        soleTarget = foot.plantTarget.clone();
         soleTarget.y = groundAt(soleTarget.x, soleTarget.z, supportY);
       } else {
         soleTarget = swingSole(foot, boyPos, faceYaw, foot.phaseU);
@@ -607,33 +630,112 @@ export function createLocomotion(ctx) {
       }
     }
     settleRootToStanceSoles(boy, boyPos);
-    // Use the allowed 18 mm pelvis budget only when a locked ankle is out of reach.
-    boy.updateMatrixWorld(true);
-    let reachDrop = 0;
-    for (const side of ["L", "R"]) {
-      if (!feet[side].locked) continue;
-      bones()[`Thigh${side}`].getWorldPosition(_hip);
-      const ankleTarget = feet[side].lockedWorldPos.clone();
-      ankleTarget.y += ankleSole[side];
-      const need = _hip.distanceTo(ankleTarget) - (lengths[side].thigh + lengths[side].shin) * 0.985;
-      reachDrop = Math.max(reachDrop, need);
-    }
-    if (reachDrop > 0.001) {
-      boy.position.y -= Math.min(PELVIS_DROP_MAX, reachDrop);
+    // Lower the pelvis just enough that every locked ankle can reach the ankle
+    // position that puts its ball anchor on the lock. The ankle sits behind and
+    // above the ball, so the target must include that live ankle-to-ball offset.
+    const dropFor = (hip, ankle, leg) => {
+      const dx = ankle.x - hip.x, dz = ankle.z - hip.z;
+      const horiz2 = dx * dx + dz * dz;
+      const vertNeed2 = leg * leg - horiz2;
+      if (vertNeed2 <= 0) return 0.2;
+      const hipNeed = ankle.y + Math.sqrt(vertNeed2);
+      return hip.y - hipNeed;
+    };
+    for (let iter = 0; iter < 3; iter++) {
+      boy.updateMatrixWorld(true);
+      px.update();
+      const liveA = px.getSoleAnchors();
+      let drop = 0;
+      for (const side of ["L", "R"]) {
+        if (!feet[side].locked) continue;
+        bones()[`Thigh${side}`].getWorldPosition(_hip);
+        const ankle = bones()[`Foot${side}`].getWorldPosition(new THREE.Vector3());
+        const ball = liveA[`ball${side}`];
+        const lock = feet[side].lockedWorldPos;
+        const gy = groundAt(lock.x, lock.z, lastSupportY);
+        const desired = ankle.clone().add(new THREE.Vector3(lock.x - ball.x, gy - ball.y, lock.z - ball.z));
+        const leg = (lengths[side].thigh + lengths[side].shin) * 0.995;
+        drop = Math.max(drop, dropFor(_hip, desired, leg));
+      }
+      if (drop <= 0.0008) break;
+      b.Pelvis.getWorldPosition(_hip);
+      const room = Math.max(0, _hip.y - (lastSupportY + hipStandY - 0.095));
+      const stepDrop = Math.min(drop, room);
+      if (stepDrop <= 0.0005) break;
+      boy.position.y -= stepDrop;
       boyPos.y = boy.position.y;
       boy.updateMatrixWorld(true);
       for (const side of ["L", "R"]) {
-        if (!feet[side].locked) continue;
-        const target = feet[side].lockedWorldPos.clone();
-        target.y = groundAt(target.x, target.z, lastSupportY);
-        plantFoot(side, target, feet[side].lockedYaw, boy);
+        const foot = feet[side];
+        if (foot.locked || foot.phase === "stance") {
+          const target = foot.lockedWorldPos.clone();
+          target.y = groundAt(target.x, target.z, lastSupportY);
+          plantFoot(side, target, foot.lockedYaw, boy);
+        }
       }
     }
+    // Pelvis height changed after the swing foot was posed; re-pose it so the
+    // swing arc keeps its clearance instead of sinking with the pelvis.
+    boy.updateMatrixWorld(true);
+    for (const side of ["L", "R"]) {
+      const foot = feet[side];
+      if (foot.locked || foot.phase === "stance") continue;
+      let soleTarget;
+      if (foot.phase === "contact_confirm" && foot.plantTarget.lengthSq() > 0) {
+        soleTarget = foot.plantTarget.clone();
+        soleTarget.y = groundAt(soleTarget.x, soleTarget.z, lastSupportY);
+      } else {
+        soleTarget = swingSole(foot, boyPos, faceYaw, foot.phaseU);
+      }
+      plantFoot(side, soleTarget, faceYaw, boy);
+    }
     b.Pelvis.getWorldPosition(_hip);
+    // The pelvis is reset to standing height at the start of every pose, so
+    // releasing a trailing foot used to snap it up by the whole reach drop.
+    // Limit how fast it may rise and re-plant both feet at the carried height.
+    if (pelvisCarryY !== null && _hip.y > pelvisCarryY + 0.006) {
+      boy.position.y -= _hip.y - (pelvisCarryY + 0.006);
+      boyPos.y = boy.position.y;
+      boy.updateMatrixWorld(true);
+      for (const side of ["L", "R"]) {
+        const foot = feet[side];
+        let soleTarget;
+        if (foot.locked || foot.phase === "stance") {
+          soleTarget = foot.lockedWorldPos.clone();
+          soleTarget.y = groundAt(soleTarget.x, soleTarget.z, lastSupportY);
+          plantFoot(side, soleTarget, foot.lockedYaw, boy);
+        } else if (foot.phase === "contact_confirm" && foot.plantTarget.lengthSq() > 0) {
+          soleTarget = foot.plantTarget.clone();
+          soleTarget.y = groundAt(soleTarget.x, soleTarget.z, lastSupportY);
+          plantFoot(side, soleTarget, faceYaw, boy);
+        } else {
+          soleTarget = swingSole(foot, boyPos, faceYaw, foot.phaseU);
+          plantFoot(side, soleTarget, faceYaw, boy);
+        }
+      }
+      b.Pelvis.getWorldPosition(_hip);
+    }
+    pelvisCarryY = _hip.y;
     const standAfter = lastSupportY + hipStandY;
     const deltaAfter = _hip.y - standAfter;
-    if (deltaAfter < -PELVIS_DROP_MAX) boy.position.y += -PELVIS_DROP_MAX - deltaAfter;
-    if (deltaAfter > PELVIS_RISE_MAX) boy.position.y -= deltaAfter - PELVIS_RISE_MAX;
+    let clampDy = 0;
+    if (deltaAfter < -0.095) clampDy = -0.095 - deltaAfter;
+    else if (deltaAfter > PELVIS_RISE_MAX) clampDy = -(deltaAfter - PELVIS_RISE_MAX);
+    if (Math.abs(clampDy) > 0.0005) {
+      boy.position.y += clampDy;
+      boyPos.y = boy.position.y;
+      boy.updateMatrixWorld(true);
+      for (const side of ["L", "R"]) {
+        const foot = feet[side];
+        if (foot.locked || foot.phase === "stance") {
+          const target = foot.lockedWorldPos.clone();
+          target.y = groundAt(target.x, target.z, lastSupportY);
+          plantFoot(side, target, foot.lockedYaw, boy);
+        }
+      }
+      b.Pelvis.getWorldPosition(_hip);
+      pelvisCarryY = _hip.y;
+    }
     boyPos.y = boy.position.y;
     boy.updateMatrixWorld(true);
     px.update();
@@ -662,7 +764,19 @@ export function createLocomotion(ctx) {
       }
       foot.phaseU = phaseLocalU(u, next);
 
-      if (next === "stance" || next === "contact_confirm") {
+      // A descending foot that has reached its foothold is planted right away,
+      // so double support starts before the trailing leg runs out of reach.
+      let plantTouch = false;
+      if (next === "plant_descent" && !foot.locked && anchors && foot.plantTarget.lengthSq() > 0) {
+        const ball = anchors[`ball${side}`];
+        const ground = groundAt(ball.x, ball.z, boyPos.y);
+        const near = Math.hypot(ball.x - foot.plantTarget.x, ball.z - foot.plantTarget.z) < 0.03;
+        plantTouch = near && Math.abs(ball.y - ground) <= CONTACT_GAP_M;
+      }
+      if (plantTouch) {
+        lockFoot(foot, foot.plantTarget, faceYaw);
+        next = "stance";
+      } else if (next === "stance" || next === "contact_confirm") {
         if (!foot.locked && anchors) {
           const ball = anchors[`ball${side}`];
           const ground = groundAt(ball.x, ball.z, boyPos.y);
@@ -999,6 +1113,7 @@ export function createLocomotion(ctx) {
     suddenStop = false;
     turnInPlace = false;
     plantedOnce = false;
+    pelvisCarryY = null;
     restCaptured = false;
     hipStandCaptured = false;
     pivotYawAccum = 0;
@@ -1097,12 +1212,16 @@ export function createLocomotion(ctx) {
       px.update();
       const anchors = px.getSoleAnchors();
       const report = { boy: boy.position.toArray(), feet: {} };
+      const b0 = b;
       for (const side of ["L", "R"]) {
         const ankle = new THREE.Vector3();
         const hip = new THREE.Vector3();
         b[`Foot${side}`].getWorldPosition(ankle);
         b[`Thigh${side}`].getWorldPosition(hip);
+        const _e = (bn) => bn.rotation.toArray().slice(0,3).map((v) => +(v*180/Math.PI).toFixed(1));
         report.feet[side] = {
+          thighEuler: _e(b[`Thigh${side}`]), shinEuler: _e(b[`Shin${side}`]), footEuler: _e(b[`Foot${side}`]),
+          knee: b[`Shin${side}`].getWorldPosition(new THREE.Vector3()).toArray(),
           hip: hip.toArray(),
           ankle: ankle.toArray(),
           ball: anchors[`ball${side}`].toArray(),
@@ -1113,6 +1232,12 @@ export function createLocomotion(ctx) {
           maxReach: lengths[side].thigh + lengths[side].shin,
         };
       }
+      report.ankleSole = { ...ankleSole };
+      report.lens = lengths;
+      for (const sd of ["L","R"]) { const a = new THREE.Vector3(); b0[`Foot${sd}`].getWorldPosition(a); report.feet[sd].hipAnkle = report.feet[sd].hip ? new THREE.Vector3().fromArray(report.feet[sd].hip).distanceTo(a) : null; }
+      report.hipStandY = hipStandY;
+      report.horiz = { L: [horizHipToLock("L"), horizReachLimit("L")], R: [horizHipToLock("R"), horizReachLimit("R")] };
+      report.speed = speed;
       return report;
     },
     isIdleSettled: () => locoState === "Idle" && speed < 0.02 && bothPlanted(),

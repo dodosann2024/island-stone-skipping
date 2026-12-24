@@ -22,6 +22,7 @@ const _boneQ = new THREE.Quaternion();
 const _invQ = new THREE.Quaternion();
 const _deltaQ = new THREE.Quaternion();
 const _up = new THREE.Vector3(0, 1, 0);
+const _yawAxis = new THREE.Vector3(0, 1, 0);
 const _fwd = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _soleN = new THREE.Vector3();
@@ -136,6 +137,9 @@ function clampKneeLocal(thigh, shin, foot) {
 }
 
 function clampHipLocal(thigh, side) {
+  // Disabled for L1 diagnosis: local euler X is not the hip flexion axis on this rig,
+  // so this clamp moved correctly aimed knees when the pelvis was lowered.
+  return;
   // Keep hip motion on the verified flexion axis without rebuilding the quaternion.
   const x = thigh.rotation.x;
   const xMin = THREE.MathUtils.degToRad(-25);
@@ -194,7 +198,7 @@ export function solveLegIk(bones, side, ankleTarget, yaw, lengths) {
   };
 }
 
-export function alignFootToGround(bones, side, yaw, bodyProxies, pitchBias = 0, bindNormal = null, groundYAt = null) {
+export function alignFootToGround(bones, side, yaw, bodyProxies, pitchBias = 0, bindNormal = null, groundYAt = null, refineGaps = false) {
   const foot = bones[`Foot${side}`];
   if (!foot || !bodyProxies) return;
   bodyProxies.update();
@@ -204,7 +208,7 @@ export function alignFootToGround(bones, side, yaw, bodyProxies, pitchBias = 0, 
     _soleN.copy(live).normalize();
     // Match the bind-pose sole normal. Left/right windings are opposite on this rig,
     // so forcing both toward +Y flips one foot.
-    const targetN = bindNormal ? _up.copy(bindNormal).normalize() : _up.set(0, 1, 0);
+    const targetN = bindNormal ? _up.copy(bindNormal).applyAxisAngle(_yawAxis, yaw).normalize() : _up.set(0, 1, 0);
     if (!bindNormal && _soleN.y < 0) _soleN.negate();
     const alignDot = clamp(_soleN.dot(targetN), -1, 1);
     if (alignDot < 0.999) {
@@ -302,6 +306,55 @@ export function alignFootToGround(bones, side, yaw, bodyProxies, pitchBias = 0, 
     if (bestScore < toeHigh - 0.0004) {
       _q.setFromAxisAngle(_right, bestSign * mag);
       rotateBoneWorld(foot, _q);
+    }
+  }
+
+  // Pitch the planted sole to minimize the ground-gap span across heel, ball,
+  // and toe so the subsequent vertical settle seats all three anchors cleanly.
+  if (refineGaps && typeof groundYAt === "function") {
+    bodyProxies.update();
+    const keys = [`heel${side}`, `ball${side}`, `toe${side}`];
+    const a0 = bodyProxies.getSoleAnchors();
+    const g0 = keys.map((k) => groundYAt(a0[k].x, a0[k].z, a0[k].y));
+    const spanOf = (a) => {
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (let i = 0; i < 3; i++) {
+        const g = a[keys[i]].y - g0[i];
+        if (g < lo) lo = g;
+        if (g > hi) hi = g;
+      }
+      return { lo, span: hi - lo };
+    };
+    const base = spanOf(a0);
+    if (base.lo < 0.018 && base.span > 0.003) {
+      let bestSpan = base.span;
+      let bestAngle = 0;
+      _right.set(Math.cos(yaw), 0, -Math.sin(yaw));
+      const tryAngle = (ang) => {
+        _q.setFromAxisAngle(_right, ang);
+        rotateBoneWorld(foot, _q);
+        bodyProxies.update();
+        const sc = spanOf(bodyProxies.getSoleAnchors()).span;
+        _q.setFromAxisAngle(_right, -ang);
+        rotateBoneWorld(foot, _q);
+        if (sc < bestSpan - 0.0002) {
+          bestSpan = sc;
+          bestAngle = ang;
+        }
+        return sc;
+      };
+      const spPos = tryAngle(0.035);
+      const spNeg = tryAngle(-0.035);
+      const dir = spPos < spNeg ? 1 : -1;
+      for (const mag of [0.018, 0.065, 0.10, 0.14]) {
+        tryAngle(dir * mag);
+      }
+      if (bestAngle !== 0) {
+        _q.setFromAxisAngle(_right, bestAngle);
+        rotateBoneWorld(foot, _q);
+        bodyProxies.update();
+      }
     }
   }
 
