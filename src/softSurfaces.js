@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { ERGONOMIC_STANDARDS, CABIN_LAYOUT } from "./worldScaleConfig.js";
 
 const tmpV = new THREE.Vector3();
 const tmpW = new THREE.Vector3();
@@ -332,6 +333,158 @@ function shadeByDepth(geo, rest, depth, maxDepth, ao = 0.42) {
 }
 
 export function createLoungeSling(loungeRoot) {
+  if (loungeRoot?.userData?.isErgonomicLounger && loungeRoot.userData.ergonomics?.profileZY) {
+    const ergo = loungeRoot.userData.ergonomics;
+    const oldSling = loungeRoot.getObjectByName("lounger_redesigned_sling");
+    if (oldSling) oldSling.parent.remove(oldSling);
+
+    const segsX = 20;
+    const segsZ = 40;
+    const slingW = ergo.usableSlingWidthM;
+    const geo = new THREE.PlaneGeometry(slingW, 1, segsX, segsZ);
+    const pos = geo.attributes.position;
+    const rest = new Float32Array(pos.count * 3);
+    const depth = new Float32Array(pos.count);
+    const colors = new Float32Array(pos.count * 3);
+    colors.fill(1);
+    geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+
+    function evalErgonomicPoint(uNorm, v, amount, elapsed, hip, chest, calfL, calfR, out) {
+      const x = uNorm * slingW * 0.5;
+      const [z, yBase] = ergo.profileZY(v);
+      const emptySag = (1 - uNorm * uNorm) * 0.012 * Math.sin(Math.PI * v);
+      let sag = emptySag;
+      if (amount > 0.001) {
+        const span = Math.sin(Math.PI * v);
+        const across = 1 - 0.35 * uNorm * uNorm;
+        const hipBias = Math.exp(-((v - 0.56) * (v - 0.56)) / 0.055);
+        const breath = Math.sin(elapsed * 1.55) * 0.002 * amount;
+        sag += amount * (0.014 * span + 0.022 * hipBias + breath * hipBias) * across;
+        if (hip) {
+          const hipW = gauss(x - hip.x, z - hip.z, 0.16, 0.22);
+          const chestW = chest ? gauss(x - chest.x, z - chest.z, 0.18, 0.22) : 0;
+          const calfW = (calfL && calfR)
+            ? Math.max(gauss(x - calfL.x, z - calfL.z, 0.12, 0.18), gauss(x - calfR.x, z - calfR.z, 0.12, 0.18))
+            : 0;
+          sag += amount * (0.012 * hipW + 0.009 * chestW + 0.006 * calfW);
+        }
+      }
+      out.set(x, yBase + 0.012 - sag, z);
+      return sag;
+    }
+
+    for (let i = 0; i < pos.count; i++) {
+      const uNorm = ((i % (segsX + 1)) / segsX) * 2 - 1;
+      const v = Math.floor(i / (segsX + 1)) / segsZ;
+      const sag = evalErgonomicPoint(uNorm, v, 0, 0, null, null, null, null, tmpV);
+      pos.setXYZ(i, tmpV.x, tmpV.y, tmpV.z);
+      rest[i * 3] = tmpV.x;
+      rest[i * 3 + 1] = tmpV.y;
+      rest[i * 3 + 2] = tmpV.z;
+      depth[i] = sag;
+    }
+    geo.computeVertexNormals();
+
+    const mat = new THREE.MeshStandardMaterial({
+      map: stripeCanvasTexture(),
+      roughness: 0.88,
+      metalness: 0,
+      side: THREE.DoubleSide,
+      vertexColors: true,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.name = "lounge_canvas_sling";
+    mesh.userData.softSling = true;
+    mesh.userData.skipSupport = true;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    loungeRoot.add(mesh);
+
+    const probe = mesh.clone();
+    probe.geometry = geo.clone();
+    probe.material = new THREE.MeshBasicMaterial({ visible: false });
+    probe.visible = true;
+    probe.userData.skipSupport = false;
+    probe.userData.softSling = true;
+    probe.name = "lounge_canvas_probe";
+    loungeRoot.add(probe);
+    const probePos = probe.geometry.attributes.position;
+
+    let target = 0;
+    let load = 0;
+    const body = {
+      pelvis: new THREE.Vector3(),
+      chest: new THREE.Vector3(),
+      head: new THREE.Vector3(),
+      calfL: new THREE.Vector3(),
+      calfR: new THREE.Vector3(),
+      ready: false,
+    };
+    const invRoot = new THREE.Matrix4();
+    const localOf = (world, out) => out.copy(world).applyMatrix4(invRoot);
+
+    function apply(amount, elapsed) {
+      loungeRoot.updateMatrixWorld(true);
+      invRoot.copy(loungeRoot.matrixWorld).invert();
+      const hip = new THREE.Vector3();
+      const chest = new THREE.Vector3();
+      const calfL = new THREE.Vector3();
+      const calfR = new THREE.Vector3();
+      if (body.ready) {
+        localOf(body.pelvis, hip);
+        localOf(body.chest, chest);
+        localOf(body.calfL, calfL);
+        localOf(body.calfR, calfR);
+      }
+      for (let i = 0; i < pos.count; i++) {
+        const ix = i * 3;
+        const uNorm = ((i % (segsX + 1)) / segsX) * 2 - 1;
+        const v = Math.floor(i / (segsX + 1)) / segsZ;
+        const sag = evalErgonomicPoint(
+          uNorm, v, amount, elapsed,
+          body.ready ? hip : null,
+          body.ready ? chest : null,
+          body.ready ? calfL : null,
+          body.ready ? calfR : null,
+          tmpV
+        );
+        depth[i] = sag;
+        pos.array[ix] = tmpV.x;
+        pos.array[ix + 1] = tmpV.y;
+        pos.array[ix + 2] = tmpV.z;
+        probePos.array[ix] = tmpV.x;
+        probePos.array[ix + 1] = tmpV.y;
+        probePos.array[ix + 2] = tmpV.z;
+      }
+      pos.needsUpdate = true;
+      probePos.needsUpdate = true;
+      geo.computeVertexNormals();
+      probe.geometry.computeVertexNormals();
+      probe.geometry.computeBoundingSphere();
+      shadeByDepth(geo, rest, depth, 0.08, 0.62);
+    }
+
+    return {
+      mesh,
+      setLoad(on) { target = on ? 1 : 0; },
+      setBody(points) {
+        if (!points) { body.ready = false; return; }
+        body.pelvis.copy(points.pelvis);
+        body.chest.copy(points.chest);
+        body.head.copy(points.head);
+        body.calfL.copy(points.calfL);
+        body.calfR.copy(points.calfR);
+        body.ready = true;
+      },
+      update(dt, elapsed = 0) {
+        const rate = target > load ? 8.2 : 6.0;
+        load = clamp(load + (target - load) * (1 - Math.exp(-rate * dt)), 0, 1);
+        if (Math.abs(target - load) < 0.002) load = target;
+        apply(load, elapsed);
+      },
+      loaded: () => load,
+    };
+  }
   hideOriginalLounge(loungeRoot);
   const built = buildDriftwoodLoungeFrame(loungeRoot);
   const segsX = 28;
@@ -566,18 +719,23 @@ function restoreRest(mesh) {
 }
 
 export function createBedSoftBodies() {
+  const B = ERGONOMIC_STANDARDS.bed;
+  const floorTop = CABIN_LAYOUT.floorTopY; // 0.06 m
+  const mattressTopY = floorTop + B.mattressTopHeightM; // 0.06 + 0.28 = 0.34 m
+  const mattressCenterY = mattressTopY - B.mattressThicknessM * 0.5; // 0.28 m
+
   const mattress = new THREE.Mesh(
-    makeRoundedSoftBox(1.78, 0.18, 2.24, 0.055, 32, 8, 48),
+    makeRoundedSoftBox(B.mattressWidthM, B.mattressThicknessM, B.mattressLengthM, 0.036, 28, 6, 40),
     new THREE.MeshStandardMaterial({ map: linenTexture(), color: 0xf6efe2, roughness: 0.94, vertexColors: true })
   );
   mattress.name = "bed_mattress";
-  mattress.position.y = 0.43;
+  mattress.position.y = mattressCenterY;
   mattress.castShadow = true;
   mattress.receiveShadow = true;
   mattress.userData.skipSupport = true;
 
   const quilt = new THREE.Mesh(
-    makePuffyQuilt(1.72, 1.42, 0.085, 44, 60),
+    makePuffyQuilt(B.quiltWidthM, B.quiltLengthM, 0.048, 36, 48),
     new THREE.MeshStandardMaterial({
       map: quiltPatchTexture(),
       roughness: 0.92,
@@ -586,17 +744,17 @@ export function createBedSoftBodies() {
     })
   );
   quilt.name = "bed_quilt";
-  quilt.position.set(0, 0.538, 0.34);
+  quilt.position.set(0, mattressTopY + 0.018, 0.20);
   quilt.castShadow = true;
   quilt.receiveShadow = true;
   quilt.userData.skipSupport = true;
 
   const pillow = new THREE.Mesh(
-    makePlumpPillow(0.78, 0.16, 0.42, 36),
+    makePlumpPillow(B.pillowWidthM, B.pillowHeightM, B.pillowDepthM, 32),
     new THREE.MeshStandardMaterial({ map: linenTexture(), color: 0xfff8ee, roughness: 0.93, vertexColors: true })
   );
   pillow.name = "bed_pillow";
-  pillow.position.set(0.0, 0.575, -0.84);
+  pillow.position.set(0.0, mattressTopY + B.pillowHeightM * 0.42, -B.mattressLengthM * 0.5 + B.pillowDepthM * 0.65);
   pillow.castShadow = true;
   pillow.receiveShadow = true;
   pillow.userData.skipSupport = true;
@@ -658,7 +816,7 @@ export function createBedSoftBodies() {
           const bowl = gauss(x - hx, z - hz, 0.17, 0.15);
           const ring = gauss(x - hx, z - hz, 0.3, 0.24) * (1 - bowl);
           const top = y > 0.01 ? 1 : 0.25;
-          d = amount * 0.078 * bowl * top;
+          d = amount * 0.046 * bowl * top;
           y -= d;
           y += amount * 0.026 * ring * top;
           const outward = ring * amount * 0.022;
@@ -679,9 +837,9 @@ export function createBedSoftBodies() {
             gauss(x, z - 0.42, 0.18, 0.2)
           );
           const top = y > -0.01 ? 1 : 0.2;
-          const hipD = kind === "quilt" ? 0.104 : 0.082;
-          const chestD = kind === "quilt" ? 0.064 : 0.054;
-          const calfD = kind === "quilt" ? 0.044 : 0.036;
+          const hipD = kind === "quilt" ? 0.052 : 0.042;
+          const chestD = kind === "quilt" ? 0.036 : 0.030;
+          const calfD = kind === "quilt" ? 0.024 : 0.020;
           d = amount * top * (hipD * hipW + chestD * chestW + calfD * calfW + breath * chestW);
           y -= d;
           const ridge = amount * top * 0.016 * gauss(x - pelvis.x, z - pelvis.z, 0.34, 0.38) * (1 - hipW);

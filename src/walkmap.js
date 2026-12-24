@@ -28,13 +28,14 @@ function splatMesh(root, heights, w, h) {
 /**
  * Fast walkable height field from island_base + wooden_pier vertices.
  */
-export function buildWalkMap(islandBase, pier) {
+export function buildWalkMap(islandBase, pier, stoneSteps = null) {
   const w = MAP_RES;
   const h = MAP_RES;
   const heights = new Float32Array(w * h);
   heights.fill(-2);
   splatMesh(islandBase, heights, w, h);
   splatMesh(pier, heights, w, h);
+  if (stoneSteps) splatMesh(stoneSteps, heights, w, h);
 
   // Fill small holes by neighbor max so stairs stay continuous
   const filled = heights.slice();
@@ -74,7 +75,7 @@ export function buildWalkMap(islandBase, pier) {
   }
 
   function surfaceKind(x, z, y) {
-    if (Math.abs(x) < 1.55 && z > 8.3 && z < 16.15 && y > 0.28) return "wood";
+    if (Math.abs(x) < 1.25 && z > 8.3 && z < 16.15 && y > 0.20) return "wood";
     if (y > 1.15) return "stone";
     return "sand";
   }

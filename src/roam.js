@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { CABIN_INTERIOR_ORIGIN } from "./cabinInterior.js";
+import { ERGONOMIC_STANDARDS, CABIN_LAYOUT } from "./worldScaleConfig.js";
 import {
   createContactShadow,
   createLoungeDeformer,
@@ -88,23 +89,40 @@ export function createRoamSystem(ctx) {
   const groundOrigin = new THREE.Vector3();
   const groundDir = new THREE.Vector3(0, -1, 0);
 
+  const S = ERGONOMIC_STANDARDS;
+  const _initGround = (x, z, fb = 0.2) => {
+    if (modularIsland?.islandBase) {
+      groundOrigin.set(x, 14, z);
+      groundRay.set(groundOrigin, groundDir);
+      const hits = groundRay.intersectObject(modularIsland.islandBase, true);
+      for (const h of hits) {
+        if (h.object.isMesh) return h.point.y;
+      }
+    }
+    return fb;
+  };
+  const benchGndY = _initGround(2.75, 7.55, 0.19);
+  const loungeGndY = _initGround(5.4, 6.9, 0.19);
+  const logGndY = _initGround(-6.1, 5.75, 0.18);
+  const cabinPorchGndY = _initGround(5.20, 2.99, 1.65);
+
   const facilities = [
     {
       id: "campfire",
       label: "坐在篝火旁",
       hint: "在横木上坐下暖手",
-      pos: new THREE.Vector3(-5.84, 0.50, 5.91),
-      approach: new THREE.Vector3(-5.35, 0.22, 6.35),
+      pos: new THREE.Vector3(-6.06, logGndY, 5.78),
+      approach: new THREE.Vector3(-5.45, logGndY, 6.22),
       radius: 2.15,
-      yaw: Math.atan2(-4.2 - -5.92, 7.0 - 5.94),
+      yaw: Math.atan2(-4.2 - -6.06, 7.0 - 5.78),
       kind: "sitWarm",
     },
     {
       id: "lounge",
       label: "躺上躺椅",
       hint: "躺着看海",
-      pos: new THREE.Vector3(5.27, 0.52, 7.20),
-      approach: new THREE.Vector3(5.85, 0.22, 7.55),
+      pos: new THREE.Vector3(5.4 + Math.sin(-0.28) * 0.04, loungeGndY + S.loungeChair.seatHipHeightM, 6.9 + Math.cos(-0.28) * 0.04),
+      approach: new THREE.Vector3(6.02, loungeGndY, 7.22),
       radius: 1.85,
       yaw: -0.28,
       kind: "lounge",
@@ -113,8 +131,8 @@ export function createRoamSystem(ctx) {
       id: "bench",
       label: "坐上木长椅",
       hint: "望向栈桥与潟湖",
-      pos: new THREE.Vector3(2.676, 0.632, 7.912),
-      approach: new THREE.Vector3(2.75, 0.22, 8.25),
+      pos: new THREE.Vector3(2.75 + Math.sin(-0.18) * 0.03, benchGndY, 7.55 + Math.cos(-0.18) * 0.03),
+      approach: new THREE.Vector3(2.65, benchGndY, 8.15),
       radius: 1.85,
       yaw: -0.18,
       kind: "sit",
@@ -123,8 +141,8 @@ export function createRoamSystem(ctx) {
       id: "cabin",
       label: "走进小木屋",
       hint: "推门进屋歇一歇",
-      pos: new THREE.Vector3(5.05, 1.95, 3.35),
-      approach: new THREE.Vector3(5.05, 1.95, 3.35),
+      pos: new THREE.Vector3(5.20, cabinPorchGndY, 2.99),
+      approach: new THREE.Vector3(5.20, cabinPorchGndY, 2.99),
       radius: 2.05,
       yaw: -0.38,
       kind: "cabin",
@@ -482,8 +500,8 @@ export function createRoamSystem(ctx) {
 
     // Bone-to-skin offsets measured on this rig: the seat contact sits just
     // below the pelvis/thigh line, not at the dangling feet.
-    let contactY = pelvis.y - 0.082;
-    if (pose === "lounge") contactY = Math.min(pelvis.y - 0.046, chest.y - 0.058);
+    let contactY = pelvis.y - 0.052;
+    if (pose === "lounge") contactY = Math.min(pelvis.y - 0.048, chest.y - 0.056);
     if (pose === "lie") contactY = Math.min(pelvis.y - 0.048, chest.y - 0.042);
 
     const surfaceY = sampleSupportY(support.root, pelvis.x, pelvis.z, support.fromY);
@@ -553,31 +571,35 @@ export function createRoamSystem(ctx) {
 
   function blocked(x, z, y) {
     if (insideCabin) {
+      const L = CABIN_LAYOUT;
+      const pad = 0.22;
       const lx = x - CABIN_INTERIOR_ORIGIN.x;
       const lz = z - CABIN_INTERIOR_ORIGIN.z;
-      if (Math.abs(lx) > 2.78 || lz < -2.28 || lz > 2.28) return true;
-      // bed / table / shelf / chair, padded by the boy radius
-      if (lx < -0.72 && lx > -2.92 && lz < 0.58 && lz > -2.22) return true;
-      if (lx > 0.58 && lx < 2.18 && lz > -0.38 && lz < 0.88) return true;
-      if (lx > 1.02 && lx < 1.68 && lz > 0.72 && lz < 1.42) return true;
-      if (lx > 1.95 && lz < -1.42) return true;
+      if (Math.abs(lx) > L.halfW - 0.28 || lz < -(L.halfD - 0.28) || lz > L.halfD - 0.28) return true;
+      // bed / table / chair / shelf / hearth padded by boy radius
+      if (Math.abs(lx - L.bedCenter.x) < S.bed.frameWidthM * 0.5 + pad && Math.abs(lz - L.bedCenter.z) < S.bed.frameLengthM * 0.5 + pad) return true;
+      if (Math.abs(lx - L.tableCenter.x) < S.table.widthM * 0.5 + pad && Math.abs(lz - L.tableCenter.z) < S.table.depthM * 0.5 + pad) return true;
+      if (Math.abs(lx - L.chairCenter.x) < S.chair.seatWidthM * 0.5 + 0.14 && Math.abs(lz - L.chairCenter.z) < S.chair.seatDepthM * 0.5 + 0.14) return true;
+      if (Math.abs(lx - L.shelfCenter.x) < 0.36 + pad && Math.abs(lz - L.shelfCenter.z) < 0.14 + pad) return true;
+      if (Math.abs(lx - L.hearthCenter.x) < 0.44 + pad && Math.abs(lz - L.hearthCenter.z) < 0.22 + pad) return true;
       return false;
     }
 
     if (y < -0.16) return true; // deep water
-    // cabin walls except porch front
+    // scaled 0.84x cabin walls except porch front
     const cx = 6.0, cz = 1.0, rot = -0.38;
-    if (blockedByBox(x, z, cx, cz, rot, 2.08, 2.18)) {
+    if (blockedByBox(x, z, cx, cz, rot, S.cabin.exteriorObbHalfX, S.cabin.exteriorObbHalfZ + 0.38)) {
       const dx = x - cx, dz = z - cz;
       const lz = dx * Math.sin(-rot) + dz * Math.cos(-rot);
-      if (lz < 1.72) return true;
+      if (lz < S.cabin.exteriorObbHalfZ) return true;
     }
 
+    const rPad = 0.18;
     if (dist2(x, z, -2.0, -8.0) < 2.35 * 2.35) return true;
-    if (dist2(x, z, -4.2, 7.0) < 1.22 * 1.22) return true;
-    if (blockedByBox(x, z, -6.1, 5.75, 0.58, 1.38, 0.62)) return true;
-    if (blockedByBox(x, z, 5.4, 6.9, -0.28, 0.82, 1.08)) return true;
-    if (blockedByBox(x, z, 2.75, 7.55, -0.18, 1.22, 0.74)) return true;
+    if (dist2(x, z, -4.2, 7.0) < (S.campfire.collisionRadiusM + rPad) ** 2) return true;
+    if (blockedByBox(x, z, -6.1, 5.75, 0.58, S.campfire.logObbHalfX + rPad, S.campfire.logObbHalfZ + rPad)) return true;
+    if (blockedByBox(x, z, 5.4, 6.9, -0.28, S.loungeChair.obbHalfX + rPad, S.loungeChair.obbHalfZ + rPad)) return true;
+    if (blockedByBox(x, z, 2.75, 7.55, -0.18, S.bench.obbHalfX + rPad, S.bench.obbHalfZ + rPad)) return true;
     for (const [px, pz] of PALM_SPOTS) {
       if (dist2(x, z, px, pz) < 0.58 * 0.58) return true;
     }
@@ -589,7 +611,9 @@ export function createRoamSystem(ctx) {
     if (modularIsland?.islandBase && modularIsland?.pier) {
       groundOrigin.set(x, 14, z);
       groundRay.set(groundOrigin, groundDir);
-      const hits = groundRay.intersectObjects([modularIsland.islandBase, modularIsland.pier], true);
+      const roots = [modularIsland.islandBase, modularIsland.pier];
+      if (modularIsland.stoneSteps) roots.push(modularIsland.stoneSteps);
+      const hits = groundRay.intersectObjects(roots, true);
       for (const hit of hits) {
         if (hit.object.isMesh) return hit.point.y;
       }
@@ -655,7 +679,7 @@ export function createRoamSystem(ctx) {
     if (boyStand) {
       boyStand.rotation.x = 0;
       if (stoodFromBed) {
-        boyPos.set(CABIN_INTERIOR_ORIGIN.x - 1.15, CABIN_INTERIOR_ORIGIN.y + 0.06, CABIN_INTERIOR_ORIGIN.z - 0.05);
+        boyPos.set(CABIN_INTERIOR_ORIGIN.x + CABIN_LAYOUT.bedCenter.x + 0.80, CABIN_INTERIOR_ORIGIN.y + CABIN_LAYOUT.floorTopY, CABIN_INTERIOR_ORIGIN.z + CABIN_LAYOUT.bedCenter.z + 0.25);
       }
       boyPos.y = insideCabin ? CABIN_INTERIOR_ORIGIN.y + 0.06 : groundY(boyPos.x, boyPos.z);
       boyStand.position.copy(boyPos);
@@ -687,14 +711,14 @@ export function createRoamSystem(ctx) {
     boy.position.copy(boyPos);
     boy.rotation.y = yaw;
     camera.position.set(
-      CABIN_INTERIOR_ORIGIN.x + 1.55,
-      CABIN_INTERIOR_ORIGIN.y + 2.05,
-      CABIN_INTERIOR_ORIGIN.z + 2.35
+      CABIN_INTERIOR_ORIGIN.x + 1.25,
+      CABIN_INTERIOR_ORIGIN.y + 1.55,
+      CABIN_INTERIOR_ORIGIN.z + 1.72
     );
     controls.target.set(
-      CABIN_INTERIOR_ORIGIN.x - 0.2,
-      CABIN_INTERIOR_ORIGIN.y + 1.0,
-      CABIN_INTERIOR_ORIGIN.z - 0.35
+      CABIN_INTERIOR_ORIGIN.x - 0.10,
+      CABIN_INTERIOR_ORIGIN.y + 0.78,
+      CABIN_INTERIOR_ORIGIN.z - 0.45
     );
     controls.update();
     audio.playUiChime();
@@ -779,17 +803,17 @@ export function createRoamSystem(ctx) {
       pose = pose === "lie" ? "sit" : "lie";
       if (pose === "lie") {
         restTo.copy(cabinInterior.spots.bedLie);
-        restTo.y = CABIN_INTERIOR_ORIGIN.y + 0.118;
+        restTo.y = CABIN_INTERIOR_ORIGIN.y + CABIN_LAYOUT.floorTopY + S.bed.mattressTopHeightM;
         targetYaw = 0;
       } else {
         restTo.copy(cabinInterior.spots.bedSit);
-        restTo.y = CABIN_INTERIOR_ORIGIN.y + 0.50;
+        restTo.y = CABIN_INTERIOR_ORIGIN.y + CABIN_LAYOUT.floorTopY + S.bed.mattressTopHeightM;
         targetYaw = 0.05;
       }
     } else if (f.kind === "chair") {
       pose = "sit";
       restTo.copy(cabinInterior.spots.chair);
-      restTo.y = CABIN_INTERIOR_ORIGIN.y + 0.40;
+      restTo.y = CABIN_INTERIOR_ORIGIN.y + CABIN_LAYOUT.floorTopY;
       targetYaw = Math.PI;
     }
     beginRestTransition(restTo, targetYaw, pose);
@@ -1057,8 +1081,8 @@ export function createRoamSystem(ctx) {
     // camera follow
     if (followCam && !lookout) {
       if (insideCabin) {
-        tgtGoal.set(CABIN_INTERIOR_ORIGIN.x - 0.2, CABIN_INTERIOR_ORIGIN.y + 1.0, CABIN_INTERIOR_ORIGIN.z - 0.35);
-        camGoal.set(CABIN_INTERIOR_ORIGIN.x + 1.55, CABIN_INTERIOR_ORIGIN.y + 2.05, CABIN_INTERIOR_ORIGIN.z + 2.35);
+        tgtGoal.set(CABIN_INTERIOR_ORIGIN.x - 0.10, CABIN_INTERIOR_ORIGIN.y + 0.78, CABIN_INTERIOR_ORIGIN.z - 0.45);
+        camGoal.set(CABIN_INTERIOR_ORIGIN.x + 1.25, CABIN_INTERIOR_ORIGIN.y + 1.55, CABIN_INTERIOR_ORIGIN.z + 1.72);
         controls.target.lerp(tgtGoal, Math.min(1, dt * 3.2));
         camera.position.lerp(camGoal, Math.min(1, dt * 2.4));
       } else if (resting) {

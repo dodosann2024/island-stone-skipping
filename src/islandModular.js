@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { enhanceGhibliMaterial } from "./world.js";
+import { ERGONOMIC_STANDARDS } from "./worldScaleConfig.js";
+import { createRedesignedBench, createRedesignedLounger, createErgonomicStoneSteps } from "./furniturePrototypes.js";
 
 /**
  * Exact modular layout for the 26m hand-painted watercolor island.
@@ -339,7 +341,7 @@ function createLighthouseFX(pos) {
   };
 }
 
-function createCabinWarmthFX(cabinPos, cabinRotY) {
+function createCabinWarmthFX(cabinPos, cabinRotY, cabinScale = 1) {
   const group = new THREE.Group();
   group.position.copy(cabinPos);
   group.rotation.y = cabinRotY;
@@ -352,9 +354,9 @@ function createCabinWarmthFX(cabinPos, cabinRotY) {
 
   // Subtle warm halos near the front porch lantern & side glowing windows
   const spots = [
-    { pos: [0.55, 1.95, 2.05], scale: 1.45 }, // porch lantern
-    { pos: [-1.75, 1.65, 0.2], scale: 1.35 }, // left window
-    { pos: [1.75, 1.65, 0.2], scale: 1.35 },  // right window
+    { pos: [0.55 * cabinScale, 1.95 * cabinScale, 2.05 * cabinScale], scale: 1.45 * cabinScale }, // porch lantern
+    { pos: [-1.75 * cabinScale, 1.65 * cabinScale, 0.2 * cabinScale], scale: 1.35 * cabinScale }, // left window
+    { pos: [1.75 * cabinScale, 1.65 * cabinScale, 0.2 * cabinScale], scale: 1.35 * cabinScale },  // right window
   ];
   const sprites = spots.map((s) => {
     const sp = new THREE.Sprite(
@@ -372,7 +374,7 @@ function createCabinWarmthFX(cabinPos, cabinRotY) {
   });
 
   const cabinLight = new THREE.PointLight(0xffc26b, 1.85, 8.5, 1.6);
-  cabinLight.position.set(0.0, 2.0, 2.2);
+  cabinLight.position.set(0.0, 2.0 * cabinScale, 2.2 * cabinScale);
   group.add(cabinLight);
 
   return {
@@ -433,14 +435,54 @@ export async function loadModularIsland(scene, sunDir, maxAnisotropy, onProgress
   stylePiece(islandBase, { sunDir, maxAnisotropy, castShadow: true });
   islandGroup.add(islandBase);
 
-  // 2. Wooden Pier extending from sandy beach (z=+8.4) into turquoise water (z=+16.0)
+  // Grounding helper: raycast island_base at (x, z) so every object sits flush on terrain
+  islandBase.updateMatrixWorld(true);
+  const _gRay = new THREE.Raycaster();
+  const _gDown = new THREE.Vector3(0, -1, 0);
+  const sampleGroundY = (x, z, fallback = 0.2) => {
+    _gRay.set(new THREE.Vector3(x, 16, z), _gDown);
+    const hits = _gRay.intersectObject(islandBase, true);
+    for (const h of hits) {
+      if (h.object.isMesh) return h.point.y;
+    }
+    return fallback;
+  };
+  const groundByBBox = (obj, x, z, sinkM = 0) => {
+    obj.position.set(x, 0, z);
+    obj.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(obj);
+    const gy = sampleGroundY(x, z, 0.18);
+    obj.position.y = gy - box.min.y - sinkM;
+    obj.updateMatrixWorld(true);
+    return gy;
+  };
+
+  // 2. Wooden Pier (S0 scaled to ~2.18 m walkable width, preserved 7.6 m length, <= 0.14 m beach transition)
+  const P = ERGONOMIC_STANDARDS.pier;
   const pier = gltfs.wooden_pier.scene;
   pier.name = "wooden_pier";
-  pier.position.set(0.0, -0.82, 12.2);
+  pier.scale.set(P.scaleX, P.scaleY, P.scaleZ);
+  pier.position.set(0.0, -0.82 * P.scaleY, 12.2);
+  pier.updateMatrixWorld(true);
+  // Adjust pier vertical height so beach-to-pier step at z=8.45 is <= 0.14 m while staying clear of ocean (y=0)
+  const beachAtPier = sampleGroundY(0.0, 8.45, 0.20);
+  _gRay.set(new THREE.Vector3(0.0, 5.0, 9.0), _gDown);
+  const pierStartHit = _gRay.intersectObject(pier, true).find((h) => h.object.isMesh);
+  if (pierStartHit) {
+    const desiredDeckY = Math.max(0.32, beachAtPier + 0.11);
+    pier.position.y += desiredDeckY - pierStartHit.point.y;
+    pier.updateMatrixWorld(true);
+  }
+  // Sync MODULAR_PIER_SPOT to exact top of scaled pier deck at tip
+  _gRay.set(new THREE.Vector3(0.0, 5.0, 15.25), _gDown);
+  const pierTipHit = _gRay.intersectObject(pier, true).find((h) => h.object.isMesh);
+  if (pierTipHit) {
+    MODULAR_PIER_SPOT.set(0.0, pierTipHit.point.y, 15.25);
+  }
   stylePiece(pier, { sunDir, maxAnisotropy, castShadow: true });
   islandGroup.add(pier);
 
-  // 3. Lighthouse crowning the upper rocky plateau
+  // 3. Lighthouse crowning the upper rocky plateau (kept at 1.0x landmark scale)
   const lighthouse = gltfs.lighthouse.scene;
   lighthouse.name = "lighthouse";
   lighthouse.position.set(-2.0, 4.42, -8.0);
@@ -448,44 +490,61 @@ export async function loadModularIsland(scene, sunDir, maxAnisotropy, onProgress
   stylePiece(lighthouse, { sunDir, maxAnisotropy, castShadow: true });
   islandGroup.add(lighthouse);
 
-  // 4. Wooden Cabin on the sunny right-side grassy terrace overlooking the beach
+  // 4. Wooden Cabin Exterior (S0 scaled to 0.84x -> ~3.05 W x 4.03 D x 3.87 H, door ~1.65 m)
+  const cabinScale = ERGONOMIC_STANDARDS.cabin.exteriorScaleRecommendation;
   const cabin = gltfs.wooden_cabin.scene;
   cabin.name = "wooden_cabin";
-  cabin.position.set(6.0, 1.65, 1.0);
+  cabin.scale.setScalar(cabinScale);
   cabin.rotation.y = -0.38;
+  // Ground cleanly onto grassy terrace (embed slightly on sloped terrace so no corner floats)
+  const cabinTerraceMinY = Math.min(
+    sampleGroundY(6.0, 1.0, 1.65),
+    sampleGroundY(5.2, 2.5, 1.65),
+    sampleGroundY(6.8, -0.4, 1.65)
+  );
+  cabin.position.set(6.0, 0, 1.0);
+  cabin.updateMatrixWorld(true);
+  const cabinBox = new THREE.Box3().setFromObject(cabin);
+  cabin.position.y = Math.min(1.65, cabinTerraceMinY) - cabinBox.min.y - 0.04;
   stylePiece(cabin, { sunDir, maxAnisotropy, castShadow: true });
   islandGroup.add(cabin);
 
-  // 5. Campfire on the golden sandy beach (left-center)
+  // 5. Campfire Stone Ring (S0 scaled to 0.68x -> ~1.25 m dia, ~0.25 m H)
+  const CF = ERGONOMIC_STANDARDS.campfire;
   const campfire = gltfs.campfire.scene;
   campfire.name = "campfire";
-  campfire.position.set(-4.2, 0.18, 7.0);
+  campfire.scale.setScalar(CF.stoneRingScale);
+  groundByBBox(campfire, -4.2, 7.0, 0.02);
   stylePiece(campfire, { sunDir, maxAnisotropy, castShadow: true });
   islandGroup.add(campfire);
 
-  // 6. Horizontal Log right beside the campfire for sitting
+  // 6. Campfire Horizontal Log (S0 scaled to 0.62 X/Z, 0.48 Y -> ~1.45 m L, 0.27-0.29 m seat H)
   const campfireLog = gltfs.campfire_log.scene;
   campfireLog.name = "campfire_log";
-  campfireLog.position.set(-6.1, 0.18, 5.75);
+  campfireLog.scale.set(CF.logScaleXZ, CF.logScaleY, CF.logScaleXZ);
   campfireLog.rotation.y = 0.58;
+  groundByBBox(campfireLog, -6.1, 5.75, 0.01);
   stylePiece(campfireLog, { sunDir, maxAnisotropy, castShadow: true });
   islandGroup.add(campfireLog);
 
-  // 7. Beach Lounge Chair on the sunny right-side sandy beach facing the sea
-  const loungeChair = gltfs.lounge_chair.scene;
+  // 7. Ergonomic Beach Lounge Chair (S0 approved coastal lounger: 0.62 W x 1.50 L x 0.72 H, hip 0.24 m)
+  const loungeChair = createRedesignedLounger();
   loungeChair.name = "lounge_chair";
-  loungeChair.position.set(5.4, 0.19, 6.9);
   loungeChair.rotation.y = -0.28;
-  stylePiece(loungeChair, { sunDir, maxAnisotropy, castShadow: true });
+  groundByBBox(loungeChair, 5.4, 6.9, 0.005);
   islandGroup.add(loungeChair);
 
-  // 8. Weathered Mossy Bench near the beach promenade / pier approach
-  const bench = gltfs.bench.scene;
+  // 8. Ergonomic Wooden Bench (S0 approved coastal bench: 1.18 W x 0.46 D x 0.62 H, seat 0.225 m)
+  const bench = createRedesignedBench();
   bench.name = "bench";
-  bench.position.set(2.75, 0.19, 7.55);
   bench.rotation.y = -0.18;
-  stylePiece(bench, { sunDir, maxAnisotropy, castShadow: true });
+  groundByBBox(bench, 2.75, 7.55, 0.005);
   islandGroup.add(bench);
+
+  // 8b. Ergonomic Coastal Stone Steps (S0: 17 steps, riser ~0.1355 m, tread ~0.30 m, width 1.25 m)
+  const stoneSteps = createErgonomicStoneSteps();
+  stoneSteps.name = "stone_steps";
+  islandGroup.add(stoneSteps);
 
   // 9. Coconut Palm Grove (6 varied scale/rotation palms with gentle frond sway)
   const palmTemplate = gltfs.coconut_palm.scene;
@@ -511,8 +570,9 @@ export async function loadModularIsland(scene, sunDir, maxAnisotropy, onProgress
 
   // 10. Tasteful Watercolor Animations: Campfire FX, Lighthouse Glow/Beam, Cabin Warmth
   const campfireFX = createCampfireFX(campfire.position);
+  campfireFX.group.scale.setScalar(0.72);
   const lighthouseFX = createLighthouseFX(lighthouse.position);
-  const cabinFX = createCabinWarmthFX(cabin.position, cabin.rotation.y);
+  const cabinFX = createCabinWarmthFX(cabin.position, cabin.rotation.y, cabinScale);
   islandGroup.add(campfireFX.group, lighthouseFX.group, cabinFX.group);
 
   scene.add(islandGroup);
@@ -527,6 +587,7 @@ export async function loadModularIsland(scene, sunDir, maxAnisotropy, onProgress
     campfireLog,
     loungeChair,
     bench,
+    stoneSteps,
     campfireFX,
     lighthouseFX,
     cabinFX,

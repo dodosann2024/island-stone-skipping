@@ -730,6 +730,7 @@ async function initAssets() {
       }),
     ]);
     modularIsland = loadedIsland;
+    PIER_SPOT.copy(MODULAR_PIER_SPOT);
 
     // 2. Place rigged straw-hat boy squarely on pier tip (0.0, 0.46, 4.55)
     boyRoot = new THREE.Group();
@@ -798,7 +799,7 @@ async function initAssets() {
 
     const shore = bakeShoreMaps(modularIsland.group);
     ocean.setShoreMaps(shore.sdfTex, shore.heightTex);
-    walkMap = buildWalkMap(modularIsland.islandBase, modularIsland.pier);
+    walkMap = buildWalkMap(modularIsland.islandBase, modularIsland.pier, modularIsland.stoneSteps);
     cabinInterior = createCabinInterior(scene);
     roam = createRoamSystem({
       scene,
@@ -1472,6 +1473,7 @@ window.__GAME__ = {
   roamStand: () => roam && roam.standUp(),
   roamWalkTo: (x, z) => roam && roam.debugWalkTo(x, z),
   roamFollowCam: (on) => roam && roam.debugFollowCam(on),
+  getAuditRefs: () => ({ scene, camera, controls, modularIsland, cabinInterior, boyRoot, bones, contactWorld, roam, walkMap, pierSpot: PIER_SPOT }),
 };
 
 function formatContactTable(report) {

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { CABIN_INTERIOR_ORIGIN } from "../cabinInterior.js";
+import { ERGONOMIC_STANDARDS, CABIN_LAYOUT } from "../worldScaleConfig.js";
 import { PROXY_IDS } from "./bodyProxies.js";
 
 /**
@@ -126,6 +127,7 @@ export function createContactWorld(ctx) {
     const roots = [];
     if (modularIsland?.islandBase) roots.push(modularIsland.islandBase);
     if (modularIsland?.pier) roots.push(modularIsland.pier);
+    if (modularIsland?.stoneSteps) roots.push(modularIsland.stoneSteps);
     return roots;
   }
 
@@ -140,7 +142,7 @@ export function createContactWorld(ctx) {
 
   function classifyTerrainHit(hit, x, z) {
     const ny = hit.normal.y;
-    const onPier = Boolean(modularIsland?.pier) && hit.y > 0.28 && Math.abs(x) < 1.7 && z > 8.2;
+    const onPier = Boolean(modularIsland?.pier) && hit.y > 0.20 && Math.abs(x) < 1.35 && z > 8.2;
     if (onPier) return { surfaceId: "pier", feature: "deck" };
     if (ny < 0.48) return { surfaceId: "stairs", feature: "riser" };
     const neighbor = raycastY(terrainRoots(), x, z + 0.14, Math.max(hit.y + 1.8, 14), null);
@@ -302,27 +304,69 @@ export function createContactWorld(ctx) {
   }
 
   function rigidObstacles(insideCabin) {
+    const S = ERGONOMIC_STANDARDS;
     if (insideCabin) {
       const o = CABIN_INTERIOR_ORIGIN;
+      const L = CABIN_LAYOUT;
+      const hw = L.halfW;
+      const hd = L.halfD;
+      const doorHalf = S.cabin.doorClearWidthM * 0.5 + 0.04;
+      const ceilY = o.y + L.floorTopY + S.cabin.interiorCeilingHeightM;
       return [
-        { type: "aabb", id: "cabin_wall_n", minX: o.x - 3.2, maxX: o.x + 3.2, minZ: o.z - 2.70, maxZ: o.z - 2.28, minY: o.y, maxY: o.y + 3.2 },
-        { type: "aabb", id: "cabin_wall_sL", minX: o.x - 3.2, maxX: o.x - 0.62, minZ: o.z + 2.28, maxZ: o.z + 2.70, minY: o.y, maxY: o.y + 3.2 },
-        { type: "aabb", id: "cabin_wall_sR", minX: o.x + 0.62, maxX: o.x + 3.2, minZ: o.z + 2.28, maxZ: o.z + 2.70, minY: o.y, maxY: o.y + 3.2 },
-        { type: "aabb", id: "cabin_wall_w", minX: o.x - 3.20, maxX: o.x - 2.78, minZ: o.z - 2.7, maxZ: o.z + 2.7, minY: o.y, maxY: o.y + 3.2 },
-        { type: "aabb", id: "cabin_wall_e", minX: o.x + 2.78, maxX: o.x + 3.20, minZ: o.z - 2.7, maxZ: o.z + 2.7, minY: o.y, maxY: o.y + 3.2 },
-        { type: "aabb", id: "bed_frame", minX: o.x - 2.80, maxX: o.x - 0.90, minZ: o.z - 2.05, maxZ: o.z + 0.35, minY: o.y, maxY: o.y + 0.36 },
-        { type: "aabb", id: "table", minX: o.x + 0.75, maxX: o.x + 1.95, minZ: o.z - 0.23, maxZ: o.z + 0.59, minY: o.y, maxY: o.y + 0.82 },
-        { type: "aabb", id: "chair", minX: o.x + 1.10, maxX: o.x + 1.60, minZ: o.z + 0.83, maxZ: o.z + 1.33, minY: o.y, maxY: o.y + 0.99 },
-        { type: "aabb", id: "shelf", minX: o.x + 2.04, maxX: o.x + 3.00, minZ: o.z - 2.01, maxZ: o.z - 1.69, minY: o.y, maxY: o.y + 1.88 },
+        { type: "aabb", id: "cabin_wall_n", minX: o.x - hw, maxX: o.x + hw, minZ: o.z - hd, maxZ: o.z - hd + 0.20, minY: o.y, maxY: ceilY },
+        { type: "aabb", id: "cabin_wall_sL", minX: o.x - hw, maxX: o.x - doorHalf, minZ: o.z + hd - 0.20, maxZ: o.z + hd, minY: o.y, maxY: ceilY },
+        { type: "aabb", id: "cabin_wall_sR", minX: o.x + doorHalf, maxX: o.x + hw, minZ: o.z + hd - 0.20, maxZ: o.z + hd, minY: o.y, maxY: ceilY },
+        { type: "aabb", id: "cabin_wall_w", minX: o.x - hw, maxX: o.x - hw + 0.20, minZ: o.z - hd, maxZ: o.z + hd, minY: o.y, maxY: ceilY },
+        { type: "aabb", id: "cabin_wall_e", minX: o.x + hw - 0.20, maxX: o.x + hw, minZ: o.z - hd, maxZ: o.z + hd, minY: o.y, maxY: ceilY },
+        {
+          type: "aabb", id: "bed_frame",
+          minX: o.x + L.bedCenter.x - S.bed.frameWidthM * 0.5,
+          maxX: o.x + L.bedCenter.x + S.bed.frameWidthM * 0.5,
+          minZ: o.z + L.bedCenter.z - S.bed.frameLengthM * 0.5,
+          maxZ: o.z + L.bedCenter.z + S.bed.frameLengthM * 0.5,
+          minY: o.y, maxY: o.y + L.floorTopY + S.bed.mattressTopHeightM,
+        },
+        {
+          type: "aabb", id: "table",
+          minX: o.x + L.tableCenter.x - S.table.widthM * 0.5,
+          maxX: o.x + L.tableCenter.x + S.table.widthM * 0.5,
+          minZ: o.z + L.tableCenter.z - S.table.depthM * 0.5,
+          maxZ: o.z + L.tableCenter.z + S.table.depthM * 0.5,
+          minY: o.y, maxY: o.y + L.floorTopY + S.table.topHeightM,
+        },
+        {
+          type: "aabb", id: "chair",
+          minX: o.x + L.chairCenter.x - S.chair.seatWidthM * 0.5,
+          maxX: o.x + L.chairCenter.x + S.chair.seatWidthM * 0.5,
+          minZ: o.z + L.chairCenter.z - S.chair.seatDepthM * 0.5,
+          maxZ: o.z + L.chairCenter.z + S.chair.seatDepthM * 0.5,
+          minY: o.y, maxY: o.y + L.floorTopY + S.chair.backrestTopHeightM,
+        },
+        {
+          type: "aabb", id: "shelf",
+          minX: o.x + L.shelfCenter.x - 0.36,
+          maxX: o.x + L.shelfCenter.x + 0.36,
+          minZ: o.z + L.shelfCenter.z - 0.14,
+          maxZ: o.z + L.shelfCenter.z + 0.14,
+          minY: o.y, maxY: o.y + L.floorTopY + S.cabin.shelfHeightM,
+        },
+        {
+          type: "aabb", id: "hearth",
+          minX: o.x + L.hearthCenter.x - 0.44,
+          maxX: o.x + L.hearthCenter.x + 0.44,
+          minZ: o.z + L.hearthCenter.z - 0.22,
+          maxZ: o.z + L.hearthCenter.z + 0.22,
+          minY: o.y, maxY: o.y + L.floorTopY + S.cabin.hearthHeightM,
+        },
       ];
     }
     return [
-      { type: "obb", id: "cabin_ext", cx: 6.0, cz: 1.0, yaw: -0.38, hx: 2.08, hz: 1.72 },
+      { type: "obb", id: "cabin_ext", cx: 6.0, cz: 1.0, yaw: -0.38, hx: S.cabin.exteriorObbHalfX, hz: S.cabin.exteriorObbHalfZ },
       { type: "circle", id: "lighthouse", cx: -2.0, cz: -8.0, r: 2.35 },
-      { type: "circle", id: "campfire_stones", cx: -4.2, cz: 7.0, r: 1.22 },
-      { type: "obb", id: "campfire_log", cx: -6.1, cz: 5.75, yaw: 0.58, hx: 1.15, hz: 0.38 },
-      { type: "obb", id: "lounge_frame", cx: 5.4, cz: 6.9, yaw: -0.28, hx: 0.56, hz: 0.86 },
-      { type: "obb", id: "bench", cx: 2.75, cz: 7.55, yaw: -0.18, hx: 1.05, hz: 0.50 },
+      { type: "circle", id: "campfire_stones", cx: -4.2, cz: 7.0, r: S.campfire.collisionRadiusM },
+      { type: "obb", id: "campfire_log", cx: -6.1, cz: 5.75, yaw: 0.58, hx: S.campfire.logObbHalfX, hz: S.campfire.logObbHalfZ },
+      { type: "obb", id: "lounge_frame", cx: 5.4, cz: 6.9, yaw: -0.28, hx: S.loungeChair.obbHalfX, hz: S.loungeChair.obbHalfZ },
+      { type: "obb", id: "bench", cx: 2.75, cz: 7.55, yaw: -0.18, hx: S.bench.obbHalfX, hz: S.bench.obbHalfZ },
     ];
   }
 
@@ -542,6 +586,7 @@ export function createContactWorld(ctx) {
     querySoleContacts,
     detectStairs,
     solveWalkPushOut,
+    getRigidObstacles: rigidObstacles,
     step,
     defaultSurfaceIds,
     setContactShadows,
