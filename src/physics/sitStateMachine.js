@@ -284,11 +284,23 @@ export function createSitStateMachine({ sitSolver, getBoy, applyWalkPose, bonePi
         const dz = anchors.standXZ.z - startPos.z;
         const walkYaw = Math.hypot(dx, dz) > 0.08 ? Math.atan2(dx, dz) : startYaw;
         const curYaw = angLerp(walkYaw, desc.seatYaw, t);
-        // Two alternating real footsteps during the turn
-        const stepL = localT < 0.55 ? Math.sin((localT / 0.55) * Math.PI) * 0.028 : 0;
-        const stepR = localT > 0.42 ? Math.sin(((localT - 0.42) / 0.58) * Math.PI) * 0.026 : 0;
-        const fL = anchors.stanceFootL.clone(); fL.y += stepL;
-        const fR = anchors.stanceFootR.clone(); fR.y += stepR;
+        // Rotate stance feet around standXZ with curYaw so feet step naturally under hips!
+        const cFx = Math.sin(curYaw), cFz = Math.cos(curYaw);
+        const cLx = Math.cos(curYaw), cLz = -Math.sin(curYaw);
+        const stepL = localT < 0.55 ? Math.sin((localT / 0.55) * Math.PI) * 0.018 : 0;
+        const stepR = localT > 0.42 ? Math.sin(((localT - 0.42) / 0.58) * Math.PI) * 0.016 : 0;
+        const fL = new THREE.Vector3(
+          anchors.standXZ.x + cLx * anchors.footXL + cFx * 0.01,
+          0,
+          anchors.standXZ.z + cLz * anchors.footXL + cFz * 0.01
+        );
+        fL.y = desc.groundYFn(fL.x, fL.z) + stepL;
+        const fR = new THREE.Vector3(
+          anchors.standXZ.x + cLx * anchors.footXR - cFx * 0.01,
+          0,
+          anchors.standXZ.z + cLz * anchors.footXR - cFz * 0.01
+        );
+        fR.y = desc.groundYFn(fR.x, fR.z) + stepR;
         const diag = sitSolver.solve(desc, {
           pelvisWorldPos: anchors.pelvisStanding,
           torsoLeanRad: 0.02,
@@ -296,6 +308,7 @@ export function createSitStateMachine({ sitSolver, getBoy, applyWalkPose, bonePi
           footTargetR: fR,
           handBlend: 0,
           yawOverride: curYaw,
+          allowDangle: false,
         });
         contactManager.syncErrors(diag?.contacts);
         markSitOwnership();
@@ -306,9 +319,9 @@ export function createSitStateMachine({ sitSolver, getBoy, applyWalkPose, bonePi
       if (phaseName === "FootPlacement") {
         const t = smoothstep(localT);
         const fL = new THREE.Vector3().lerpVectors(anchors.stanceFootL, anchors.footL, t);
-        fL.y = desc.groundYFn(fL.x, fL.z) + Math.sin(t * Math.PI) * 0.016;
+        fL.y = desc.groundYFn(fL.x, fL.z) + Math.sin(t * Math.PI) * 0.008;
         const fR = new THREE.Vector3().lerpVectors(anchors.stanceFootR, anchors.footR, t);
-        fR.y = desc.groundYFn(fR.x, fR.z) + Math.sin(t * Math.PI) * 0.013;
+        fR.y = desc.groundYFn(fR.x, fR.z) + Math.sin(t * Math.PI) * 0.007;
         const diag = sitSolver.solve(desc, {
           pelvisWorldPos: anchors.pelvisStanding,
           torsoLeanRad: lerp(0.02, 0.05, t),

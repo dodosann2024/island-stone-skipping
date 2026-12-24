@@ -458,6 +458,8 @@ export function createRoamSystem(ctx) {
   }
 
   function applyLoungePose(elapsed, blend = 1) {
+    // Reset bones to canonical rest pose before additive deltas (single-owner, mixer-suppressed safe!)
+    sitSolver.resetToRest?.();
     // Lazy, deeply relaxed seaside lounging pose matched flush to vintage lounge_chair_s0.glb
     const sit = easeInOut(THREE.MathUtils.clamp(blend / 0.34, 0, 1));
     const recline = easeInOut(THREE.MathUtils.clamp((blend - 0.18) / 0.62, 0, 1));
@@ -562,6 +564,7 @@ export function createRoamSystem(ctx) {
   }
 
   function applyLiePose(elapsed, blend = 1) {
+    sitSolver.resetToRest?.();
     const sit = easeInOut(THREE.MathUtils.clamp(blend / 0.32, 0, 1));
     const swing = easeInOut(THREE.MathUtils.clamp((blend - 0.22) / 0.34, 0, 1));
     const recline = easeInOut(THREE.MathUtils.clamp((blend - 0.48) / 0.52, 0, 1));
@@ -728,8 +731,9 @@ export function createRoamSystem(ctx) {
 
   function beginStandTransition() {
     restFrom.copy(boyPos);
-    const standY = insideCabin ? CABIN_INTERIOR_ORIGIN.y + 0.06 : groundY(boyPos.x, boyPos.z);
-    restTo.set(boyPos.x, standY, boyPos.z);
+    const exitPt = (pose === "lounge" && facility?.approach) ? facility.approach : boyPos;
+    const standY = insideCabin ? CABIN_INTERIOR_ORIGIN.y + 0.06 : groundY(exitPt.x, exitPt.z);
+    restTo.set(exitPt.x, standY, exitPt.z);
     restFromYaw = yaw;
     restToYaw = yaw;
     restBlendTarget = 0;
@@ -1038,6 +1042,7 @@ export function createRoamSystem(ctx) {
           duration: 1.5,
           onSeatedComplete: () => {
             sitStateMachine.cancel();
+            sitSolver.resetToRest?.();
             beginRestTransition(restTo, targetYaw, "lounge");
             loungeDeformer?.setLoad(true);
           },
@@ -1471,15 +1476,22 @@ export function createRoamSystem(ctx) {
       controls.target.set(x, y + 1.1, z);
       controls.update();
     },
+    enterCabin,
+    exitCabin,
     debugInteract(id, opts = {}) {
+      const actualId = id === "bed_sit" ? "bed" : id;
+      const effectiveOpts = id === "bed_sit" ? { ...opts, forceBedSit: true } : opts;
+      const isCabinItem = actualId === "chair" || actualId === "bed";
+      if (isCabinItem && !insideCabin) enterCabin();
+      if (!isCabinItem && insideCabin) exitCabin();
       const list = insideCabin ? cabinFacilities : facilities;
-      const f = list.find((x) => x.id === id) || facilities.find((x) => x.id === id);
+      const f = list.find((x) => x.id === actualId) || facilities.find((x) => x.id === actualId);
       if (f) {
         if (!opts.keepPos) {
           boyPos.copy(f.approach);
           boyPos.y = groundY(boyPos.x, boyPos.z);
         }
-        interact(f, opts);
+        interact(f, effectiveOpts);
       }
     },
     beginBoneFrame: () => {

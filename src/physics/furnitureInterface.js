@@ -163,7 +163,7 @@ export function buildUnifiedFurnitureDescriptor(kindId, ctx) {
       seatTopY: topY,
       seatDepth: 0.24,
       seatWidth: 1.20,
-      seatFrontZ: 0.15, // clear cylindrical log front curvature so shins never clip log
+      seatFrontZ: 0.195, // clear cylindrical log front curvature (r~0.14m + sandal clearance) so shins/feet never clip log
       hasBackrest: false,
       backrestZ: -0.12,
       backrestAngleRad: 0,
