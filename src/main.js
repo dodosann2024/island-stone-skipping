@@ -1474,7 +1474,7 @@ window.__GAME__ = {
   roamStand: () => roam && roam.standUp(),
   roamWalkTo: (x, z) => roam && roam.debugWalkTo(x, z),
   roamFollowCam: (on) => roam && roam.debugFollowCam(on),
-  getAuditRefs: () => ({ scene, camera, controls, modularIsland, cabinInterior, boyRoot, bones, contactWorld, roam, walkMap, pierSpot: PIER_SPOT, renderer, sunLight }),
+  getAuditRefs: () => ({ scene, camera, controls, modularIsland, cabinInterior, createCabinInterior, boyRoot, bones, contactWorld, roam, walkMap, pierSpot: PIER_SPOT, renderer, sunLight }),
     setAllShadows(on) {
       const v = Boolean(on);
       renderer.shadowMap.enabled = v;

@@ -757,13 +757,14 @@ export function createRoamSystem(ctx) {
       const pad = 0.22;
       const lx = x - CABIN_INTERIOR_ORIGIN.x;
       const lz = z - CABIN_INTERIOR_ORIGIN.z;
-      if (Math.abs(lx) > L.halfW - 0.28 || lz < -(L.halfD - 0.28) || lz > L.halfD - 0.28) return true;
+      const wallPad = L.wallT + 0.18;
+      if (Math.abs(lx) > L.halfW - wallPad || lz < -(L.halfD - wallPad) || lz > L.halfD - wallPad) return true;
       // bed / table / chair / shelf / hearth padded by boy radius
       if (Math.abs(lx - L.bedCenter.x) < S.bed.frameWidthM * 0.5 + pad && Math.abs(lz - L.bedCenter.z) < S.bed.frameLengthM * 0.5 + pad) return true;
       if (Math.abs(lx - L.tableCenter.x) < S.table.widthM * 0.5 + pad && Math.abs(lz - L.tableCenter.z) < S.table.depthM * 0.5 + pad) return true;
       if (Math.abs(lx - L.chairCenter.x) < S.chair.seatWidthM * 0.5 + 0.14 && Math.abs(lz - L.chairCenter.z) < S.chair.seatDepthM * 0.5 + 0.14) return true;
-      if (Math.abs(lx - L.shelfCenter.x) < 0.36 + pad && Math.abs(lz - L.shelfCenter.z) < 0.14 + pad) return true;
-      if (Math.abs(lx - L.hearthCenter.x) < 0.44 + pad && Math.abs(lz - L.hearthCenter.z) < 0.22 + pad) return true;
+      if (Math.abs(lx - L.shelfCenter.x) < S.cabin.shelfDepthM * 0.5 + pad && Math.abs(lz - L.shelfCenter.z) < S.cabin.shelfWidthM * 0.5 + pad) return true;
+      if (Math.abs(lx - L.hearthCenter.x) < S.cabin.hearthPadWidthM * 0.5 + pad && Math.abs(lz - L.hearthCenter.z) < S.cabin.hearthPadDepthM * 0.5 + pad) return true;
       return false;
     }
 
@@ -863,7 +864,7 @@ export function createRoamSystem(ctx) {
     if (boyStand) {
       boyStand.rotation.x = 0;
       if (stoodFromBed) {
-        boyPos.set(CABIN_INTERIOR_ORIGIN.x + CABIN_LAYOUT.bedCenter.x + 0.80, CABIN_INTERIOR_ORIGIN.y + CABIN_LAYOUT.floorTopY, CABIN_INTERIOR_ORIGIN.z + CABIN_LAYOUT.bedCenter.z + 0.25);
+        boyPos.set(CABIN_INTERIOR_ORIGIN.x + CABIN_LAYOUT.bedCenter.x + S.bed.frameWidthM * 0.5 + 0.34, CABIN_INTERIOR_ORIGIN.y + CABIN_LAYOUT.floorTopY, CABIN_INTERIOR_ORIGIN.z + CABIN_LAYOUT.bedCenter.z + 0.14);
       }
       boyPos.y = insideCabin ? CABIN_INTERIOR_ORIGIN.y + 0.06 : groundY(boyPos.x, boyPos.z);
       boyStand.position.copy(boyPos);
@@ -915,14 +916,14 @@ export function createRoamSystem(ctx) {
     boy.position.copy(boyPos);
     boy.rotation.y = yaw;
     camera.position.set(
-      CABIN_INTERIOR_ORIGIN.x + 1.25,
-      CABIN_INTERIOR_ORIGIN.y + 1.55,
-      CABIN_INTERIOR_ORIGIN.z + 1.72
+      CABIN_INTERIOR_ORIGIN.x + CABIN_LAYOUT.halfW - 0.45,
+      CABIN_INTERIOR_ORIGIN.y + 1.52,
+      CABIN_INTERIOR_ORIGIN.z + CABIN_LAYOUT.halfD - 0.28
     );
     controls.target.set(
-      CABIN_INTERIOR_ORIGIN.x - 0.10,
-      CABIN_INTERIOR_ORIGIN.y + 0.78,
-      CABIN_INTERIOR_ORIGIN.z - 0.45
+      CABIN_INTERIOR_ORIGIN.x - 0.16,
+      CABIN_INTERIOR_ORIGIN.y + 0.72,
+      CABIN_INTERIOR_ORIGIN.z - 0.32
     );
     controls.update();
     audio.playUiChime();

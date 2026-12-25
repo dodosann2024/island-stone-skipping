@@ -180,20 +180,20 @@ export function buildUnifiedFurnitureDescriptor(kindId, ctx) {
   }
 
   if (kindId === "bed_sit") {
-    const bedFrontZ = CABIN_INTERIOR_ORIGIN.z + CABIN_LAYOUT.bedCenter.z + S.bed.frameLengthM * 0.5;
+    const bedEastX = CABIN_INTERIOR_ORIGIN.x + CABIN_LAYOUT.bedCenter.x + S.bed.frameWidthM * 0.5;
     const bPos = new THREE.Vector3(
-      CABIN_INTERIOR_ORIGIN.x + CABIN_LAYOUT.bedCenter.x,
+      bedEastX - 0.13,
       cabinFloorY,
-      bedFrontZ - 0.14
+      CABIN_INTERIOR_ORIGIN.z + CABIN_LAYOUT.bedCenter.z + 0.12
     );
     return finalizeDescriptor({
       id: "bed_sit",
       name: "床边坐姿",
       seatCenter: bPos,
-      seatYaw: 0.05,
-      seatTopY: cabinFloorY + S.bed.mattressTopHeightM - 0.045,
+      seatYaw: Math.PI * 0.5,
+      seatTopY: cabinFloorY + S.bed.mattressTopHeightM - 0.025,
       seatDepth: 0.24,
-      seatWidth: 0.92,
+      seatWidth: 1.20,
       seatFrontZ: 0.12,
       hasBackrest: false,
       backrestZ: -0.12,

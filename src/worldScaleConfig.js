@@ -85,8 +85,77 @@ export const BOY_ANTHROPOMETRICS = Object.freeze({
 
 const B = BOY_ANTHROPOMETRICS;
 
+/**
+ * Three evaluated cabin spatial scale schemes (Compact / Standard / Cozy-Spacious).
+ * All share identical ergonomic furniture dimensions and 6 clear functional zones.
+ */
+export const CABIN_SCHEMES = Object.freeze({
+  compact: Object.freeze({
+    id: "compact",
+    label: "Scheme A — Compact (紧凑型)",
+    interiorWidthM: 3.80,
+    interiorDepthM: 3.00,
+    interiorCeilingHeightM: 2.05,
+    doorClearWidthM: 0.78,
+    doorClearHeightM: 1.68,
+    wallT: 0.08,
+    bedCenter: Object.freeze({ x: -1.34, z: -0.58 }),
+    tableCenter: Object.freeze({ x: 0.82, z: 0.36 }),
+    chairCenter: Object.freeze({ x: 0.82, z: 0.78 }),
+    shelfCenter: Object.freeze({ x: -1.65, z: 0.96 }),
+    hearthCenter: Object.freeze({ x: 1.18, z: -1.21 }),
+    windowCenterX: -0.22,
+    rugCenter: Object.freeze({ x: -0.20, z: 0.16 }),
+    rugWidthM: 1.16,
+    rugDepthM: 0.88,
+    plantCenter: Object.freeze({ x: -1.60, z: 0.38 }),
+  }),
+  standard: Object.freeze({
+    id: "standard",
+    label: "Scheme B — Standard (标准型)",
+    interiorWidthM: 4.20,
+    interiorDepthM: 3.30,
+    interiorCeilingHeightM: 2.15,
+    doorClearWidthM: 0.80,
+    doorClearHeightM: 1.72,
+    wallT: 0.08,
+    bedCenter: Object.freeze({ x: -1.52, z: -0.68 }),
+    tableCenter: Object.freeze({ x: 0.96, z: 0.36 }),
+    chairCenter: Object.freeze({ x: 0.96, z: 0.78 }),
+    shelfCenter: Object.freeze({ x: -1.84, z: 1.04 }),
+    hearthCenter: Object.freeze({ x: 1.34, z: -1.36 }),
+    windowCenterX: -0.24,
+    rugCenter: Object.freeze({ x: -0.22, z: 0.16 }),
+    rugWidthM: 1.28,
+    rugDepthM: 0.96,
+    plantCenter: Object.freeze({ x: -1.78, z: 0.40 }),
+  }),
+  cozy: Object.freeze({
+    id: "cozy",
+    label: "Scheme C — Cozy-Spacious (舒适型)",
+    interiorWidthM: 4.50,
+    interiorDepthM: 3.60,
+    interiorCeilingHeightM: 2.20,
+    doorClearWidthM: 0.82,
+    doorClearHeightM: 1.76,
+    wallT: 0.08,
+    bedCenter: Object.freeze({ x: -1.66, z: -0.80 }),
+    tableCenter: Object.freeze({ x: 1.08, z: 0.38 }),
+    chairCenter: Object.freeze({ x: 1.08, z: 0.80 }),
+    shelfCenter: Object.freeze({ x: -1.99, z: 1.14 }),
+    hearthCenter: Object.freeze({ x: 1.46, z: -1.51 }),
+    windowCenterX: -0.25,
+    rugCenter: Object.freeze({ x: -0.22, z: 0.16 }),
+    rugWidthM: 1.38,
+    rugDepthM: 1.04,
+    plantCenter: Object.freeze({ x: -1.92, z: 0.38 }),
+  }),
+});
+
+export const ACTIVE_CABIN_SCHEME = CABIN_SCHEMES.standard;
+
 export const ERGONOMIC_STANDARDS = Object.freeze({
-  // Bench (2-seater outdoor timber bench)
+  // Bench (2-seater outdoor timber bench) — 100% untouched from P2
   bench: Object.freeze({
     overallWidthM: 1.20,
     clearSeatWidthM: 1.08,
@@ -101,7 +170,7 @@ export const ERGONOMIC_STANDARDS = Object.freeze({
     obbHalfZ: 0.28,
   }),
 
-  // Beach Lounge Chair (low coastal slatted/canvas recliner)
+  // Beach Lounge Chair (low coastal slatted/canvas recliner) — 100% untouched from P2
   loungeChair: Object.freeze({
     overallWidthM: 0.62,
     usableSlingWidthM: 0.52,                  // shoulder 0.368 m + 0.15 m comfort margin
@@ -117,57 +186,66 @@ export const ERGONOMIC_STANDARDS = Object.freeze({
     obbHalfZ: 0.78,
   }),
 
-  // Regular Indoor Chair
+  // Regular Indoor Chair (ergonomic cottage spindle-back chair — never shrunken!)
   chair: Object.freeze({
-    seatHeightM: 0.190,
-    seatWidthM: 0.38,
-    seatDepthM: 0.235,
-    backrestTopHeightM: 0.555,
+    seatHeightM: 0.215,                       // matches boy lower legs for flat grounded feet
+    seatWidthM: 0.38,                         // generous independent seat width
+    seatDepthM: 0.26,                         // usable seat depth for full thigh support
+    backrestTopHeightM: 0.62,                 // supportive spindle backrest clearing hat brim
   }),
 
-  // Dining / Writing Table
+  // Dining / Writing Table (aligned to seated elbow height & clear under-table knee room)
   table: Object.freeze({
-    topHeightM: 0.46,                         // seatHeight (0.24) + 0.22 m knee/elbow clearance
-    widthM: 0.95,
-    depthM: 0.62,
-    topThicknessM: 0.05,
-    apronClearanceM: 0.41,                    // >= 0.39 m (> seatedKneeTopHeightM 0.370 m)
+    topHeightM: 0.43,                         // matches boy's natural seated elbow height
+    widthM: 0.90,
+    depthM: 0.54,
+    topThicknessM: 0.028,
+    apronClearanceM: 0.38,                    // > 0.370 m seatedKneeTopHeightM for clean leg tuck
   }),
 
-  // Bed, Mattress, Pillow, Quilt
+  // Real Wooden Bedstead, Mattress, Pillow, Quilt
   bed: Object.freeze({
-    frameWidthM: 1.05,
-    frameLengthM: 1.60,                       // lyingFlatTotalLengthM (1.323) + 0.28 m margin
-    frameHeightM: 0.16,
-    mattressWidthM: 0.98,
-    mattressLengthM: 1.52,
+    frameWidthM: 0.88,
+    frameLengthM: 1.64,                       // lyingFlatTotalLengthM (1.323) + 0.32 m headboard/foot margin
+    frameHeightM: 0.12,                       // timber rails + legs with real 0.075 m under-bed clearance
+    headboardHeightM: 0.68,
+    footboardHeightM: 0.32,
+    mattressWidthM: 0.82,
+    mattressLengthM: 1.54,
     mattressThicknessM: 0.12,
-    mattressTopHeightM: 0.28,                 // frame 0.16 + mattress 0.12 = 0.28 m above floor
-    pillowWidthM: 0.46,
-    pillowDepthM: 0.28,
-    pillowHeightM: 0.11,
-    quiltWidthM: 0.96,
-    quiltLengthM: 1.08,
+    mattressTopHeightM: 0.24,                 // 0.12 m slatted frame support + 0.12 m mattress = 0.24 m bed surface
+    pillowWidthM: 0.38,
+    pillowDepthM: 0.24,
+    pillowHeightM: 0.08,
+    quiltWidthM: 0.82,
+    quiltLengthM: 1.04,
   }),
 
   // Wooden Cabin (Exterior & Interior)
   cabin: Object.freeze({
-    doorClearWidthM: 0.85,                    // > hat width 0.583 m + 0.27 m passage margin
-    doorClearHeightM: 1.68,                   // 1.27x boy height (1.323 m)
+    doorClearWidthM: ACTIVE_CABIN_SCHEME.doorClearWidthM,
+    doorClearHeightM: ACTIVE_CABIN_SCHEME.doorClearHeightM,
+    doorHandleHeightM: 0.70,                  // natural reachable height for 1.323 m boy
     windowSillHeightM: 0.68,                  // well below boy eye level (0.995 m)
-    windowWidthM: 1.25,
-    windowHeightM: 0.90,
-    hearthHeightM: 0.68,
-    shelfHeightM: 1.15,
-    interiorCeilingHeightM: 2.35,             // 1.78x boy height — cozy cottage proportion
-    interiorWidthM: 4.80,
-    interiorDepthM: 4.20,
-    exteriorScaleRecommendation: 0.84,        // brings exterior roof peak to ~3.87 m & porch door to ~1.65 m
+    windowWidthM: 1.10,
+    windowHeightM: 0.84,                      // top at 1.52 m
+    hearthHeightM: 0.96,                      // real stone/brick fireplace mantel height
+    fireplaceWidthM: 1.08,
+    fireplaceDepthM: 0.42,
+    hearthPadWidthM: 1.22,
+    hearthPadDepthM: 0.60,
+    shelfWidthM: 0.80,                        // storage cabinet/bookshelf along West wall (width along Z)
+    shelfHeightM: 1.18,
+    shelfDepthM: 0.34,
+    interiorCeilingHeightM: ACTIVE_CABIN_SCHEME.interiorCeilingHeightM,
+    interiorWidthM: ACTIVE_CABIN_SCHEME.interiorWidthM,
+    interiorDepthM: ACTIVE_CABIN_SCHEME.interiorDepthM,
+    exteriorScaleRecommendation: 0.84,        // untouched exterior cottage scale
     exteriorObbHalfX: 1.75,
     exteriorObbHalfZ: 1.45,
   }),
 
-  // Wooden Pier
+  // Wooden Pier — 100% untouched
   pier: Object.freeze({
     walkableWidthM: 2.18,                     // comfortable 2-person coastal pier (~1.65x boy height)
     scaleX: 0.84,
@@ -180,7 +258,7 @@ export const ERGONOMIC_STANDARDS = Object.freeze({
     maxBeachTransitionStepM: 0.14,
   }),
 
-  // Stone Steps & Railings
+  // Stone Steps & Railings — 100% untouched
   stairs: Object.freeze({
     targetRiserHeightM: 0.135,                // <= 0.14 m (<= 0.44x total leg length 0.315 m)
     maxRiserHeightM: 0.14,
@@ -197,7 +275,7 @@ export const ERGONOMIC_STANDARDS = Object.freeze({
     handrailHeightM: 0.68,                    // waist-to-chest safety rail (~0.51x boy height)
   }),
 
-  // Campfire & Props
+  // Campfire & Props — 100% untouched
   campfire: Object.freeze({
     stoneRingScale: 0.68,
     stoneRingDiameterM: 1.25,
@@ -220,17 +298,21 @@ export const ERGONOMIC_STANDARDS = Object.freeze({
 
 /**
  * Shared cabin interior layout coordinates (relative to CABIN_INTERIOR_ORIGIN, floor top at y = 0.06).
- * Imported by cabinInterior.js, contactWorld.js, and roam.js so visual, collision, and spots stay locked.
+ * Imported by cabinInterior.js, contactWorld.js, furnitureInterface.js, and roam.js so visual, collision, and spots stay locked.
  */
 export const CABIN_LAYOUT = Object.freeze({
   floorTopY: 0.06,
-  halfW: ERGONOMIC_STANDARDS.cabin.interiorWidthM * 0.5,   // 2.40 m
-  halfD: ERGONOMIC_STANDARDS.cabin.interiorDepthM * 0.5,   // 2.10 m
-  wallT: 0.10,
-  bedCenter: Object.freeze({ x: -1.55, z: -0.60 }),        // spans x [-2.075, -1.025], z [-1.40, +0.20]
-  tableCenter: Object.freeze({ x: 1.18, z: 0.18 }),        // spans x [+0.705, +1.655], z [-0.13, +0.49]
-  chairCenter: Object.freeze({ x: 1.18, z: 0.88 }),        // facing -Z toward table
-  shelfCenter: Object.freeze({ x: 1.98, z: -1.62 }),       // along north-east corner
-  hearthCenter: Object.freeze({ x: -0.62, z: -1.82 }),     // north wall left of window
-  windowCenterX: 0.68,                                     // north wall right of hearth
+  halfW: ACTIVE_CABIN_SCHEME.interiorWidthM * 0.5,
+  halfD: ACTIVE_CABIN_SCHEME.interiorDepthM * 0.5,
+  wallT: ACTIVE_CABIN_SCHEME.wallT,
+  bedCenter: ACTIVE_CABIN_SCHEME.bedCenter,
+  tableCenter: ACTIVE_CABIN_SCHEME.tableCenter,
+  chairCenter: ACTIVE_CABIN_SCHEME.chairCenter,
+  shelfCenter: ACTIVE_CABIN_SCHEME.shelfCenter,
+  hearthCenter: ACTIVE_CABIN_SCHEME.hearthCenter,
+  windowCenterX: ACTIVE_CABIN_SCHEME.windowCenterX,
+  rugCenter: ACTIVE_CABIN_SCHEME.rugCenter,
+  rugWidthM: ACTIVE_CABIN_SCHEME.rugWidthM,
+  rugDepthM: ACTIVE_CABIN_SCHEME.rugDepthM,
+  plantCenter: ACTIVE_CABIN_SCHEME.plantCenter,
 });
