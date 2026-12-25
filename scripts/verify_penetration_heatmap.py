@@ -149,6 +149,47 @@ def main():
                 }
                 print(f"[AUDIT {name}] steps={rep['totalStepsScanned']} redEvents={rep['totalRedEvents']} pairMax={rep['pairMaxDepthMm']}", flush=True)
 
+            # 0. Isolated Fresh-Session Beach Lounger First-Visit (catches uninitialized rest pose before any other furniture!)
+            def sc_lounger_first_visit():
+                nonlocal frame
+                print("[START 0_lounger_first_visit]", flush=True)
+                fresh_page = browser.new_page(viewport={"width": 1920, "height": 1080})
+                fresh_page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
+                fresh_page.on("pageerror", lambda e: page_errors.append(str(e)))
+                try:
+                    fresh_page.goto(f"{BASE_URL}/?roam=1", wait_until="domcontentloaded", timeout=30000)
+                    for _ in range(400):
+                        if fresh_page.evaluate("() => { window.__stepFrame(33.333); return Boolean(window.__GAME__?.isReady?.()); }"):
+                            break
+                        time.sleep(0.03)
+                    fresh_page.add_style_tag(content=HIDE_HUD_CSS)
+                    fresh_cdp = fresh_page.context.new_cdp_session(fresh_page)
+                    fresh_page.evaluate("""() => {
+                        window.__GAME__.setPreset('hero', true);
+                        window.__GAME__.roamFollowCam(true);
+                        window.__physicsDebug.getRoam().setPenetrationHeatmap(true);
+                        window.__physicsDebug.getRoam().getPenetrationAuditor().resetRecording();
+                    }""")
+                    frame = step_and_scan(fresh_page, 6, frame, "lounger_first_init")["endFrame"]
+                    fresh_page.evaluate("() => window.__physicsDebug.getRoam().debugInteract('lounge')")
+                    frame = step_and_scan(fresh_page, 105, frame, "lounger_first_enter_and_recline")["endFrame"]
+                    bpos = fresh_page.evaluate("() => window.__GAME__.getState().roam.boy")
+                    capture_heatmap(fresh_page, fresh_cdp, os.path.join(HM_DIR, "hm_00_lounger_first_visit.png"), [bpos[0]-1.55, bpos[1]+0.92, bpos[2]+1.35], [bpos[0], bpos[1]+0.48, bpos[2]], frame, "lounger_first_rest")
+                    fresh_page.evaluate("() => window.__GAME__.roamStand()")
+                    frame = step_and_scan(fresh_page, 85, frame, "lounger_first_exit")["endFrame"]
+                    rep = fresh_page.evaluate("() => window.__physicsDebug.getRoam().getPenetrationAuditor().flushAndGetReport()")
+                    scenarios["0_lounger_first_visit"] = {
+                        "stepsScanned": rep["totalStepsScanned"],
+                        "pairMaxDepthMm": rep["pairMaxDepthMm"],
+                        "pairRedFrames": rep["pairRedFrames"],
+                        "totalRedEvents": rep["totalRedEvents"],
+                        "topEvents": rep["illegalPenetrationEvents"][:8],
+                    }
+                    print(f"[AUDIT 0_lounger_first_visit] steps={rep['totalStepsScanned']} redEvents={rep['totalRedEvents']} pairMax={rep['pairMaxDepthMm']}", flush=True)
+                finally:
+                    fresh_page.close()
+            sc_lounger_first_visit()
+
             # 1. Beach Walk (Start -> Walk -> Turn -> Stop)
             def sc_walk():
                 nonlocal frame

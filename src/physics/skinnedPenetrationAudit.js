@@ -329,7 +329,11 @@ export function createSkinnedPenetrationAuditor({
             vStatus = Math.max(vStatus, recordPair("head_vs_pillow", dMm, true, sv.boneName, "bed_pillow_xpbd", _v));
           }
         }
-        if (reg === "upperBack" || reg === "lowerBack" || reg === "pelvis") {
+        if (
+          reg === "head" || reg === "upperBack" || reg === "lowerBack" || reg === "pelvis" ||
+          reg === "thighL" || reg === "thighR" || reg === "calfL" || reg === "calfR" ||
+          reg === "footL" || reg === "footR"
+        ) {
           const mY = sampleSoftSurfaceHeight("bed_mattress", _v.x, _v.z);
           if (mY != null) {
             const dMm = (mY - _v.y) * 1000;
@@ -447,7 +451,7 @@ export function createSkinnedPenetrationAuditor({
             const cY = sampleSoftSurfaceHeight("lounge_sling", _v.x, _v.z);
             if (cY != null) {
               const dMm = (cY - _v.y) * 1000;
-              if (dMm > 0 && dMm < 180) {
+              if (dMm > 0) {
                 vStatus = Math.max(vStatus, recordPair("body_vs_lounger_canvas", dMm, true, sv.boneName, "lounge_sling_xpbd", _v));
               }
             }
