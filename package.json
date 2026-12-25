@@ -16,7 +16,9 @@
     "test:penetration": "/workspace/.pwvenv/bin/python scripts/verify_penetration_heatmap.py",
     "test:regression-gate": "npm run test:stage1 && npm run test:penetration && /workspace/.pwvenv/bin/python scripts/verify_golden_baselines.py",
     "test:skills14a": "node skills/character-rigging/scripts/verify_character_rigging.mjs && node skills/character-animation/scripts/verify_character_animation.mjs && node skills/motion-retargeting/scripts/verify_motion_retargeting.mjs && node skills/blender-modeling/scripts/verify_glb_pipeline.mjs && node skills/environment-design/scripts/verify_environment_design.mjs && node skills/lighting-rendering/scripts/verify_lighting_rendering.mjs",
-    "test:stage14a": "npm run test:skills14a && /workspace/.pwvenv/bin/python scripts/verify_stage14a.py"
+    "test:stage14a": "npm run test:skills14a && /workspace/.pwvenv/bin/python scripts/verify_stage14a.py",
+    "test:marathon": "/workspace/.pwvenv/bin/python scripts/verify_stage14b_marathon.py",
+    "test:stress10": "/workspace/.pwvenv/bin/python scripts/verify_stage14b_stress.py"
   },
   "dependencies": {
     "three": "^0.188.0",
