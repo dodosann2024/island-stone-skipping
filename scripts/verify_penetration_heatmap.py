@@ -153,7 +153,9 @@ def main():
             def sc_lounger_first_visit():
                 nonlocal frame
                 print("[START 0_lounger_first_visit]", flush=True)
-                fresh_page = browser.new_page(viewport={"width": 1920, "height": 1080})
+                fresh_ctx = browser.new_context(viewport={"width": 1920, "height": 1080})
+                fresh_ctx.add_init_script(INIT_VIRTUAL_CLOCK)
+                fresh_page = fresh_ctx.new_page()
                 fresh_page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
                 fresh_page.on("pageerror", lambda e: page_errors.append(str(e)))
                 try:
@@ -187,7 +189,7 @@ def main():
                     }
                     print(f"[AUDIT 0_lounger_first_visit] steps={rep['totalStepsScanned']} redEvents={rep['totalRedEvents']} pairMax={rep['pairMaxDepthMm']}", flush=True)
                 finally:
-                    fresh_page.close()
+                    fresh_ctx.close()
             sc_lounger_first_visit()
 
             # 1. Beach Walk (Start -> Walk -> Turn -> Stop)

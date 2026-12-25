@@ -712,8 +712,8 @@ export function createRoamSystem(ctx) {
       // Full-body skinned-bottom mattress clearance (thighL/R, calfL/R, footL/R, pelvis, head) across entire transition
       const bedCX = CABIN_INTERIOR_ORIGIN.x + CABIN_LAYOUT.bedCenter.x;
       const bedCZ = CABIN_INTERIOR_ORIGIN.z + CABIN_LAYOUT.bedCenter.z;
-      const bedHX = S.bed.mattressWidthM * 0.5 + 0.04;
-      const bedHZ = S.bed.mattressLengthM * 0.5 + 0.04;
+      const bedHX = S.bed.mattressWidthM * 0.5 + 0.005;
+      const bedHZ = S.bed.mattressLengthM * 0.5 + 0.005;
       const px = getBodyProxies?.();
       if (px?.measureSkinnedBottoms) {
         const sb = px.measureSkinnedBottoms();

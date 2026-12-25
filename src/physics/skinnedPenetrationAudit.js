@@ -271,11 +271,13 @@ export function createSkinnedPenetrationAuditor({
     const deskTopY = cabinFloorY + S.table.topHeightM;
     const deskBotY = cabinFloorY + S.table.apronClearanceM;
 
-    // Cabin bed bounds
+    // Cabin bed bounds (exact mattress surface footprint — no outside-air padding!)
     const bedCX = cabinOrigin.x + L.bedCenter.x;
     const bedCZ = cabinOrigin.z + L.bedCenter.z;
     const bedHX = S.bed.frameWidthM * 0.5;
     const bedHZ = S.bed.frameLengthM * 0.5;
+    const mattHX = S.bed.mattressWidthM * 0.5;
+    const mattHZ = S.bed.mattressLengthM * 0.5;
     const pillowZMin = bedCZ - bedHZ + 0.04;
     const pillowZMax = bedCZ - bedHZ + 0.50;
 
@@ -321,7 +323,7 @@ export function createSkinnedPenetrationAuditor({
       const reg = sv.region;
 
       // --- PAIR 1 & 2: head_vs_pillow & back_vs_mattress (indoor bed) ---
-      if (insideCabin && Math.abs(_v.x - bedCX) <= bedHX + 0.04 && Math.abs(_v.z - bedCZ) <= bedHZ + 0.04) {
+      if (insideCabin && Math.abs(_v.x - bedCX) <= mattHX && Math.abs(_v.z - bedCZ) <= mattHZ) {
         if (reg === "head" && _v.z >= pillowZMin && _v.z <= pillowZMax) {
           const pY = sampleSoftSurfaceHeight("bed_pillow", _v.x, _v.z);
           if (pY != null) {
