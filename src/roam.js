@@ -857,7 +857,7 @@ export function createRoamSystem(ctx) {
     const standY = insideCabin ? CABIN_INTERIOR_ORIGIN.y + 0.06 : groundY(exitPt.x, exitPt.z);
     restTo.set(exitPt.x, standY, exitPt.z);
     restFromYaw = yaw;
-    restToYaw = yaw;
+    restToYaw = (pose === "lie" && insideCabin) ? Math.PI * 0.5 : yaw;
     restBlendTarget = 0;
     restSettled = false;
     restBlendStamp = lastElapsed;
