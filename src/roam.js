@@ -612,29 +612,30 @@ export function createRoamSystem(ctx) {
     const recline = easeInOut(THREE.MathUtils.clamp((blend - 0.48) / 0.52, 0, 1));
     const pelvis = bone("Pelvis");
     if (pelvis) {
-      pelvis.position.y -= 0.018 * sit;
-      pelvis.rotation.x -= 0.18 * sit + 1.255 * recline;
+      pelvis.position.y -= 0.014 * sit;
+      // Natural pillow-propped supine angle (~13 deg torso elevation so head rests ON pillow while pelvis rests ON mattress)
+      pelvis.rotation.x -= 0.18 * sit + 1.14 * recline;
     }
     const spine = bone("Spine");
     const chest = bone("Chest");
-    if (spine) spine.rotation.x += 0.02 * recline;
-    if (chest) chest.rotation.x += 0.03 * recline;
+    if (spine) spine.rotation.x += 0.04 * recline;
+    if (chest) chest.rotation.x += 0.05 * recline;
     const thighL = bone("ThighL");
     const thighR = bone("ThighR");
     const shinL = bone("ShinL");
     const shinR = bone("ShinR");
-    if (thighL) thighL.rotation.x -= (1.22 * sit - 1.08 * swing - 0.08 * recline);
-    if (thighR) thighR.rotation.x -= (1.22 * sit - 1.08 * swing - 0.08 * recline);
-    if (shinL) shinL.rotation.x += (-1.2 * sit + 1.18 * swing + 0.08 * recline);
-    if (shinR) shinR.rotation.x += (-1.2 * sit + 1.18 * swing + 0.08 * recline);
+    if (thighL) thighL.rotation.x -= (1.22 * sit - 1.06 * swing - 0.04 * recline);
+    if (thighR) thighR.rotation.x -= (1.22 * sit - 1.06 * swing - 0.04 * recline);
+    if (shinL) shinL.rotation.x += (-1.2 * sit + 1.16 * swing + 0.06 * recline);
+    if (shinR) shinR.rotation.x += (-1.2 * sit + 1.16 * swing + 0.06 * recline);
     const footL = bone("FootL");
     const footR = bone("FootR");
     if (footL) {
-      footL.rotation.x += 0.52 * recline;
+      footL.rotation.x += 0.48 * recline;
       footL.rotation.z += 0.18 * recline;
     }
     if (footR) {
-      footR.rotation.x += 0.52 * recline;
+      footR.rotation.x += 0.48 * recline;
       footR.rotation.z -= 0.18 * recline;
     }
     const armL = bone("UpperArmL");
@@ -643,35 +644,66 @@ export function createRoamSystem(ctx) {
     const foreR = bone("ForearmR");
     const handL = bone("HandL");
     const handR = bone("HandR");
+    // Gently abduct arms outward beside torso on mattress so arms/hands NEVER self-clip into torso
     if (armL) {
-      armL.rotation.z += 0.12 * recline + 0.04 * sit;
-      armL.rotation.x -= 0.06 * recline;
+      armL.rotation.z -= 0.22 * recline + 0.10 * sit;
+      armL.rotation.x -= 0.04 * recline;
     }
     if (armR) {
-      armR.rotation.z -= 0.12 * recline + 0.04 * sit;
-      armR.rotation.x -= 0.06 * recline;
+      armR.rotation.z += 0.22 * recline + 0.10 * sit;
+      armR.rotation.x -= 0.04 * recline;
     }
     if (foreL) {
-      foreL.rotation.x -= 0.22 * recline + 0.18 * sit;
-      foreL.rotation.y += 0.08 * recline;
+      foreL.rotation.x -= 0.14 * recline + 0.12 * sit;
+      foreL.rotation.y -= 0.06 * recline;
     }
     if (foreR) {
-      foreR.rotation.x -= 0.22 * recline + 0.18 * sit;
-      foreR.rotation.y -= 0.08 * recline;
+      foreR.rotation.x -= 0.14 * recline + 0.12 * sit;
+      foreR.rotation.y += 0.06 * recline;
     }
-    if (handL) handL.rotation.x += 0.18 * recline;
-    if (handR) handR.rotation.x += 0.18 * recline;
+    if (handL) handL.rotation.x += 0.14 * recline;
+    if (handR) handR.rotation.x += 0.14 * recline;
     const neck = bone("Neck");
     const head = bone("Head");
-    // Prop the hatless head gently onto the pillow bowl with zero occiput penetration
-    if (neck) neck.rotation.x += 0.14 * recline;
+    // Prop the hatless head gently onto the live XPBD pillow bowl with zero occiput penetration
+    if (neck) neck.rotation.x += 0.20 * recline;
     if (head) {
-      head.rotation.x += 0.10 * recline;
-      head.rotation.y += Math.sin(elapsed * 0.5) * 0.03 * recline;
+      head.rotation.x += 0.16 * recline;
+      head.rotation.y += Math.sin(elapsed * 0.5) * 0.025 * recline;
     }
-    const breath = Math.sin(elapsed * 1.28) * 0.03;
+    const breath = Math.sin(elapsed * 1.28) * 0.025;
     if (chest) chest.rotation.x += breath * recline;
-    if (spine) spine.position.y += breath * 0.4 * recline;
+    if (spine) spine.position.y += breath * 0.35 * recline;
+
+    // Live XPBD mattress + pillow clearance enforcement across EVERY step of recline, sleep & wake
+    const boy = getBoy();
+    const bones = getBones();
+    if (boy && bones?.Pelvis && insideCabin) {
+      boy.updateMatrixWorld(true);
+      const pw = new THREE.Vector3();
+      const cw = new THREE.Vector3();
+      const hw = new THREE.Vector3();
+      bones.Pelvis.getWorldPosition(pw);
+      (bones.Chest || bones.Pelvis).getWorldPosition(cw);
+      (bones.Head || bones.Chest || bones.Pelvis).getWorldPosition(hw);
+      const mY = sampleSoftSurfaceHeight("bed_mattress", pw.x, pw.z);
+      const pY = sampleSoftSurfaceHeight("bed_pillow", hw.x, hw.z);
+      let lift = 0;
+      if (mY != null) {
+        const minPelvisY = mY + 0.074 * BOY_SCALE_FACTOR - 0.008;
+        const minChestY = mY + 0.070 * BOY_SCALE_FACTOR - 0.008;
+        lift = Math.max(lift, minPelvisY - pw.y, minChestY - cw.y);
+      }
+      if (pY != null && blend > 0.30) {
+        const minHeadY = pY + 0.118 * BOY_SCALE_FACTOR - 0.008;
+        lift = Math.max(lift, minHeadY - hw.y);
+      }
+      if (lift > 0.001) {
+        boyPos.y += lift;
+        boy.position.y = boyPos.y;
+        boy.updateMatrixWorld(true);
+      }
+    }
   }
 
   function easeInOut(t) {
@@ -725,14 +757,26 @@ export function createRoamSystem(ctx) {
     // below the pelvis/thigh line, not at the dangling feet.
     let contactY = pelvis.y - 0.052 * BOY_SCALE_FACTOR;
     if (pose === "lounge") contactY = pelvis.y - 0.052 * BOY_SCALE_FACTOR;
-    if (pose === "lie") contactY = Math.min(pelvis.y - 0.048 * BOY_SCALE_FACTOR, chest.y - 0.042 * BOY_SCALE_FACTOR);
+    if (pose === "lie") contactY = Math.min(pelvis.y - 0.074 * BOY_SCALE_FACTOR, chest.y - 0.070 * BOY_SCALE_FACTOR);
 
-    const surfaceY = (pose === "lie" && insideCabin) ? (CABIN_INTERIOR_ORIGIN.y + CABIN_LAYOUT.floorTopY + S.bed.mattressTopHeightM - 0.008) : sampleSupportY(support.root, pelvis.x, pelvis.z, support.fromY);
+    const liveBedY = (pose === "lie" && insideCabin) ? sampleSoftSurfaceHeight("bed_mattress", pelvis.x, pelvis.z) : null;
+    const surfaceY = (pose === "lie" && insideCabin) ? (liveBedY ?? (CABIN_INTERIOR_ORIGIN.y + CABIN_LAYOUT.floorTopY + S.bed.mattressTopHeightM - 0.008)) : sampleSupportY(support.root, pelvis.x, pelvis.z, support.fromY);
     if (surfaceY == null) return;
     const gap = contactY - surfaceY;
     if (!restSettled || pose === "lounge") {
       // Lift a buried body onto the support, or close a hover gap, then keep a small contact sink.
-      if (Math.abs(gap) > 0.003) boyPos.y -= gap - support.sink;
+      if (pose === "lie" && insideCabin) {
+        const pY = sampleSoftSurfaceHeight("bed_pillow", head.x, head.z);
+        let deltaY = -(gap - support.sink);
+        if (pY != null) {
+          const minHeadY = pY + 0.118 * BOY_SCALE_FACTOR - 0.008;
+          const headAfter = head.y + deltaY;
+          if (headAfter < minHeadY) deltaY += (minHeadY - headAfter);
+        }
+        if (Math.abs(deltaY) > 0.003) boyPos.y += deltaY;
+      } else if (Math.abs(gap) > 0.003) {
+        boyPos.y -= gap - support.sink;
+      }
       restSettled = true;
       restTo.y = boyPos.y;
     }
@@ -1543,9 +1587,15 @@ export function createRoamSystem(ctx) {
         }
       } else if (exitingPose) {
         boyPos.lerpVectors(restTo, restFrom, t);
+        if (restKind === "lie" && t > 0.02 && t < 0.98) {
+          boyPos.y += 0.11 * Math.sin(t * Math.PI);
+        }
         yaw = angLerp(restToYaw, restFromYaw, t);
       } else {
         boyPos.lerpVectors(restFrom, restTo, t);
+        if (restKind === "lie" && t > 0.02 && t < 0.98) {
+          boyPos.y += 0.11 * Math.sin(t * Math.PI);
+        }
         yaw = angLerp(restFromYaw, restToYaw, t);
       }
       boy.position.copy(boyPos);

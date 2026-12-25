@@ -110,7 +110,18 @@ export function createLifeSense({ getBoy, getBones }) {
     return g;
   }
 
+  // Disabled until exact live-rendered eye-socket coordinates are calibrated in a dedicated close-up
+  const ENABLE_EYELID_OVERLAY = false;
+
   function ensureEyelids() {
+    if (!ENABLE_EYELID_OVERLAY) {
+      if (eyelidRoot && eyelidRoot.parent) {
+        eyelidRoot.parent.remove(eyelidRoot);
+        eyelidRoot = null;
+        attachedHead = null;
+      }
+      return false;
+    }
     const bones = getBones?.();
     const head = bones?.Head;
     if (!head) return false;
