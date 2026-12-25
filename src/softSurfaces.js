@@ -345,9 +345,9 @@ export function createLoungeSling(loungeRoot) {
     const pos = geo.attributes.position;
     const rest = new Float32Array(pos.count * 3);
 
-    // Measured center Z-Y contour of lounge_chair_s0.glb (z from -0.72 head to +0.68 foot)
-    const zKnots = [-0.72, -0.58, -0.32, -0.02, 0.24, 0.52, 0.68];
-    const yKnots = [0.715, 0.655, 0.435, 0.285, 0.242, 0.248, 0.268];
+    // Exact measured center Z-Y contour of lounge_chair_s0.glb along its principal axis (head -0.80 to foot +0.80)
+    const zKnots = [-0.80, -0.60, -0.40, -0.20, 0.00, 0.20, 0.40, 0.60, 0.80];
+    const yKnots = [0.950, 0.830, 0.660, 0.510, 0.410, 0.360, 0.336, 0.346, 0.380];
     function evalVintageProfile(v) {
       const z = THREE.MathUtils.lerp(zKnots[0], zKnots[zKnots.length - 1], v);
       for (let k = 0; k < zKnots.length - 1; k++) {
@@ -373,6 +373,7 @@ export function createLoungeSling(loungeRoot) {
 
     const probe = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide }));
     probe.name = "lounge_canvas_probe";
+    probe.rotation.y = -0.0637; // align with measured principal axis of lounge_chair_s0.glb
     probe.visible = true;
     probe.userData.skipSupport = false;
     probe.userData.softSling = true;

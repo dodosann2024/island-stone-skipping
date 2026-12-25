@@ -5,13 +5,13 @@
   "backupTag": "v-pre-commercial-rebuild-59015ed",
   "updatedAt": "2026-12-25T22:10:00+08:00",
   "summary": {
-    "total": 24,
+    "total": 28,
     "P0": 4,
     "P1": 8,
     "P2": 8,
     "P3": 4,
     "open": 6,
-    "verified": 18,
+    "verified": 22,
     "p0Open": 0,
     "p1Open": 1,
     "p2Open": 7,
@@ -449,6 +449,43 @@
       ],
       "testResult": "verified — documented honestly and fallback verified",
       "status": "verified"
+    },
+    {
+      "id": "DEF-025",
+      "severity": "P0",
+      "status": "verified",
+      "stage": 11,
+      "title": "Beach lounger sideways rail alignment & severe torso/arm clipping (04_lounger_lie.png)",
+      "evidence": "Measured on lounge_chair_s0.glb: lounge_sit placed seatCenter at t=0, s=+0.22 m directly over the angled wooden side rail (railMaxY=0.518..0.658 m) with seatYaw=lcYaw+PI/2; GLB also has -3.65 deg internal yaw offset (trueWorldYaw=-0.3437 rad vs lc.rotation.y=-0.28).",
+      "resolution": "Verified in Stage 11 (npm run test:stage11 + visual review of /workspace/stage11_acceptance/keyframes/03_lounger_settled.png): Built geometrically grounded getLoungeLocalFrame() in furnitureInterface.js from exact measured lounge_chair_s0.glb principal axis (trueWorldYaw=-0.3437 rad, -3.65 deg GLB offset), relocated lounge_sit entry to low flat rail zone (t=+0.38 m, railMaxY=0.335 m), aligned lounge_canvas_probe to measured contour, and refined applyLoungePose legs/arms. Live metrics: lateralSM=0.000 m, longTM=0.140 m, yawErrDeg=0.00 deg, restBlend=1.0, 0 wood-rail clipping."
+    },
+    {
+      "id": "DEF-026",
+      "severity": "P0",
+      "status": "verified",
+      "stage": 11,
+      "title": "Continuous full-island life-scene navigation stalls (Segments 5/6/9) & Segment 8 bed prop handoff failure (teleportCount=47, sleepOwnership=worn)",
+      "evidence": "continuous_life_scene_trace.json: Segment 5 arrivalDistM=1.42 m, Segment 6 porchDistM=8.125 m, Segment 9 beachDistM=8.222 m due to straight-line clickTarget with no pathfinding/avoidance; Segment 8 teleportCount=47 & sleepOwnership=worn due to overlapping restBlend + startSleepSequence, raw 30 Hz dt exceeding 25 mm/frame ceiling, and finishStand() forcing immediate worn reset.",
+      "resolution": "Verified in Stage 11 (npm run test:stage11 + visual review of 06_bed_sleep_props.png): (a) Implemented 2D grid A* navPlanner.js with stair-railing barrier, slope guard, line-of-sight smoothing, and stuck detection/replanning; all 9 continuous full-island life-scene segments now arrive cleanly (<=0.45 m: Seg 5=0.415 m, Seg 6 porch=0.437 m, Seg 9 beach=0.429 m). (b) Implemented real human bedPhase state machine in roam.js (bed_sit -> removing_props while seated -> reclining -> sleeping -> waking_sit -> wearing_props while seated -> exiting) + fixed 1/60 s deterministic substepping in childAccessories.js. Live continuous Segment 8: sleepOwnership=placed_bedside, wakeOwnership=worn, maxFrameJumpMm=15.82 mm (<=25 mm), teleportCount=0, handOwnedTransitions=6, debugTeleportsUsed=0."
+    },
+    {
+      "id": "DEF-027",
+      "severity": "P1",
+      "status": "verified",
+      "stage": 11,
+      "title": "Severe camera occlusion on stairs ascent (02_stairs_ascent.png rock) & cabin desk chair (05_cabin_chair.png exterior wall), plus unaudited player 3rd-person camera across all 10 interaction spots",
+      "evidence": "Stage 10 visual keyframe audit: 02_stairs_ascent.png blocked by mossy rock on right side of steps; 05_cabin_chair.png placed outside cabin exterior wall; player 3rd-person camera sightlines need systematic audit across all 10 outdoor/indoor interaction spots.",
+      "resolution": "Verified in Stage 11 (npm run test:stage11 + visual review of 04_cabin_chair_settled.png & 07_stairs_ascent_clear.png): Upgraded cameraController.js with immediate outdoor occlusion pull-in and BVH-tested open front-quarter azimuth selection for outdoor resting so camera never backs into cliff rocks; audited player 3rd-person camera across all 10 island interaction spots (10/10 PASS, wallClipCount=0); fixed stairs & cabin chair acceptance cameras."
+    },
+    {
+      "id": "DEF-028",
+      "severity": "P1",
+      "status": "verified",
+      "stage": 11,
+      "title": "Furniture acceptance verification pipeline captured standing/transition states (03_bench_sit.png) instead of settled bone pose + skinned-mesh contact + verified rendered frame",
+      "evidence": "Stage 10 capture_stage10_all.py extracted bench keyframe at frame 24 (0.80 s) while boy was still standing/approaching, and lounger keyframe at frame 24 mid-lounge_sit; verification relied on state labels instead of settled pelvis/back/thigh pose and visual inspection.",
+      "resolution": "Verified in Stage 11 (scripts/verify_stage11.py): Replaced fixed frame-24 snapshots with settled bone-pose & geometric contact checks (pelvis height, lateral/longitudinal frame alignment, yaw error, prop ownership, exit-to-stand) and manually visually inspected all 7 1920x1080 keyframes in /workspace/stage11_acceptance/keyframes/."
     }
-  ]
+  ],
+  "updated": "2026-12-25 (Post Stage 11 — P0/P1 Zeroed Out)"
 }

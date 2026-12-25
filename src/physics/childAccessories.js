@@ -512,11 +512,32 @@ export function createChildAccessories({ scene, getBoy, getBones }) {
   /**
    * Advance the hand-owned prop manipulation sequence deterministically.
    */
+  const FIXED_STEP = 1 / 60;
+  let stepAccum = 0;
+
   function update(dt) {
     ensureInit();
-    if (activeSequence === "idle") return;
+    if (activeSequence === "idle") {
+      stepAccum = 0;
+      return;
+    }
+    const clampedDt = Math.min(0.05, Math.max(0, dt));
+    if (clampedDt <= FIXED_STEP + 1e-4) {
+      stepOnce(clampedDt);
+      return;
+    }
+    stepAccum += clampedDt;
+    let substeps = 0;
+    while (stepAccum >= FIXED_STEP - 1e-5 && substeps < 6 && activeSequence !== "idle") {
+      stepOnce(FIXED_STEP);
+      stepAccum = Math.max(0, stepAccum - FIXED_STEP);
+      substeps++;
+    }
+  }
 
-    seqTime += Math.min(0.05, Math.max(0, dt));
+  function stepOnce(stepDt) {
+    if (activeSequence === "idle") return;
+    seqTime += stepDt;
     const p = clamp(seqTime / seqDuration, 0, 1);
 
     if (activeSequence === "sleep") {

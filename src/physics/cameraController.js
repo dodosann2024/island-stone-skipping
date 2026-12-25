@@ -173,8 +173,8 @@ export function createCameraController(ctx) {
     if (hitDist < currentDistance) {
       const a = 1 - Math.exp(-PULL_IN_RATE * safeDt);
       currentDistance = THREE.MathUtils.lerp(currentDistance, hitDist, a);
-      // Never allow currentDistance to exceed hitDist when obstructed inside cabin
-      if (insideCabin && currentDistance > hitDist) currentDistance = hitDist;
+      // Never allow camera to linger behind a rock/wall when obstructed
+      if (currentDistance > hitDist) currentDistance = hitDist;
     } else {
       const a = 1 - Math.exp(-RELEASE_RATE * safeDt);
       currentDistance = THREE.MathUtils.lerp(currentDistance, hitDist, a);
@@ -228,13 +228,39 @@ export function createCameraController(ctx) {
       camera.position.lerp(safePos, Math.min(1, dt * 8.0));
       clampInsideCabinBox(camera.position);
     } else if (resting) {
-      pivot.set(boyPos.x, boyPos.y + 0.85, boyPos.z);
-      const scenic = new THREE.Vector3(Math.sin(yaw + 0.7), 0, Math.cos(yaw + 0.7));
-      desired.copy(boyPos).addScaledVector(scenic, -3.6);
-      desired.y = boyPos.y + 1.85;
-      controls.target.lerp(pivot, Math.min(1, dt * 2.6));
+      pivot.set(boyPos.x, boyPos.y + 0.78, boyPos.z);
+      // Frame from the open front-quarter (+yaw + 0.65 rad) so outdoor beach furniture NEVER backs into cliff rocks!
+      const cw = getContactWorld?.();
+      const roots = cw ? cw.getCameraObstacleRoots(false) : [];
+      const candidateOffsets = [0.65, -0.65, 1.15, -1.15, 0.25];
+      let bestDesired = null;
+      let bestClear = -1;
+      for (const angOff of candidateOffsets) {
+        const cand = new THREE.Vector3(
+          boyPos.x + Math.sin(yaw + angOff) * 3.1,
+          boyPos.y + 1.55,
+          boyPos.z + Math.cos(yaw + angOff) * 3.1
+        );
+        const dir = cand.clone().sub(pivot);
+        const dist = dir.length();
+        if (dist < 0.5) continue;
+        dir.divideScalar(dist);
+        let clearDist = dist;
+        if (cw && roots.length > 0) {
+          const hit = cw.raycastSegment(pivot, dir, dist, roots, (o) => o.userData?.cameraIgnore === true);
+          if (hit && hit.distance > 0.15) clearDist = Math.min(clearDist, hit.distance - SPHERE_MARGIN_M);
+        }
+        if (clearDist > bestClear) {
+          bestClear = clearDist;
+          bestDesired = cand;
+        }
+        if (clearDist >= dist - 0.05) break;
+      }
+      desired.copy(bestDesired || new THREE.Vector3(boyPos.x + Math.sin(yaw + 0.65) * 3.1, boyPos.y + 1.55, boyPos.z + Math.cos(yaw + 0.65) * 3.1));
+      controls.target.lerp(pivot, Math.min(1, dt * 3.5));
       const safePos = resolvePosition(controls.target, desired, false, dt);
-      camera.position.lerp(safePos, Math.min(1, dt * 3.2));
+      const camLerp = occluded ? Math.min(1, dt * 14.0) : Math.min(1, dt * 4.5);
+      camera.position.lerp(safePos, camLerp);
     } else {
       const offset = camera.position.clone().sub(controls.target);
       controls.target.lerp(pivot, Math.min(1, dt * 4.2));
@@ -246,7 +272,7 @@ export function createCameraController(ctx) {
       desired.z = pivot.z + flat.z;
       desired.y = Math.max(boyPos.y + 1.55, Math.min(desired.y, boyPos.y + 5.2));
       const safePos = resolvePosition(controls.target, desired, false, dt);
-      camera.position.lerp(safePos, Math.min(1, dt * 4.0));
+      camera.position.lerp(safePos, occluded ? Math.min(1, dt * 14.0) : Math.min(1, dt * 4.5));
     }
   }
 

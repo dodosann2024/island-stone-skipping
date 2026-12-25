@@ -9,7 +9,8 @@ import { createLoungeSling } from "./softSurfaces.js";
 import { createSitSolver } from "./physics/sitSolver.js";
 import { createSitStateMachine } from "./physics/sitStateMachine.js";
 import { createBonePipeline } from "./physics/bonePipeline.js";
-import { buildUnifiedFurnitureDescriptor } from "./physics/furnitureInterface.js";
+import { buildUnifiedFurnitureDescriptor, getLoungeLocalFrame } from "./physics/furnitureInterface.js";
+import { createNavPlanner } from "./physics/navPlanner.js";
 import { createChildAccessories } from "./physics/childAccessories.js";
 import { getSoftBodyDiagnostics, sampleSoftSurfaceHeight } from "./physics/softSurfaces.js";
 import { createChildStairWalker } from "./physics/childStairWalker.js";
@@ -69,6 +70,7 @@ export function createRoamSystem(ctx) {
   let marker = null;
   let enabled = false;
   let pose = "stand"; // stand | walk | sit | lounge | warm | lie | cabin
+  let bedPhase = "none"; // none | removing_props | reclining | sleeping | waking_sit | wearing_props | exiting
   let facility = null;
   let insideCabin = false;
   let lookout = false;
@@ -127,6 +129,7 @@ export function createRoamSystem(ctx) {
   };
   const benchGndY = _initGround(2.75, 7.55, 0.19);
   const loungeGndY = _initGround(5.4, 6.9, 0.19);
+  const loungeFrame = getLoungeLocalFrame(modularIsland?.loungeChair, loungeGndY);
   const logGndY = _initGround(-6.1, 5.75, 0.18);
   const cabinPorchGndY = _initGround(5.20, 2.99, 1.65);
 
@@ -136,7 +139,7 @@ export function createRoamSystem(ctx) {
       label: "坐在篝火旁",
       hint: "在横木上坐下暖手",
       pos: new THREE.Vector3(-6.06, logGndY, 5.78),
-      approach: new THREE.Vector3(-5.45, logGndY, 6.22),
+      approach: new THREE.Vector3(-5.60, logGndY, 6.45),
       radius: 2.15,
       yaw: Math.atan2(-4.2 - -6.06, 7.0 - 5.78),
       kind: "sitWarm",
@@ -145,10 +148,10 @@ export function createRoamSystem(ctx) {
       id: "lounge",
       label: "躺上躺椅",
       hint: "躺着看海",
-      pos: new THREE.Vector3(5.4 + Math.sin(-0.28) * 0.065, loungeGndY + 0.026, 6.9 + Math.cos(-0.28) * 0.065),
-      approach: new THREE.Vector3(6.18, loungeGndY, 7.28),
-      radius: 1.85,
-      yaw: -0.28,
+      pos: new THREE.Vector3(loungeFrame.liePoint.x, loungeGndY + 0.026, loungeFrame.liePoint.z),
+      approach: new THREE.Vector3(loungeFrame.approachPoint.x, _initGround(loungeFrame.approachPoint.x, loungeFrame.approachPoint.z, loungeGndY), loungeFrame.approachPoint.z),
+      radius: 1.95,
+      yaw: loungeFrame.yaw,
       kind: "lounge",
     },
     {
@@ -491,8 +494,8 @@ export function createRoamSystem(ctx) {
 
     const pelvis = bone("Pelvis");
     if (pelvis) {
-      pelvis.position.y -= 0.020 * sit + 0.008 * recline + 0.004 * settle;
-      pelvis.rotation.x -= 0.20 * sit + 0.71 * recline;
+      pelvis.position.y -= 0.030 * sit + 0.018 * recline + 0.006 * settle;
+      pelvis.rotation.x -= 0.18 * sit + 0.62 * recline;
     }
 
     // Subtle relaxed spine curve + casual twist into the striped canvas
@@ -515,19 +518,20 @@ export function createRoamSystem(ctx) {
     const thighR = bone("ThighR");
     const shinL = bone("ShinL");
     const shinR = bone("ShinR");
+    // Relaxed legs resting FLUSH along the lower striped canvas (zero floating gap!)
     if (thighL) {
-      thighL.rotation.x -= 0.54 * sit + 0.24 * recline;
-      thighL.rotation.z -= 0.09 * recline;
+      thighL.rotation.x -= 0.44 * sit + 0.08 * recline;
+      thighL.rotation.z -= 0.05 * recline;
     }
     if (shinL) {
-      shinL.rotation.x += -0.44 * sit + 0.42 * recline;
+      shinL.rotation.x += -0.34 * sit + 0.26 * recline;
     }
     if (thighR) {
-      thighR.rotation.x -= 0.54 * sit + 0.62 * recline;
-      thighR.rotation.z += 0.14 * recline;
+      thighR.rotation.x -= 0.44 * sit + 0.22 * recline;
+      thighR.rotation.z += 0.07 * recline;
     }
     if (shinR) {
-      shinR.rotation.x += -0.44 * sit - 0.72 * recline;
+      shinR.rotation.x += -0.34 * sit - 0.28 * recline;
     }
 
     // Relaxed, asymmetric ankles
@@ -562,12 +566,12 @@ export function createRoamSystem(ctx) {
     if (handL) handL.rotation.x += 0.14 * recline;
 
     if (armR) {
-      armR.rotation.x += 0.42 * recline;
-      armR.rotation.z -= 0.18 * sit + 0.28 * recline;
+      armR.rotation.x += 0.16 * recline;
+      armR.rotation.z -= 0.06 * sit + 0.08 * recline;
     }
     if (foreR) {
-      foreR.rotation.x -= 0.18 * recline;
-      foreR.rotation.z += 0.08 * recline;
+      foreR.rotation.x += 0.32 * recline;
+      foreR.rotation.z += 0.12 * recline;
     }
     if (handR) handR.rotation.x += 0.12 * recline;
 
@@ -707,7 +711,7 @@ export function createRoamSystem(ctx) {
     // Bone-to-skin offsets measured on this rig: the seat contact sits just
     // below the pelvis/thigh line, not at the dangling feet.
     let contactY = pelvis.y - 0.052 * BOY_SCALE_FACTOR;
-    if (pose === "lounge") contactY = Math.min(pelvis.y - 0.048 * BOY_SCALE_FACTOR, chest.y - 0.056 * BOY_SCALE_FACTOR);
+    if (pose === "lounge") contactY = pelvis.y - 0.052 * BOY_SCALE_FACTOR;
     if (pose === "lie") contactY = Math.min(pelvis.y - 0.048 * BOY_SCALE_FACTOR, chest.y - 0.042 * BOY_SCALE_FACTOR);
 
     const surfaceY = (pose === "lie" && insideCabin) ? (CABIN_INTERIOR_ORIGIN.y + CABIN_LAYOUT.floorTopY + S.bed.mattressTopHeightM - 0.008) : sampleSupportY(support.root, pelvis.x, pelvis.z, support.fromY);
@@ -835,6 +839,18 @@ export function createRoamSystem(ctx) {
     return walkMap.sample(x, z);
   }
 
+  const navPlanner = createNavPlanner({ blocked, groundY, cabinOrigin: CABIN_INTERIOR_ORIGIN });
+
+  function getBedsideSpots() {
+    return {
+      hatPos: cabinInterior.spots.bedsideHat,
+      hatYaw: 0.35,
+      shoeLPos: cabinInterior.spots.bedsideShoeL,
+      shoeRPos: cabinInterior.spots.bedsideShoeR,
+      shoeYaw: Math.PI * 0.5,
+    };
+  }
+
   function nearestFacility() {
     const list = insideCabin ? cabinFacilities : facilities;
     let best = null;
@@ -882,6 +898,7 @@ export function createRoamSystem(ctx) {
     facility = null;
     lookout = false;
     exitingPose = false;
+    bedPhase = "none";
     restBlend = 0;
     restBlendTarget = 0;
     restKind = null;
@@ -890,7 +907,9 @@ export function createRoamSystem(ctx) {
     loungeDeformer?.setLoad(false);
     loungeDeformer?.setBody(null);
     cabinInterior?.setChairLoad?.(false);
-    childAccessories.setSleepAccessoriesRemoved(false, null, { immediate: true });
+    if (!insideCabin) {
+      childAccessories.setSleepAccessoriesRemoved(false, null, { immediate: true });
+    }
     cabinInterior.setBedLoad?.(false);
     cabinInterior.setBedBody?.(null);
     const boyStand = getBoy();
@@ -917,6 +936,21 @@ export function createRoamSystem(ctx) {
   }
 
   function standUp(opts = {}) {
+    if (insideCabin && pose === "lie") {
+      if (bedPhase === "waking_sit" || bedPhase === "wearing_props" || bedPhase === "exiting") return;
+      if (bedPhase === "removing_props") {
+        // Interrupted while removing props on bed edge: put props back on before standing
+        bedPhase = "wearing_props";
+        exitingPose = true;
+        childAccessories.startWakeSequence(getBedsideSpots());
+        return;
+      }
+      // Normal wake from sleeping/reclining: sit up to bed edge first, then put on shoes & hat!
+      beginStandTransition();
+      exitingPose = true;
+      bedPhase = "waking_sit";
+      return;
+    }
     if (sitStateMachine?.isActive()) {
       if (sitStateMachine.isStandingUp()) return;
       exitingPose = true;
@@ -939,7 +973,10 @@ export function createRoamSystem(ctx) {
   }
 
   function enterCabin() {
+    navPlanner.clear();
+    clickTarget = null;
     sitStateMachine?.cancel();
+    bedPhase = "none";
     restBlend = 0; restBlendTarget = 0; exitingPose = false;
     insideCabin = true;
     cabinInterior.group.visible = true;
@@ -967,7 +1004,10 @@ export function createRoamSystem(ctx) {
   }
 
   function exitCabin() {
+    navPlanner.clear();
+    clickTarget = null;
     sitStateMachine?.cancel();
+    bedPhase = "none";
     restBlend = 0; restBlendTarget = 0; exitingPose = false;
     insideCabin = false;
     cabinInterior.group.visible = false;
@@ -1028,6 +1068,7 @@ export function createRoamSystem(ctx) {
 
     facility = f;
     clickTarget = null;
+    navPlanner.clear();
     const boy = getBoy();
     let targetYaw = yaw;
 
@@ -1070,13 +1111,15 @@ export function createRoamSystem(ctx) {
           restBlend = 0;
           restBlendTarget = 0;
           exitingPose = false;
+          bedPhase = "none";
           sitStateMachine.startSit(desc, boyPos, yaw, {
-            duration: opts.duration || 1.8,
+            duration: opts.duration || 1.4,
             onSeatedComplete: () => {
-              sitStateMachine.cancel();
-              sitSolver.resetToRest?.();
-              beginRestTransition(restTo, targetYaw, "lie");
+              // Real human bedtime flow (V4.0 Section 6):
+              // Stay seated stably on bed edge while removing hat -> nightstand & shoes -> bedside floor!
+              bedPhase = "removing_props";
               cabinInterior.setBedLoad?.(true);
+              childAccessories.startSleepSequence(getBedsideSpots());
             },
           });
           boy.rotation.x = 0;
@@ -1285,26 +1328,56 @@ export function createRoamSystem(ctx) {
     const step = Math.min(0.25, Math.max(0, dt) / blendDur);
     if (restBlendTarget > 0.5) {
       restBlend = Math.min(1, restBlend + step);
+    } else if (bedPhase === "wearing_props") {
+      // Hold seated upright on bed edge while putting shoes & hat back on!
+      restBlend = Math.max(0.36, restBlend);
     } else {
       restBlend = Math.max(0, restBlend - step);
     }
     loungeDeformer?.update(dt, elapsed);
-    // Hand-owned sleep hat & shoes removal/placement/wake sequence (DEF-002 closed: zero teleport!)
-    const bedsideSpots = {
-      hatPos: cabinInterior.spots.bedsideHat,
-      hatYaw: 0.35,
-      shoeLPos: cabinInterior.spots.bedsideShoeL,
-      shoeRPos: cabinInterior.spots.bedsideShoeR,
-      shoeYaw: Math.PI * 0.5,
-    };
-    if (insideCabin && pose === "lie" && !exitingPose && restBlend >= 0.12) {
-      childAccessories.startSleepSequence(bedsideSpots);
-    } else if (insideCabin && exitingPose && restKind === "lie") {
-      childAccessories.startWakeSequence(bedsideSpots);
-    } else if (!insideCabin) {
+
+    // Real human bed prop handoff state machine (zero overlap with body reclining, fixed 1/60s substeps!)
+    if (!insideCabin) {
+      bedPhase = "none";
       childAccessories.setSleepAccessoriesRemoved(false, null, { immediate: true });
+    } else if (bedPhase === "removing_props") {
+      childAccessories.update(dt);
+      if (!childAccessories.isSequenceActive()) {
+        // Hat & shoes are now cleanly placed at bedside -> recline onto mattress!
+        bedPhase = "reclining";
+        sitStateMachine?.cancel();
+        sitSolver.resetToRest?.();
+        beginRestTransition(restTo, 0, "lie");
+        cabinInterior.setBedLoad?.(true);
+      }
+    } else if (bedPhase === "reclining") {
+      childAccessories.update(dt);
+      if (restBlend >= 0.98) bedPhase = "sleeping";
+    } else if (bedPhase === "waking_sit") {
+      childAccessories.update(dt);
+      if (restBlend <= 0.38) {
+        // Seated upright on bed edge -> put shoes & hat back on before standing!
+        restBlend = 0.36;
+        bedPhase = "wearing_props";
+        childAccessories.startWakeSequence(getBedsideSpots());
+      }
+    } else if (bedPhase === "wearing_props") {
+      childAccessories.update(dt);
+      if (!childAccessories.isSequenceActive()) {
+        bedPhase = "exiting";
+        if (sitStateMachine?.isActive()) {
+          sitStateMachine.startStand({
+            onComplete: (finalPos, finalYaw) => {
+              boyPos.copy(finalPos);
+              yaw = finalYaw;
+              finishStand();
+            },
+          });
+        }
+      }
+    } else {
+      childAccessories.update(dt);
     }
-    childAccessories.update(dt);
     if (childAccessories.isSequenceActive()) {
       childAccessories.applyReachOverlay(getBones());
     }
@@ -1352,20 +1425,23 @@ export function createRoamSystem(ctx) {
     const camRight = new THREE.Vector3(-camDir.z, 0, camDir.x);
 
     let moving = false;
+    if ((keys.has("KeyW") || keys.has("KeyA") || keys.has("KeyS") || keys.has("KeyD") ||
+         keys.has("ArrowUp") || keys.has("ArrowDown") || keys.has("ArrowLeft") || keys.has("ArrowRight") ||
+         Math.hypot(joy.x, joy.y) > 0.25) && !resting) {
+      if (navPlanner.hasTarget()) navPlanner.clear();
+      clickTarget = null;
+    }
     if (clickTarget && !resting) {
-      tmp.copy(clickTarget).sub(boyPos);
-      tmp.y = 0;
-      const dist = tmp.length();
-      if (dist < 0.18) {
+      if (!navPlanner.hasTarget()) {
+        const plan = navPlanner.setTarget(boyPos, clickTarget.x, clickTarget.z, insideCabin);
+        if (!plan.ok) clickTarget = null;
+      }
+      const navRes = navPlanner.step(boyPos, dt, insideCabin);
+      if (navRes.arrived || navRes.aborted) {
         clickTarget = null;
-        const near = nearestFacility();
-        if (near && Math.hypot(boyPos.x - near.approach.x, boyPos.z - near.approach.z) < near.radius) {
-          // auto prompt only
-        }
-      } else {
-        tmp.normalize();
-        mx = tmp.x;
-        mz = tmp.z;
+      } else if (navRes.moving) {
+        mx = navRes.dirX;
+        mz = navRes.dirZ;
         moving = true;
       }
     }
@@ -1435,12 +1511,19 @@ export function createRoamSystem(ctx) {
     } else if (restBlendTarget > 0 || restBlend > 0.02) {
       const t = easeInOut(restBlend);
       if (exitingPose && restKind === "lounge") {
-        // 2-Stage Smooth Lounge Exit (zero teleport!):
-        // Stage 1 (restBlend 1.0 -> 0.36): SitUp on lounger while pelvis stays on seat
-        // Stage 2 (restBlend 0.36 -> 0.0): StepOff to sand (facility.approach) & extend legs to Standing
-        const stepOffT = easeInOut(THREE.MathUtils.clamp((0.36 - restBlend) / 0.36, 0, 1));
-        boyPos.lerpVectors(restFrom, restTo, stepOffT);
-        yaw = angLerp(restFromYaw, restToYaw + 0.72, stepOffT);
+        // 2-Stage Smooth Lounge Exit grounded in loungeFrame (zero rail clip, zero teleport!):
+        // Stage 1 (restBlend 1.0 -> 0.40): Sit up lengthwise & pivot hips to low flat rail (t=+0.38)
+        // Stage 2 (restBlend 0.40 -> 0.00): Step off cleanly onto sand at loungeFrame.approachPoint
+        const sitPivotPos = new THREE.Vector3(loungeFrame.sitPoint.x, restFrom.y, loungeFrame.sitPoint.z);
+        if (restBlend > 0.40) {
+          const pT = easeInOut(THREE.MathUtils.clamp((1.0 - restBlend) / 0.60, 0, 1));
+          boyPos.lerpVectors(restFrom, sitPivotPos, pT);
+          yaw = angLerp(restFromYaw, loungeFrame.sitYaw, pT);
+        } else {
+          const stepOffT = easeInOut(THREE.MathUtils.clamp((0.40 - restBlend) / 0.40, 0, 1));
+          boyPos.lerpVectors(sitPivotPos, restTo, stepOffT);
+          yaw = angLerp(loungeFrame.sitYaw, loungeFrame.sitYaw, stepOffT);
+        }
       } else if (exitingPose) {
         boyPos.lerpVectors(restTo, restFrom, t);
         yaw = angLerp(restToYaw, restFromYaw, t);
@@ -1567,15 +1650,22 @@ export function createRoamSystem(ctx) {
       boy: boyPos.toArray(),
       yaw,
       restBlend,
+      bedPhase,
       walking: walkingNow,
+      nav: navPlanner.getDiagnostics(),
     }),
+    getNavDiagnostics: () => navPlanner.getDiagnostics(),
     debugWalkTo(x, z) {
       clickTarget = new THREE.Vector3(x, groundY(x, z), z);
+      return navPlanner.setTarget(boyPos, x, z, insideCabin);
     },
     debugFollowCam(on) {
       followCam = Boolean(on);
     },
     debugTeleport(x, z, faceYaw = 0) {
+      navPlanner.clear();
+      clickTarget = null;
+      bedPhase = "none";
       const y = groundY(x, z);
       boyPos.set(x, y, z);
       yaw = faceYaw;

@@ -344,30 +344,28 @@ export function buildUnifiedFurnitureDescriptor(kindId, ctx) {
   }
 
   if (kindId === "lounge_sit" || kindId === "lounge") {
-    const lc = modularIsland?.loungeChair;
-    const lcPos = lc ? lc.position.clone() : new THREE.Vector3(5.4, loungeGndY, 6.9);
-    const lcYaw = lc ? lc.rotation.y : -0.28;
+    const frame = getLoungeLocalFrame(modularIsland?.loungeChair, loungeGndY);
     const isLying = kindId === "lounge";
-    const sideX = isLying ? 0 : Math.cos(lcYaw) * 0.22;
-    const sideZ = isLying ? 0 : -Math.sin(lcYaw) * 0.22;
     return finalizeDescriptor({
       id: kindId,
       name: isLying ? "沙滩躺椅躺卧" : "沙滩躺椅过渡坐姿",
       isLying,
-      seatCenter: new THREE.Vector3(lcPos.x + sideX, lcPos.y, lcPos.z + sideZ),
-      seatYaw: isLying ? lcYaw : lcYaw + Math.PI * 0.5,
-      seatTopY: lcPos.y + S.loungeChair.seatHipHeightM,
+      seatCenter: isLying ? frame.liePoint.clone() : frame.sitPoint.clone(),
+      seatYaw: isLying ? frame.yaw : frame.sitYaw,
+      seatTopY: isLying ? frame.lieSeatTopY : frame.sitSeatTopY,
       seatDepth: isLying ? S.loungeChair.overallLengthM : 0.30,
       seatWidth: S.loungeChair.usableSlingWidthM,
       seatFrontZ: isLying ? S.loungeChair.overallLengthM * 0.5 : 0.16,
       hasBackrest: isLying,
-      backrestZ: isLying ? -0.34 : -0.14,
+      backrestZ: isLying ? -0.38 : -0.14,
       backrestAngleRad: isLying ? (S.loungeChair.backrestReclineDeg * Math.PI) / 180 : 0,
-      backrestTopY: lcPos.y + S.loungeChair.backrestTopHeightM,
+      backrestTopY: frame.origin.y + S.loungeChair.backrestTopHeightM,
+      approachPoint: frame.approachPoint.clone(),
       groundYFn: gndOut,
       handStyle: isLying ? "lounge_recline" : "bed_edge",
       feetMustGround: false,
       requiresClimbUp: true,
+      childForwardSit: !isLying,
       supportMaterial: "canvas_lounger",
       allowedActions: ["sit", "lounge", "stand"],
       obstacleZones: [],
@@ -375,4 +373,43 @@ export function buildUnifiedFurnitureDescriptor(kindId, ctx) {
   }
 
   return null;
+}
+
+/**
+ * Geometrically grounded local interaction coordinate frame for lounge_chair_s0.glb.
+ * Measured directly on the rendered GLB mesh:
+ *   - Principal head->foot axis has -0.0637 rad (-3.65 deg) internal offset from lc.rotation.y
+ *   - Lowest flat side-rail entry zone is at t = +0.38 m (railMaxY = 0.335 m, flush with canvas)
+ *   - Hip/pelvis canvas resting bowl is at t = +0.14 m, s = 0.0 m (|s| <= 0.26 m clear of rails)
+ */
+export const LOUNGE_GLB_INTERNAL_YAW_OFFSET = -0.0637;
+
+export function getLoungeLocalFrame(lc, fallbackY = 0.20) {
+  const origin = lc ? lc.position.clone() : new THREE.Vector3(5.4, fallbackY, 6.9);
+  const baseYaw = lc ? lc.rotation.y : -0.28;
+  const yaw = baseYaw + LOUNGE_GLB_INTERNAL_YAW_OFFSET; // head -> foot (+F)
+  const forward = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+  const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)); // open-beach entry side (+R)
+
+  // Stand beside the LOW flat rail at t = +0.38 m (never beside the tall angled backrest rail!)
+  const approachPoint = origin.clone().addScaledVector(right, 0.84).addScaledVector(forward, 0.38);
+  // Sit onto the flat canvas at t = +0.38 m, slightly inside the rail (s = +0.06 m), facing +R
+  const sitPoint = origin.clone().addScaledVector(right, 0.06).addScaledVector(forward, 0.38);
+  // Recline lengthwise along +F with pelvis centered laterally (s = 0.0) at t = +0.14 m
+  const liePoint = origin.clone().addScaledVector(forward, 0.14);
+
+  return {
+    origin,
+    yaw,
+    sitYaw: yaw + Math.PI * 0.5,
+    forward,
+    right,
+    approachPoint,
+    sitPoint,
+    liePoint,
+    sitSeatTopY: origin.y + 0.345,
+    lieSeatTopY: origin.y + 0.375,
+    usableHalfWidthM: 0.25,
+    railInnerXM: 0.27,
+  };
 }
