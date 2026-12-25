@@ -12,7 +12,8 @@
     "test:stage6_8": "node skills/object-manipulation/scripts/verify_prop_ownership.mjs && node skills/soft-body-physics/scripts/verify_xpbd_sync.mjs && node skills/spatial-audio/scripts/verify_contact_audio.mjs && node skills/interior-design/scripts/verify_cabin_craft.mjs && /workspace/.pwvenv/bin/python scripts/verify_stage6_8_browser.py",
     "test:stage9": "/workspace/.pwvenv/bin/python skills/performance-profiling/scripts/verify_stage9_browser.py",
     "test:stage11": "/workspace/.pwvenv/bin/python scripts/verify_stage11.py",
-    "test:stage12": "/workspace/.pwvenv/bin/python scripts/verify_stage12.py"
+    "test:stage12": "/workspace/.pwvenv/bin/python scripts/verify_stage12.py",
+    "test:penetration": "/workspace/.pwvenv/bin/python scripts/verify_penetration_heatmap.py"
   },
   "dependencies": {
     "three": "^0.188.0",

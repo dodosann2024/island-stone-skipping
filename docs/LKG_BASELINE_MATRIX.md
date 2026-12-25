@@ -1,0 +1,48 @@
+# Last Known Good (LKG) Baseline Matrix (Emergency Regression Governance — Step 2)
+
+- **Branch**: `commercial-rebuild`
+- **Pre-Governance Tag**: `v-pre-regression-governance` (`5a152b4`)
+- **Audit Date**: 2026-12-25 (Asia/Shanghai, UTC+8)
+- **Audited Milestone History**:
+  - `v-world-scale-scheme-c-a02d60c` (`a02d60c`): Scheme C adult-world scale + 85% child (`1.124 m`)
+  - `v-pre-commercial-rebuild-59015ed` (`59015ed`): Phase B visible-vertex skinned audit & lounger/pillow polish
+  - `169734b`: Stages 2–5 BVH collision, L1 8-phase gait + 3-rocker Foot IK, fixed `1/60 s`, IK stair walker & camera
+  - `f71e116`: Stages 6–8 hand-owned bed props, unified XPBD soft-body solver, contact audio & cabin craft
+  - `v-stage10-baseline-09cd2bf` (`09cd2bf`): Stages 9–10 1080p acceptance suite (exposed lounger clip & bed prop jump)
+  - `db48242`: Stage 11 QA Veto Clearance (lounger frame, A* nav, bed prop interrupt safety, 10-spot camera)
+  - `5a152b4` (`v-pre-regression-governance`): Current audited HEAD before Step 5–9 clipping remediation
+
+---
+
+## 19-Feature LKG Baseline & Live Dynamic Penetration Status
+
+Every feature below was audited against live per-step deformed skinned-vertex scanning (`npm run test:penetration`, **1,431 simulation steps**, 0 console/page errors, evidence in `/workspace/penetration_audit/dynamic_penetration_report.json` and `/workspace/penetration_audit/heatmaps/*.png`).
+
+| # | Core Feature | LKG Commit | Current Status (`5a152b4`) | Key Code / Asset Files | Dependent Modules | Exact Verification Command | Screenshot / Evidence Path |
+|---|---|---|---|---|---|---|---|
+| 1 | **Standing (Idle)** | `59015ed` | **CLIPPING** (`FootL` sinks `150.91 mm` on initial idle stand frames 0–7 after teleport before locomotion activates) | `src/roam.js`, `src/main.js`, `public/models/straw_hat_boy_rigged.glb` | `bonePipeline.js`, `walkmap.js` | `npm run test:penetration` | `/workspace/penetration_audit/dynamic_penetration_report.json` (`1_beach_walk`) |
+| 2 | **Walking (Flat Ground)** | `169734b` | **CLIPPING** (Mid-stride `15.19 mm` and start/stop `47–75 mm` `FootL/R` dip into uneven sand bumps; straight-line stance slip `6.23 mm <= 8 mm`) | `src/physics/locomotion.js`, `src/physics/gaitCurves.js`, `src/physics/legIk.js` | `bodyProxies.js`, `walkmap.js`, `bonePipeline.js` | `npm run test:stage12 && npm run test:penetration` | `/workspace/penetration_audit/heatmaps/hm_01_walk.png` |
+| 3 | **Start / Stop Inertia** | `5a152b4` | **CLIPPING** (Acceleration lean-in `maxSmoothAccel=5.091` works, but stop settle `frames 63..66` dips `FootL` `48.44 mm` below sand) | `src/physics/locomotion.js` | `gaitCurves.js`, `legIk.js` | `npm run test:stage12 && npm run test:penetration` | `/workspace/penetration_audit/dynamic_penetration_report.json` (`walk_stop`) |
+| 4 | **Turning** | `169734b` | **PASS** (Smooth angular rate `<= 8.5 rad/s`, turn banking & head-lead active; sharp 135° pivot can slip locked foot if not released early — tracked for polish) | `src/physics/locomotion.js`, `src/physics/lifeSense.js` | `gaitCurves.js` | `npm run test:stage12` | `/workspace/stage12_acceptance/stage12_report.json` |
+| 5 | **Stairs Up / Down** | `169734b` (static only) | **SEVERE CLIPPING** (Live continuous ascent buries planted `FootL` **`165.25 mm`** inside stone stair step/riser; static `debugStepStairs` masked this!) | `src/physics/childStairWalker.js`, `src/roam.js`, `src/islandModular.js` | `legIk.js`, `bodyProxies.js`, `walkmap.js` | `npm run test:penetration` | `/workspace/penetration_audit/heatmaps/hm_02_stairs.png` |
+| 6 | **Slopes Up / Down** | `169734b` | **PASS** (Smooth terrain height follow via `walkmap.js`; minor sand-mound sole dip shared with #2) | `src/walkmap.js`, `src/physics/locomotion.js` | `contactWorld.js` | `npm run test:stage2_5` | `/workspace/stage11_acceptance/stage11_report.json` |
+| 7 | **Seaside Bench Sit** | `db48242` (settled) | **CLIPPING (Dynamic)** (Settled pose clean except `HandR` vs torso `17.29 mm`; climb-up transition dips `ThighL` `44.32 mm` & `Pelvis` `28.06 mm` into slats) | `src/physics/sitSolver.js`, `src/physics/sitStateMachine.js`, `src/physics/furnitureInterface.js` | `bodyProxies.js`, `bonePipeline.js` | `npm run test:penetration` | `/workspace/penetration_audit/heatmaps/hm_03_bench.png` |
+| 8 | **Campfire Log Sit** | `db48242` (settled) | **CLIPPING (Dynamic)** (Settled log contact clean except `HandR` vs torso `24.12 mm`; enter/exit transitions sink `FootL` `89–117 mm` into sloped beach sand) | `src/physics/sitSolver.js`, `src/physics/sitStateMachine.js`, `src/physics/furnitureInterface.js` | `walkmap.js`, `bodyProxies.js` | `npm run test:penetration` | `/workspace/penetration_audit/heatmaps/hm_04_campfire.png` |
+| 9 | **Cabin Chair Sit** | `db48242` (settled) | **CLIPPING (Settled + Dynamic)** (Hands/forearms sink **`24.89 mm`** settled / **`39.96 mm`** peak into desk tabletop; climb-up dips `ThighL` `65.20 mm` & `Pelvis` `53.51 mm` into seat) | `src/physics/sitSolver.js`, `src/physics/sitStateMachine.js`, `src/physics/furnitureInterface.js`, `src/cabinInterior.js` | `softSurfaces.js` (`chair_cushion`) | `npm run test:penetration` | `/workspace/penetration_audit/heatmaps/hm_06_cabin_chair.png` |
+| 10 | **Bed-Edge Sit** | `db48242` | **CLIPPING (Dynamic)** (Settled bed-edge sit clean; climb-up transition dips `ThighL` `51.60 mm` & `Pelvis` `36.61 mm` into mattress) | `src/physics/sitSolver.js`, `src/physics/sitStateMachine.js` | `softSurfaces.js` (`bed_mattress`) | `npm run test:penetration` | `/workspace/stage11_acceptance/keyframes/05_bed_edge_settled.png` |
+| 11 | **Bed Lie / Sleep** | `db48242` (props) | **SEVERE CLIPPING + REGRESSED** (Settled `Head` sinks **`64.02 mm`** / peak **`78.91 mm`** into XPBD pillow; recline transition dips `Pelvis` **`115.85 mm`** into mattress; Stage 12 eyelid overlay misaligned on forehead/brows) | `src/roam.js` (`applyLiePose`), `src/softSurfaces.js`, `src/physics/lifeSense.js` | `childAccessories.js`, `softSurfaces.js` | `npm run test:penetration` | `/workspace/penetration_audit/heatmaps/hm_07_bed_sleep.png` |
+| 12 | **Beach Lounger** | `db48242` (settled) | **CLIPPING (Dynamic Only)** (Settled rest has **`0 RED CLIPS`**; enter & exit transitions clip `Pelvis`/`ThighL`/`FootL/R` **`37.49 mm`** through low wooden side rail) | `src/roam.js` (`applyLoungePose`), `src/physics/furnitureInterface.js` (`getLoungeLocalFrame`), `src/softSurfaces.js` | `softSurfaces.js` (`lounge_sling`) | `npm run test:penetration` | `/workspace/penetration_audit/heatmaps/hm_05_lounger.png` |
+| 13 | **Hat Remove / Wear** | `db48242` | **PASS** (Unique instance, hand-owned arc, `teleportCount = 0`, `maxFrameJumpMm <= 15.82 mm`, mid-transition interrupt safe) | `src/physics/childAccessories.js`, `src/roam.js` | `cabinInterior.js` | `npm run test:stage11 && /workspace/.pwvenv/bin/python scripts/verify_stage11_adversarial.py` | `/workspace/penetration_audit/heatmaps/hm_07_bed_sleep.png` |
+| 14 | **Shoe Remove / Wear** | `db48242` | **PASS** (Unique L/R instances, hand-owned arc, `teleportCount = 0`, neat bedside floor placement, interrupt safe) | `src/physics/childAccessories.js`, `src/roam.js` | `cabinInterior.js` | `npm run test:stage11 && /workspace/.pwvenv/bin/python scripts/verify_stage11_adversarial.py` | `/workspace/penetration_audit/heatmaps/hm_07_bed_sleep.png` |
+| 15 | **Furniture Transitions** | `db48242` (state safety) | **CLIPPING** (State-machine interrupts pass 6/6, but vertical climb-up / step-off arcs pass through seat pans, mattress, and lounger wood rail — see #7–#12) | `src/physics/sitStateMachine.js`, `src/roam.js` | `sitSolver.js`, `restSupport.js` | `npm run test:penetration` | `/workspace/penetration_audit/dynamic_penetration_report.json` |
+| 16 | **Camera (Player 3rd-Person)** | `db48242` | **PASS** (10/10 island spots + 48/48 360° seated azimuth checks with `0` wall clips, `0` out-of-cabin escapes) | `src/physics/cameraController.js` | `contactWorld.js`, `roam.js` | `npm run test:stage11 && /workspace/.pwvenv/bin/python scripts/verify_stage11_adversarial.py` | `/workspace/stage11_acceptance/stage11_report.json` |
+| 17 | **Stone-Skipping Gameplay** | `db48242` | **PASS** (6 skips, 165 score verified inside continuous life-scene Seg 2 with zero regressions) | `src/skipping.js`, `src/ocean.js`, `src/targets.js` | `main.js`, `audio.js` | `npm run test:stage11` | `/workspace/stage11_acceptance/stage11_report.json` |
+| 18 | **Architecture & Furniture Scale** | `a02d60c` | **PASS** (Scheme C adult furniture + 85% child `1.124 m` locked; zero bone stretch `<= 0.001 mm`) | `src/worldScaleConfig.js`, `src/cabinInterior.js`, `src/islandModular.js` | `furniturePrototypes.js` | `npm run test:stage1` | `skills/world-scale/scripts/audit_world_scale.mjs` |
+| 19 | **Soft-Body XPBD Deformation** | `f71e116` | **PASS (Sync) / CLIPPING (Contact)** (Visual/collision sync `0.00 mm`, but character body placement on `bed_pillow` and `bed_mattress` during recline exceeds legal soft compression — see #11) | `src/physics/softSurfaces.js`, `src/softSurfaces.js` | `roam.js`, `cabinInterior.js` | `npm run test:stage6_8 && npm run test:penetration` | `/workspace/penetration_audit/heatmaps/hm_07_bed_sleep.png` |
+
+---
+
+## Summary Counts
+- **PASS**: 7 / 19 (#4, #6, #13, #14, #16, #17, #18)
+- **CLIPPING / SEVERE CLIPPING / REGRESSED**: 12 / 19 (#1, #2, #3, #5, #7, #8, #9, #10, #11, #12, #15, #19)
+- **Why earlier tests reported green**: Earlier suites checked only **final static rest poses** or **bone-origin proxies** (`Pelvis.y`, `Head.y`), missing dynamic per-step transition clips and real deformed vertex penetration against live XPBD surfaces and stone stair risers.

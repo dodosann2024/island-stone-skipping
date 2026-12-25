@@ -12,6 +12,7 @@ import { createBonePipeline } from "./physics/bonePipeline.js";
 import { buildUnifiedFurnitureDescriptor, getLoungeLocalFrame } from "./physics/furnitureInterface.js";
 import { createNavPlanner } from "./physics/navPlanner.js";
 import { createLifeSense } from "./physics/lifeSense.js";
+import { createSkinnedPenetrationAuditor } from "./physics/skinnedPenetrationAudit.js";
 import { createChildAccessories } from "./physics/childAccessories.js";
 import { getSoftBodyDiagnostics, sampleSoftSurfaceHeight } from "./physics/softSurfaces.js";
 import { createChildStairWalker } from "./physics/childStairWalker.js";
@@ -97,6 +98,16 @@ export function createRoamSystem(ctx) {
   const sitSolver = createSitSolver({ scene, getBoy, getBones });
   const bonePipeline = createBonePipeline();
   const lifeSense = createLifeSense({ getBoy, getBones });
+  const penetrationAuditor = createSkinnedPenetrationAuditor({
+    scene: ctx.scene,
+    getBoy,
+    getBones,
+    groundY,
+    modularIsland,
+    cabinInterior,
+    getChildAccessories: () => childAccessories,
+    loungeGndY: 0.20,
+  });
   const childAccessories = createChildAccessories({ scene, getBoy, getBones });
   const stairWalker = createChildStairWalker({ onFootStrike: (ev) => audio.onFootStrike(ev) });
   const cameraController = createCameraController({
@@ -1746,6 +1757,16 @@ export function createRoamSystem(ctx) {
     getAccessoryState: () => childAccessories.getState(),
     getAccessoryDiagnostics: () => childAccessories.getAccessoryDiagnostics(),
     getLifeSenseDiagnostics: () => lifeSense.getDiagnostics(),
+    getPenetrationAuditor: () => penetrationAuditor,
+    setPenetrationHeatmap: (on) => penetrationAuditor.setHeatmapVisible(on),
+    scanPenetrationStep: (simFrame, actionStateOverride) => penetrationAuditor.scanStep(simFrame, {
+      insideCabin,
+      pose,
+      bedPhase,
+      actionState: actionStateOverride || (bedPhase !== "none" ? bedPhase : pose),
+      activeDesc: sitStateMachine?.getCurrentDesc?.() || (pose === "sit" || pose === "warm" ? buildFurnitureDescriptor(facility?.id || "bench") : null),
+      restBlend,
+    }),
     resetAccessoryDiagnostics: () => childAccessories.resetDiagnostics(),
     startBedSleepAccessorySequence: () => childAccessories.startSleepSequence({
       hatPos: cabinInterior.spots.bedsideHat,
