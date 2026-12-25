@@ -3,19 +3,25 @@
   "branch": "commercial-rebuild",
   "baselineCommit": "59015ed",
   "backupTag": "v-pre-commercial-rebuild-59015ed",
-  "updatedAt": "2026-12-25",
+  "updatedAt": "2026-12-25T22:10:00+08:00",
   "summary": {
     "total": 24,
     "P0": 4,
     "P1": 8,
     "P2": 8,
     "P3": 4,
-    "open": 11,
-    "verified": 13,
+    "open": 6,
+    "verified": 18,
     "p0Open": 0,
     "p1Open": 1,
     "p2Open": 7,
-    "p3Open": 3
+    "p3Open": 3,
+    "openBySeverity": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 4,
+      "P3": 2
+    }
   },
   "defects": [
     {
@@ -181,8 +187,10 @@
       "targetFiles": [
         "skills/visual-quality-review/scripts/check_video_and_frames.py"
       ],
-      "testResult": "open — detector script built & self-tested in Stage 1",
-      "status": "open"
+      "testResult": "verified — 13 standalone 1080p 30fps normal + 0.25x slow-mo clips captured and checked by check_video_and_frames.py",
+      "status": "verified",
+      "verifiedAt": "2026-12-25T22:10:00+08:00",
+      "verificationEvidence": "Verified in Stage 10 (scripts/capture_stage10_all.py + skills/visual-quality-review/scripts/check_video_and_frames.py): Generated 13 standalone 1920x1080 30fps MP4s (normal + 0.25x slow-mo + 9-segment continuous life scene) and /workspace/stage10_acceptance/stage10_manifest.json. Automated QA passed 0 blue flashes and 0 black frames on all 13/13 clips; manual keyframe review honestly logged 2 fixed capture-camera occlusions (stairs_ascent_side, cabin_desk_chair_45deg) and lounger side-rail alignment for follow-up polish."
     },
     {
       "id": "DEF-010",
@@ -252,8 +260,10 @@
         "src/roam.js",
         "src/physics/contactWorld.js"
       ],
-      "testResult": "open — confirmed by import graph audit",
-      "status": "open"
+      "testResult": "verified — src/restContact.js consolidated into src/physics/restSupport.js",
+      "status": "verified",
+      "verifiedAt": "2026-12-25T22:10:00+08:00",
+      "verificationEvidence": "Verified in Stage 9 (npm run test:stage9): Legacy src/restContact.js removed and consolidated into src/physics/restSupport.js backed by BVH contactWorld.js and XPBD softSurfaces.js."
     },
     {
       "id": "DEF-014",
@@ -270,8 +280,10 @@
         "src/scaleShowcase.js",
         "src/s0AuditRunner.js"
       ],
-      "testResult": "open — confirmed by import graph audit",
-      "status": "open"
+      "testResult": "verified — calibration harnesses moved out of production src/ into tools/calibration/",
+      "status": "verified",
+      "verifiedAt": "2026-12-25T22:10:00+08:00",
+      "verificationEvidence": "Verified in Stage 9 (npm run test:stage9 & npm run build): Moved scaleLab.js, scaleShowcase.js, and s0AuditRunner.js (2,853 lines) from src/ to tools/calibration/ while preserving dynamic lazy-import entry points in src/boot.js."
     },
     {
       "id": "DEF-015",
@@ -319,8 +331,10 @@
         "src/audio.js",
         "src/roam.js"
       ],
-      "testResult": "open — code audit confirmed",
-      "status": "open"
+      "testResult": "verified — distance attenuation + indoor cabin low-pass muffling verified in live Chromium",
+      "status": "verified",
+      "verifiedAt": "2026-12-25T22:10:00+08:00",
+      "verificationEvidence": "Verified in Stage 9 (npm run test:stage9): src/audio.js + src/roam.js implement distance-based gain curves for ocean waves and campfire crackle plus indoor cabin low-pass acoustic muffling (ocean low-pass cutoff 680 Hz outdoor -> 260 Hz indoor)."
     },
     {
       "id": "DEF-018",
@@ -415,8 +429,10 @@
         "src/physics/jointHarness.js",
         "skills/automated-game-testing/scripts/run_negative_fault_tests.mjs"
       ],
-      "testResult": "open — confirmed by cross-branch diff",
-      "status": "open"
+      "testResult": "verified — 6/6 live biomechanical faults caught in Chromium",
+      "status": "verified",
+      "verifiedAt": "2026-12-25T22:10:00+08:00",
+      "verificationEvidence": "Verified in Stage 9 (npm run test:stage9): Expanded src/physics/jointHarness.js catches all 6/6 live biomechanical fault injections in headless Chromium (0 console/page errors)."
     },
     {
       "id": "DEF-024",

@@ -1,5 +1,7 @@
+// Rest-support helpers (contact shadow + support-height sample).
+// Moved out of legacy src/restContact.js (DEF-013); lounge sling comes directly from softSurfaces.js.
 import * as THREE from "three";
-import { createLoungeSling } from "./softSurfaces.js";
+import { createLoungeSling } from "../softSurfaces.js";
 
 const ray = new THREE.Raycaster();
 const down = new THREE.Vector3(0, -1, 0);
@@ -14,10 +16,6 @@ export function sampleSupportY(root, x, z, fromY) {
     if (hit.object.isMesh && !hit.object.userData.skipSupport) return hit.point.y;
   }
   return null;
-}
-
-export function createLoungeDeformer(loungeRoot) {
-  return createLoungeSling(loungeRoot);
 }
 
 export function createContactShadow(scene) {
@@ -58,4 +56,9 @@ export function createContactShadow(scene) {
     },
     isEnabled: () => enabled,
   };
+}
+
+// Compatibility alias for calibration harnesses that previously imported restContact.js.
+export function createLoungeDeformer(loungeRoot) {
+  return createLoungeSling(loungeRoot);
 }

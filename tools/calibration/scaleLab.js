@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";
-import { BASE_BOY_SCALE as BOY_SCALE, ERGONOMIC_STANDARDS, CABIN_SCHEMES } from "./worldScaleConfig.js";
+import { BASE_BOY_SCALE as BOY_SCALE, ERGONOMIC_STANDARDS, CABIN_SCHEMES } from "../../src/worldScaleConfig.js";
 
 /**
  * Standalone Human-World Scale Calibration & Scheme A / B / C Comparison Lab (?scaleLab=1).

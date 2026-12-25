@@ -27,7 +27,7 @@ Every core skill pairs a structured `SKILL.md` (all 11 required sections) with a
 | 18 | `skills/lighting-rendering/` | Stage 8 | Planned | — |
 | 19 | `skills/camera-control/` | Stage 2–5 | **Implemented & Test-Verified** | `scripts/verify_camera_collision.mjs` |
 | 20 | `skills/spatial-audio/` | Stage 6–8 | **Implemented & Test-Verified** | `scripts/verify_contact_audio.mjs` |
-| 21 | `skills/performance-profiling/` | Stage 9 | Planned | — |
+| 21 | `skills/performance-profiling/` | Stage 9 | **Implemented & Test-Verified** | `scripts/verify_stage9_browser.py` |
 
 ## Running All Stage 1 Skill Tests
 ```bash
@@ -42,4 +42,9 @@ npm run test:stage2_5
 ## Running Stage 6–8 Verification Suite (14/21 Skills Implemented & Verified)
 ```bash
 npm run test:stage6_8
+```
+
+## Running Stage 9 Performance, Controls & Audio Suite (15/21 Skills Implemented & Verified)
+```bash
+npm run test:stage9
 ```

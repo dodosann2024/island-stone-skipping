@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { enhanceGhibliMaterial } from "./world.js";
 import { ERGONOMIC_STANDARDS } from "./worldScaleConfig.js";
-import { createRedesignedBench, createRedesignedLounger, createErgonomicStoneSteps } from "./furniturePrototypes.js";
+import { createErgonomicStoneSteps } from "./furniturePrototypes.js";
 
 /**
  * Exact modular layout for the 26m hand-painted watercolor island.

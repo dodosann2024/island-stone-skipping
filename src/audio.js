@@ -23,7 +23,11 @@ export class GameAudio {
       lastImpactSpeed: 0,
       timerDrivenDisabled: true,
     };
-    this.ambienceState = { enabled: false, insideCabin: false, fireDist: 99, walking: false };
+    this.ambienceState = { enabled: false, insideCabin: false, fireDist: 99, walking: false, listenerX: 0, listenerZ: 15, listenerYaw: 0 };
+    this.oceanFilter = null;
+    this.oceanPanner = null;
+    this.firePanner = null;
+    this.spatialDiag = { oceanGain: 0, fireGain: 0, oceanCutoffHz: 680, oceanPan: 0, firePan: 0, shoreDistM: 0, indoorMuffled: false };
   }
 
   unlock() {
@@ -81,7 +85,14 @@ export class GameAudio {
     this.oceanGain.gain.value = 0.0;
     oceanSrc.connect(oceanFilter);
     oceanFilter.connect(this.oceanGain);
-    this.oceanGain.connect(this.ctx.destination);
+    this.oceanFilter = oceanFilter;
+    this.oceanPanner = this.ctx.createStereoPanner ? this.ctx.createStereoPanner() : null;
+    if (this.oceanPanner) {
+      this.oceanGain.connect(this.oceanPanner);
+      this.oceanPanner.connect(this.ctx.destination);
+    } else {
+      this.oceanGain.connect(this.ctx.destination);
+    }
     oceanSrc.start();
 
     const fireSrc = this.ctx.createBufferSource();
@@ -95,7 +106,13 @@ export class GameAudio {
     this.fireGain.gain.value = 0.0;
     fireSrc.connect(fireFilter);
     fireFilter.connect(this.fireGain);
-    this.fireGain.connect(this.ctx.destination);
+    this.firePanner = this.ctx.createStereoPanner ? this.ctx.createStereoPanner() : null;
+    if (this.firePanner) {
+      this.fireGain.connect(this.firePanner);
+      this.firePanner.connect(this.ctx.destination);
+    } else {
+      this.fireGain.connect(this.ctx.destination);
+    }
     fireSrc.start();
 
     const hearthSrc = this.ctx.createBufferSource();
@@ -121,13 +138,47 @@ export class GameAudio {
     const inside = this.ambienceState.insideCabin;
     const fireDist = this.ambienceState.fireDist;
     const now = this.ctx.currentTime;
-    const ocean = on ? (inside ? 0.012 : 0.045) : 0.0;
+    const lx = Number(this.ambienceState.listenerX ?? 0);
+    const lz = Number(this.ambienceState.listenerZ ?? 15);
+    const yaw = Number(this.ambienceState.listenerYaw ?? 0);
+    // Shoreline of the lagoon is roughly the pier/beach band near z = 12..16.
+    // Ocean loudness falls with distance inland from that band (DEF-017).
+    const shoreZ = 14.0;
+    const shoreDist = Math.max(0, shoreZ - lz);
+    const shoreAtten = 1 / (1 + shoreDist / 7.5);
+    const oceanOutdoor = 0.045 * shoreAtten;
+    const ocean = on ? (inside ? oceanOutdoor * 0.22 : oceanOutdoor) : 0.0;
     const fireProx = Math.max(0, 1 - fireDist / 9.5);
     const fire = on && !inside ? 0.055 * fireProx * fireProx : 0.0;
     const hearth = on && inside ? 0.028 : 0.0;
+    const oceanCutoff = inside ? 260 : 680;
+    // Stereo pan from listener yaw: positive pan = source on listener's right.
+    const panTo = (sx, sz) => {
+      const dx = sx - lx;
+      const dz = sz - lz;
+      const rightX = Math.cos(yaw);
+      const rightZ = -Math.sin(yaw);
+      const len = Math.hypot(dx, dz) || 1;
+      return Math.max(-1, Math.min(1, (dx * rightX + dz * rightZ) / len));
+    };
+    const oceanPan = panTo(0, shoreZ + 6);
+    const firePan = panTo(-4.2, 7.0);
     this.oceanGain.gain.setTargetAtTime(ocean, now, 0.18);
     this.fireGain.gain.setTargetAtTime(fire, now, 0.16);
     this.hearthGain.gain.setTargetAtTime(hearth, now, 0.2);
+    if (this.oceanFilter) this.oceanFilter.frequency.setTargetAtTime(oceanCutoff, now, 0.2);
+    if (this.oceanPanner) this.oceanPanner.pan.setTargetAtTime(oceanPan, now, 0.15);
+    if (this.firePanner) this.firePanner.pan.setTargetAtTime(firePan, now, 0.15);
+    this.spatialDiag = {
+      oceanGain: +ocean.toFixed(4),
+      fireGain: +fire.toFixed(4),
+      oceanCutoffHz: oceanCutoff,
+      oceanPan: +oceanPan.toFixed(3),
+      firePan: +firePan.toFixed(3),
+      shoreDistM: +shoreDist.toFixed(3),
+      indoorMuffled: Boolean(inside),
+      spatialPanner: Boolean(this.oceanPanner && this.firePanner),
+    };
   }
 
   setAmbience(state) {
@@ -279,6 +330,7 @@ export class GameAudio {
       lastStrikeMaterial: this.diag.lastStrikeMaterial,
       lastImpactSpeed: this.diag.lastImpactSpeed,
       timerDrivenDisabled: this.diag.timerDrivenDisabled,
+      spatial: { ...this.spatialDiag },
     };
   }
 

@@ -3,9 +3,9 @@ import { CABIN_INTERIOR_ORIGIN } from "./cabinInterior.js";
 import { ERGONOMIC_STANDARDS, CABIN_LAYOUT, BOY_SCALE_FACTOR, BOY_ANTHROPOMETRICS } from "./worldScaleConfig.js";
 import {
   createContactShadow,
-  createLoungeDeformer,
   sampleSupportY,
-} from "./restContact.js";
+} from "./physics/restSupport.js";
+import { createLoungeSling } from "./softSurfaces.js";
 import { createSitSolver } from "./physics/sitSolver.js";
 import { createSitStateMachine } from "./physics/sitStateMachine.js";
 import { createBonePipeline } from "./physics/bonePipeline.js";
@@ -89,7 +89,7 @@ export function createRoamSystem(ctx) {
   const restTo = new THREE.Vector3();
   let restFromYaw = 0;
   let restToYaw = 0;
-  const loungeDeformer = modularIsland?.loungeChair ? createLoungeDeformer(modularIsland.loungeChair) : null;
+  const loungeDeformer = modularIsland?.loungeChair ? createLoungeSling(modularIsland.loungeChair) : null;
   const contactShadow = createContactShadow(scene);
   const sitSolver = createSitSolver({ scene, getBoy, getBones });
   const bonePipeline = createBonePipeline();
@@ -1479,6 +1479,9 @@ export function createRoamSystem(ctx) {
       insideCabin,
       fireDist: insideCabin ? 99 : fireDist,
       walking: moving,
+      listenerX: boyPos.x,
+      listenerZ: boyPos.z,
+      listenerYaw: yaw,
     });
   }
 

@@ -1,10 +1,10 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";
-import { BOY_SCALE, BOY_ANTHROPOMETRICS } from "./worldScaleConfig.js";
-import { createRedesignedBench, createRedesignedLounger } from "./furniturePrototypes.js";
-import { createLoungeDeformer } from "./restContact.js";
-import { createCabinInterior } from "./cabinInterior.js";
+import { BOY_SCALE, BOY_ANTHROPOMETRICS } from "../../src/worldScaleConfig.js";
+import { createRedesignedBench, createRedesignedLounger } from "../../src/furniturePrototypes.js";
+import { createLoungeDeformer } from "../../src/physics/restSupport.js";
+import { createCabinInterior } from "../../src/cabinInterior.js";
 
 function round(n, d = 4) {
   return Number.isFinite(n) ? Number(n.toFixed(d)) : null;

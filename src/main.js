@@ -841,6 +841,11 @@ async function initAssets() {
         sky.mesh.visible = !inside;
         scene.background = new THREE.Color(inside ? 0xe8c89a : 0xccecf0);
         scene.fog = inside ? new THREE.FogExp2(0xe8c89a, 0.002) : new THREE.FogExp2(0xdcf1ef, 0.0044);
+        // DEF-016: the outdoor sun/hemi/ambient otherwise flood the cabin at y=48 with unshadowed fill,
+        // flattening contrast. Dim only those outdoor fills indoors; restore them outdoors.
+        sunLight.intensity = inside ? 0.35 : 2.05;
+        hemiLight.intensity = inside ? 0.35 : 1.22;
+        ambientLight.intensity = inside ? 0.18 : 0.54;
       },
       onStartSkipping() {
         setCameraPreset("aim");
@@ -1623,6 +1628,9 @@ function installPhysicsDebug() {
     },
     runJointCapabilityTests() {
       return jointHarness?.runCapabilityTests() || null;
+    },
+    runJointNegativeFaultTests(groundY) {
+      return jointHarness?.runNegativeFaultTests?.(groundY) || null;
     },
     measureCurrentPose(label) {
       return jointHarness?.measureCurrentPose(label) || null;

@@ -334,6 +334,15 @@ export function createBodyProxies(boyScene, worldScene) {
     return new THREE.Vector3().crossVectors(ball.clone().sub(heel), toe.clone().sub(heel)).normalize();
   }
   const soleBindNormal = { L: soleNormalLocal("L"), R: soleNormalLocal("R") };
+  // Upward sole normals for the L1 joint harness (DEF-023). Does not replace getSoleNormals(),
+  // which leg IK and stair walking already use.
+  function upwardSoleNormalLocal(side) {
+    const bone = bones[`Foot${side}`];
+    const qWorld = new THREE.Quaternion();
+    bone.getWorldQuaternion(qWorld);
+    return new THREE.Vector3(0, 1, 0).applyQuaternion(qWorld.invert()).normalize();
+  }
+  const soleUpLocal = { L: upwardSoleNormalLocal("L"), R: upwardSoleNormalLocal("R") };
 
   restoreBones(bones, snap);
   boyScene.updateMatrixWorld(true);
@@ -523,6 +532,24 @@ export function createBodyProxies(boyScene, worldScene) {
     return out;
   }
 
+  function getUpSoleNormals() {
+    const out = {};
+    for (const side of ["L", "R"]) {
+      const bone = bones[`Foot${side}`];
+      const n = soleUpLocal[side].clone();
+      n.transformDirection(bone.matrixWorld).normalize();
+      out[side] = n;
+    }
+    return out;
+  }
+
+  function getBindSoleNormals() {
+    return {
+      L: new THREE.Vector3(0, 1, 0),
+      R: new THREE.Vector3(0, 1, 0),
+    };
+  }
+
   function getSnapshot() {
     const parts = {};
     for (const id of PROXY_IDS) {
@@ -601,6 +628,8 @@ export function createBodyProxies(boyScene, worldScene) {
     measureSkinnedBottoms,
     getSoleAnchors,
     getSoleNormals,
+    getUpSoleNormals,
+    getBindSoleNormals,
     soleCalibration: {
       note: "Virtual heel/ball/toe anchors fitted to sole vertices. Not toe bones.",
       L: {

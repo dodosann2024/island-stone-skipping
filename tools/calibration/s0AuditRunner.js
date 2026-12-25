@@ -1,8 +1,8 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { loadModularIsland } from "./islandModular.js";
-import { createCabinInterior, CABIN_INTERIOR_ORIGIN } from "./cabinInterior.js";
-import { createLoungeDeformer } from "./restContact.js";
+import { loadModularIsland } from "../../src/islandModular.js";
+import { createCabinInterior, CABIN_INTERIOR_ORIGIN } from "../../src/cabinInterior.js";
+import { createLoungeDeformer } from "../../src/physics/restSupport.js";
 
 const BOY_SCALE = 1.35;
 
