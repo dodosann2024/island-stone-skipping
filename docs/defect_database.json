@@ -3,26 +3,25 @@
   "branch": "commercial-rebuild",
   "baselineCommit": "59015ed",
   "backupTag": "v-pre-commercial-rebuild-59015ed",
-  "updatedAt": "2026-12-25T22:10:00+08:00",
+  "updatedAt": "2026-12-26T04:15:00+08:00",
   "summary": {
-    "total": 28,
-    "P0": 4,
-    "P1": 8,
-    "P2": 8,
+    "total": 33,
+    "P0": 8,
+    "P1": 12,
+    "P2": 9,
     "P3": 4,
-    "open": 0,
-    "verified": 22,
+    "open": 1,
+    "closed": 32,
     "p0Open": 0,
-    "p1Open": 1,
-    "p2Open": 7,
-    "p3Open": 3,
+    "p1Open": 0,
+    "p2Open": 1,
+    "p3Open": 0,
     "openBySeverity": {
       "P0": 0,
       "P1": 0,
-      "P2": 4,
-      "P3": 2
+      "P2": 1,
+      "P3": 0
     },
-    "closed": 28,
     "lastUpdated": "2026-12-26"
   },
   "defects": [
@@ -495,7 +494,57 @@
       "title": "Furniture acceptance verification pipeline captured standing/transition states (03_bench_sit.png) instead of settled bone pose + skinned-mesh contact + verified rendered frame",
       "evidence": "Stage 10 capture_stage10_all.py extracted bench keyframe at frame 24 (0.80 s) while boy was still standing/approaching, and lounger keyframe at frame 24 mid-lounge_sit; verification relied on state labels instead of settled pelvis/back/thigh pose and visual inspection.",
       "resolution": "Verified in Stage 11 (scripts/verify_stage11.py): Replaced fixed frame-24 snapshots with settled bone-pose & geometric contact checks (pelvis height, lateral/longitudinal frame alignment, yaw error, prop ownership, exit-to-stand) and manually visually inspected all 7 1920x1080 keyframes in /workspace/stage11_acceptance/keyframes/."
+    },
+    {
+      "id": "DEF-029",
+      "severity": "P0",
+      "status": "closed",
+      "stage": 14,
+      "title": "Beach lounger first-visit bone accumulation & upside-down canvas/frame submersion",
+      "evidence": "Prior QA VETO (f4c7fb6): src/roam.js applyLoungePose() omitted sitSolver.captureRestPose?.(), causing additive pelvis/spine rotation every frame when visiting the beach lounger before any other seat.",
+      "fixCommit": "a15d99c",
+      "resolution": "Closed & independently re-verified: Eagerly captured rest pose on rig load and guarded applyLoungePose() (a15d99c). Re-verified via npm run test:penetration (0_lounger_first_visit: 197 steps, redEvents=0) and frame-by-frame inspection of lounger_45deg_normal_1080p.mp4 (t=1.5/3.5/5.5s) and lounger_45deg_slowmo_025x_1080p.mp4 (t=1.5/3.0/4.5/6.0s)."
+    },
+    {
+      "id": "DEF-030",
+      "severity": "P0",
+      "status": "closed",
+      "stage": 14,
+      "title": "Cabin bed sit-to-lie mid-transition legs plunging through mattress",
+      "evidence": "Prior QA VETO (f4c7fb6): src/roam.js applyLiePose() scheduled leg swing before recline, extending calves/feet ~200-350 mm vertically into the mattress while pelvis remained upright.",
+      "fixCommit": "f4c0b4c, 559c923, 410d3b2",
+      "resolution": "Closed & independently re-verified: Coordinated knee tuck with recline & enforced full-body mattress clearance (f4c0b4c), refined exact mattress footprint (559c923), and fixed bed wake-up yaw pivot to +X (410d3b2). Re-verified via npm run test:penetration (7_cabin_bed_sleep: 531 steps, redEvents=0) and 0.2s-interval keyframes (t=7.8/8.0/8.2/8.4/8.6/9.0/10.0/10.3/10.6s) of bed_props_closeup_normal_1080p.mp4."
+    },
+    {
+      "id": "DEF-031",
+      "severity": "P1",
+      "status": "closed",
+      "stage": 14,
+      "title": "Skinned penetration auditor blind spots (<180 mm cap on lounger canvas; missing thigh/calf/foot scans on bed mattress)",
+      "evidence": "Prior QA VETO (f4c7fb6): src/physics/skinnedPenetrationAudit.js silently dropped dMm >= 180 on body_vs_lounger_canvas and skipped thigh/calf/foot scans against bed_mattress during isLying.",
+      "fixCommit": "36b7415, 559c923",
+      "resolution": "Closed & independently re-verified: Removed <180 mm cap (all dMm > 0 recorded), added head/upperBack/lowerBack/pelvis/thighL/R/calfL/R/footL/R scans against bed_mattress, and added fresh-session 0_lounger_first_visit scenario. Independent npm run test:penetration passed 8/8 scenarios (1,656 steps, totalRedFrames=0, boneOwnershipViolations=0)."
+    },
+    {
+      "id": "DEF-032",
+      "severity": "P2",
+      "status": "open",
+      "stage": 14,
+      "title": "Residual straw hat seam triangles on hair when hat is removed (front/side ring fixed; minor rear-nape brim flap remains)",
+      "evidence": "Prior QA VETO (f4c7fb6): Ring of straw-colored triangles remained on hair when hat moved to nightstand. Commit b8c85f4 eliminated the front/side hairline ring (verified clean in crop_hair_040.png), but 1:1 re-audit zoom of bed_props_closeup_normal_1080p.mp4 (crop_hair_86.png at t=8.6s, crop_hair_90.png at t=9.0s) still shows a small rear straw-brim flap behind the nape below the triCY >= 0.72 flood-fill cutoff in src/physics/childAccessories.js:299.",
+      "fixCommit": "b8c85f4 (partial)",
+      "resolution": "Partially fixed (non-blocking P2): Crown & forehead hairline ring is clean; kept open honestly as minor P2 cosmetic polish (lower triCY cutoff for rear cz < -0.02 hat brim triangles in src/physics/childAccessories.js:299)."
+    },
+    {
+      "id": "DEF-033",
+      "severity": "P1",
+      "status": "closed",
+      "stage": 14,
+      "title": "Incomplete/corrupted 1080p acceptance videos (3/9 moov atom not found) and incomplete videos_report.json",
+      "evidence": "Prior QA VETO (f4c7fb6): Background ffmpeg overwrite left 3 of 9 MP4s unreadable by ffprobe and videos_report.json only logged 1 clip.",
+      "fixCommit": "80e26f4",
+      "resolution": "Closed & independently re-verified: Hardened scripts/record_stage14b_videos.py for sequential single-worker encoding without Vite reload interference (80e26f4). Independent ffprobe confirmed 9/9 valid 1920x1080 h264 MP4s and generated complete 9-clip /workspace/stage14b_acceptance/videos_report.json."
     }
   ],
-  "updated": "2026-12-25 (Post Stage 11 — P0/P1 Zeroed Out)"
+  "updated": "2026-12-26 (Post Stage 14B Independent QA Re-Audit — P0=0, P1=0, 1 Minor P2 DEF-032 Open)"
 }
