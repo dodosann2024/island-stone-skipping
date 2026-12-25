@@ -231,26 +231,138 @@ export function createChildAccessories({ scene, getBoy, getBones }) {
       const idxArr = fullIndex.array;
       const posAttr = geom.attributes.position;
 
-      const hatTris = [];
-      const shoeLTris = [];
-      const shoeRTris = [];
-      const bodyTris = [];
+      const triCount = (idxArr.length / 3) | 0;
+      const triKind = new Uint8Array(triCount); // 0=body, 1=hat, 2=shoeL, 3=shoeR
+      const triCY = new Float32Array(triCount);
+      const triR = new Float32Array(triCount);
+      const triCZ = new Float32Array(triCount);
 
-      for (let t = 0; t < idxArr.length; t += 3) {
+      for (let ti = 0; ti < triCount; ti++) {
+        const t = ti * 3;
         const i0 = idxArr[t], i1 = idxArr[t + 1], i2 = idxArr[t + 2];
         const cx = (posAttr.getX(i0) + posAttr.getX(i1) + posAttr.getX(i2)) / 3;
         const cy = (posAttr.getY(i0) + posAttr.getY(i1) + posAttr.getY(i2)) / 3;
         const cz = (posAttr.getZ(i0) + posAttr.getZ(i1) + posAttr.getZ(i2)) / 3;
+        triCY[ti] = cy;
+        triCZ[ti] = cz;
+        triR[ti] = Math.hypot(cx, cz);
 
         if (isHatPoint(cx, cy, cz)) {
-          hatTris.push(i0, i1, i2);
+          triKind[ti] = 1;
         } else if (isShoeLPoint(cx, cy)) {
-          shoeLTris.push(i0, i1, i2);
+          triKind[ti] = 2;
         } else if (isShoeRPoint(cx, cy)) {
-          shoeRTris.push(i0, i1, i2);
-        } else {
-          bodyTris.push(i0, i1, i2);
+          triKind[ti] = 3;
         }
+      }
+
+      // Blocker 4 fix: Expand hat partition across vertex-connected straw-colored seam triangles
+      // using the protagonist albedo map so ZERO residual straw ring remains on hair when hat is removed.
+      const uvAttr = geom.attributes.uv;
+      const srcMat = Array.isArray(skinnedMesh.material) ? skinnedMesh.material[0] : skinnedMesh.material;
+      const albedoImg = srcMat?.map?.image;
+      let albedoPixels = null;
+      let albedoW = 0;
+      let albedoH = 0;
+      if (typeof document !== "undefined" && uvAttr && albedoImg && albedoImg.width > 0 && albedoImg.height > 0) {
+        try {
+          albedoW = Math.min(1024, albedoImg.width);
+          albedoH = Math.min(1024, albedoImg.height);
+          const cv = document.createElement("canvas");
+          cv.width = albedoW;
+          cv.height = albedoH;
+          const c2d = cv.getContext("2d", { willReadFrequently: true });
+          if (c2d) {
+            c2d.drawImage(albedoImg, 0, 0, albedoW, albedoH);
+            albedoPixels = c2d.getImageData(0, 0, albedoW, albedoH).data;
+          }
+        } catch {
+          albedoPixels = null;
+        }
+      }
+
+      if (albedoPixels && uvAttr) {
+        const sampleTriRgb = (ti) => {
+          const t = ti * 3;
+          const i0 = idxArr[t], i1 = idxArr[t + 1], i2 = idxArr[t + 2];
+          const u = (uvAttr.getX(i0) + uvAttr.getX(i1) + uvAttr.getX(i2)) / 3;
+          const v = (uvAttr.getY(i0) + uvAttr.getY(i1) + uvAttr.getY(i2)) / 3;
+          const px = Math.max(0, Math.min(albedoW - 1, (u * albedoW) | 0));
+          const py = Math.max(0, Math.min(albedoH - 1, (v * albedoH) | 0));
+          const off = (py * albedoW + px) * 4;
+          return [albedoPixels[off], albedoPixels[off + 1], albedoPixels[off + 2]];
+        };
+        const v2t = new Map();
+        const queue = [];
+        for (let ti = 0; ti < triCount; ti++) {
+          if (triCY[ti] < 0.72) continue;
+          const t = ti * 3;
+          for (let k = 0; k < 3; k++) {
+            const vi = idxArr[t + k];
+            let arr = v2t.get(vi);
+            if (!arr) { arr = []; v2t.set(vi, arr); }
+            arr.push(ti);
+          }
+          if (triKind[ti] === 1) queue.push(ti);
+        }
+        const floodAdded = [];
+        while (queue.length > 0) {
+          const ti = queue.pop();
+          const t = ti * 3;
+          for (let k = 0; k < 3; k++) {
+            const nbs = v2t.get(idxArr[t + k]);
+            if (!nbs) continue;
+            for (let n = 0; n < nbs.length; n++) {
+              const nb = nbs[n];
+              if (triKind[nb] !== 0 || triCY[nb] <= 0.745) continue;
+              const [R, G, B] = sampleTriRgb(nb);
+              const isStraw = (R > 105 && G > 75 && (R - B) > 25) || (R > 130 && G < 75 && B < 75);
+              if (isStraw) {
+                triKind[nb] = 1;
+                floodAdded.push(nb);
+                queue.push(nb);
+              }
+            }
+          }
+        }
+        // 1-hop warm anti-aliased seam border cleanup right along the straw/hair boundary
+        for (let a = 0; a < floodAdded.length; a++) {
+          const ti = floodAdded[a];
+          const t = ti * 3;
+          for (let k = 0; k < 3; k++) {
+            const nbs = v2t.get(idxArr[t + k]);
+            if (!nbs) continue;
+            for (let n = 0; n < nbs.length; n++) {
+              const nb = nbs[n];
+              if (triKind[nb] !== 0 || triCY[nb] <= 0.76) continue;
+              const [R, , B] = sampleTriRgb(nb);
+              if (R > 85 && (R - B) > 18) {
+                triKind[nb] = 1;
+              }
+            }
+          }
+        }
+      } else {
+        // Headless fallback if texture image unavailable
+        for (let ti = 0; ti < triCount; ti++) {
+          if (triKind[ti] === 0 && triCY[ti] > 0.748 && triR[ti] > 0.125 && triCY[ti] > 0.785 + 0.27 * triCZ[ti]) {
+            triKind[ti] = 1;
+          }
+        }
+      }
+
+      const hatTris = [];
+      const shoeLTris = [];
+      const shoeRTris = [];
+      const bodyTris = [];
+      for (let ti = 0; ti < triCount; ti++) {
+        const t = ti * 3;
+        const i0 = idxArr[t], i1 = idxArr[t + 1], i2 = idxArr[t + 2];
+        const kind = triKind[ti];
+        if (kind === 1) hatTris.push(i0, i1, i2);
+        else if (kind === 2) shoeLTris.push(i0, i1, i2);
+        else if (kind === 3) shoeRTris.push(i0, i1, i2);
+        else bodyTris.push(i0, i1, i2);
       }
 
       const TypedArr = idxArr instanceof Uint32Array ? Uint32Array : Uint16Array;
