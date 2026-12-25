@@ -395,9 +395,17 @@ export function createChildAccessories({ scene, getBoy, getBones }) {
     ensureInit();
     copyBedside(bedside);
     if (
-      activeSequence === "sleep" ||
-      (ownership.hat === "placed_bedside" && ownership.shoeL === "placed_bedside" && ownership.shoeR === "placed_bedside")
+      ownership.hat === "placed_bedside" &&
+      ownership.shoeL === "placed_bedside" &&
+      ownership.shoeR === "placed_bedside"
     ) {
+      // Cancel any in-flight wake sequence cleanly if interrupted while still placed_bedside
+      activeSequence = "idle";
+      currentPhase = "placed_bedside";
+      hasPrevTrack = false;
+      return true;
+    }
+    if (activeSequence === "sleep") {
       return true;
     }
     activeSequence = "sleep";
@@ -407,6 +415,9 @@ export function createChildAccessories({ scene, getBoy, getBones }) {
     getPropCurrentWorld("hat", prevTrackPos.hat);
     getPropCurrentWorld("shoeL", prevTrackPos.shoeL);
     getPropCurrentWorld("shoeR", prevTrackPos.shoeR);
+    carryStart.hat.copy(prevTrackPos.hat);
+    carryStart.shoeL.copy(prevTrackPos.shoeL);
+    carryStart.shoeR.copy(prevTrackPos.shoeR);
     hasPrevTrack = true;
     return true;
   }
@@ -415,9 +426,17 @@ export function createChildAccessories({ scene, getBoy, getBones }) {
     ensureInit();
     if (bedside) copyBedside(bedside);
     if (
-      activeSequence === "wake" ||
-      (ownership.hat === "worn" && ownership.shoeL === "worn" && ownership.shoeR === "worn")
+      ownership.hat === "worn" &&
+      ownership.shoeL === "worn" &&
+      ownership.shoeR === "worn"
     ) {
+      // BUG-QA-1 fix: cancel any in-flight sleep sequence (e.g. reach_hat) cleanly
+      activeSequence = "idle";
+      currentPhase = "idle";
+      hasPrevTrack = false;
+      return true;
+    }
+    if (activeSequence === "wake") {
       return true;
     }
     activeSequence = "wake";
@@ -427,6 +446,9 @@ export function createChildAccessories({ scene, getBoy, getBones }) {
     getPropCurrentWorld("hat", prevTrackPos.hat);
     getPropCurrentWorld("shoeL", prevTrackPos.shoeL);
     getPropCurrentWorld("shoeR", prevTrackPos.shoeR);
+    carryStart.hat.copy(prevTrackPos.hat);
+    carryStart.shoeL.copy(prevTrackPos.shoeL);
+    carryStart.shoeR.copy(prevTrackPos.shoeR);
     hasPrevTrack = true;
     return true;
   }
@@ -639,40 +661,44 @@ export function createChildAccessories({ scene, getBoy, getBones }) {
         markPhaseCompleted("wake_sit_up");
         currentPhase = "put_on_shoes";
         if (p < 0.35) {
-          if (ownership.shoeR === "placed_bedside") {
-            carryStart.shoeR.copy(shoeRProp.mesh.position);
-            switchOwnership("shoeR", "in_hand_R");
+          if (ownership.shoeR !== "worn") {
+            if (ownership.shoeR === "placed_bedside") {
+              carryStart.shoeR.copy(shoeRProp.mesh.position);
+              switchOwnership("shoeR", "in_hand_R");
+            }
+            const uR = clamp((p - 0.14) / 0.21, 0, 1);
+            getWornAnchorWorld("shoeR", _tmpB);
+            carryAlongArc(
+              shoeRProp.mesh,
+              carryStart.shoeR,
+              _tmpB,
+              uR,
+              0.05,
+              [0, lastBedside.shoeYaw - 0.10, 0],
+              [0, 0, 0]
+            );
           }
-          const uR = clamp((p - 0.14) / 0.21, 0, 1);
-          getWornAnchorWorld("shoeR", _tmpB);
-          carryAlongArc(
-            shoeRProp.mesh,
-            carryStart.shoeR,
-            _tmpB,
-            uR,
-            0.05,
-            [0, lastBedside.shoeYaw - 0.10, 0],
-            [0, 0, 0]
-          );
         } else {
           if (ownership.shoeR !== "worn") {
             switchOwnership("shoeR", "worn");
           }
-          if (ownership.shoeL === "placed_bedside") {
-            carryStart.shoeL.copy(shoeLProp.mesh.position);
-            switchOwnership("shoeL", "in_hand_L");
+          if (ownership.shoeL !== "worn") {
+            if (ownership.shoeL === "placed_bedside") {
+              carryStart.shoeL.copy(shoeLProp.mesh.position);
+              switchOwnership("shoeL", "in_hand_L");
+            }
+            const uL = clamp((p - 0.35) / 0.21, 0, 1);
+            getWornAnchorWorld("shoeL", _tmpB);
+            carryAlongArc(
+              shoeLProp.mesh,
+              carryStart.shoeL,
+              _tmpB,
+              uL,
+              0.05,
+              [0, lastBedside.shoeYaw + 0.08, 0],
+              [0, 0, 0]
+            );
           }
-          const uL = clamp((p - 0.35) / 0.21, 0, 1);
-          getWornAnchorWorld("shoeL", _tmpB);
-          carryAlongArc(
-            shoeLProp.mesh,
-            carryStart.shoeL,
-            _tmpB,
-            uL,
-            0.05,
-            [0, lastBedside.shoeYaw + 0.08, 0],
-            [0, 0, 0]
-          );
         }
       } else if (p < 0.88) {
         // Phase C: put_on_hat (0.56 -> 0.88)
@@ -681,21 +707,23 @@ export function createChildAccessories({ scene, getBoy, getBones }) {
           markPhaseCompleted("put_on_shoes");
         }
         currentPhase = "put_on_hat";
-        if (ownership.hat === "placed_bedside") {
-          carryStart.hat.copy(hatProp.mesh.position);
-          switchOwnership("hat", "in_hand_R");
+        if (ownership.hat !== "worn") {
+          if (ownership.hat === "placed_bedside") {
+            carryStart.hat.copy(hatProp.mesh.position);
+            switchOwnership("hat", "in_hand_R");
+          }
+          const uH = clamp((p - 0.56) / 0.32, 0, 1);
+          getWornAnchorWorld("hat", _tmpB);
+          carryAlongArc(
+            hatProp.mesh,
+            carryStart.hat,
+            _tmpB,
+            uH,
+            0.08,
+            [0.06, lastBedside.hatYaw, -0.04],
+            [0, 0, 0]
+          );
         }
-        const uH = clamp((p - 0.56) / 0.32, 0, 1);
-        getWornAnchorWorld("hat", _tmpB);
-        carryAlongArc(
-          hatProp.mesh,
-          carryStart.hat,
-          _tmpB,
-          uH,
-          0.08,
-          [0.06, lastBedside.hatYaw, -0.04],
-          [0, 0, 0]
-        );
       } else {
         // Phase D: wake_stand (0.88 -> 1.00)
         if (ownership.hat !== "worn") {

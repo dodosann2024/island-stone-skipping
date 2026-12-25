@@ -520,7 +520,9 @@ def main():
                 "ok": seg8_ok,
             })
 
-            # Seg 9: Exit Cabin -> Descend Stone Steps -> Return to Beach
+            # Seg 9: Walk to Indoor Door -> Exit Cabin -> Descend Stone Steps -> Return to Beach
+            door_xy = page.evaluate("() => { const d = window.__GAME__.getAuditRefs().cabinInterior.spots.door; return [d.x, d.z - 0.12]; }")
+            d9_door = walk_to(door_xy[0], door_xy[1], 240, tol=0.45)
             page.evaluate("() => window.__physicsDebug.getRoam().exitCabin()")
             adv(18)
             d9_top = walk_to(0.0, -4.2, 520)
@@ -528,8 +530,8 @@ def main():
             d9_beach = walk_to(0.0, 7.2, 320)
             segments.append({
                 "seg": "9_exit_descend_beach",
-                "topDist": d9_top, "botDist": d9_bot, "beachDist": d9_beach,
-                "ok": d9_top <= 0.45 and d9_bot <= 0.45 and d9_beach <= 0.45,
+                "doorDist": d9_door, "topDist": d9_top, "botDist": d9_bot, "beachDist": d9_beach,
+                "ok": d9_door <= 0.45 and d9_top <= 0.45 and d9_bot <= 0.45 and d9_beach <= 0.45,
             })
 
             report["continuousLifeScene"] = {

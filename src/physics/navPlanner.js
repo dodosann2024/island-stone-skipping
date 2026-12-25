@@ -178,6 +178,39 @@ export function createNavPlanner({ blocked, groundY, cabinOrigin }) {
 
   function planPath(startPos, targetX, targetZ, insideCabin) {
     lastFailure = null;
+    // BUG-QA-2 fix: reject out-of-bounds targets cleanly up front instead of clamping into water
+    if (insideCabin) {
+      const minX = cabinOrigin.x - CABIN_BOUNDS.halfX;
+      const maxX = cabinOrigin.x + CABIN_BOUNDS.halfX;
+      const minZ = cabinOrigin.z - CABIN_BOUNDS.halfZ;
+      const maxZ = cabinOrigin.z + CABIN_BOUNDS.halfZ;
+      if (targetX < minX || targetX > maxX || targetZ < minZ || targetZ > maxZ) {
+        lastFailure = "out_of_bounds";
+        waypoints = [];
+        goal = null;
+        return { ok: false, reason: lastFailure };
+      }
+    } else {
+      if (
+        targetX < OUTDOOR_BOUNDS.minX ||
+        targetX > OUTDOOR_BOUNDS.maxX ||
+        targetZ < OUTDOOR_BOUNDS.minZ ||
+        targetZ > OUTDOOR_BOUNDS.maxZ
+      ) {
+        lastFailure = "out_of_bounds";
+        waypoints = [];
+        goal = null;
+        return { ok: false, reason: lastFailure };
+      }
+      const ty = groundY(targetX, targetZ);
+      const onPier = Math.abs(targetX) <= 1.25 && targetZ >= 8.0 && targetZ <= 16.5;
+      if (ty < -0.12 && !onPier) {
+        lastFailure = "unwalkable_target";
+        waypoints = [];
+        goal = null;
+        return { ok: false, reason: lastFailure };
+      }
+    }
     // Fast path: direct line-of-sight is already clear
     if (lineOfSightClear(startPos.x, startPos.z, targetX, targetZ, insideCabin)) {
       const y = groundY(targetX, targetZ);
