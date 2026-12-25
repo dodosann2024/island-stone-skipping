@@ -132,8 +132,12 @@ def open_ready_page(p):
     cdp = ctx.new_cdp_session(page)
     page.goto(f"{BASE_URL}/?roam=1", wait_until="domcontentloaded", timeout=30000)
     for _ in range(450):
-        if page.evaluate("() => { window.__stepFrame(33.333); return Boolean(window.__GAME__?.isReady?.()); }"):
-            break
+        try:
+            if page.evaluate("() => { window.__stepFrame(33.333); return Boolean(window.__GAME__?.isReady?.()); }"):
+                break
+        except Exception:
+            time.sleep(0.1)
+            continue
         time.sleep(0.03)
     page.add_style_tag(content=HIDE_HUD_CSS)
     page.evaluate("() => { window.__GAME__.setPreset('hero', true); window.__GAME__.roamFollowCam(false); }")
@@ -415,7 +419,7 @@ def main():
 
     results = []
     try:
-        with concurrent.futures.ProcessPoolExecutor(max_workers=2) as ex:
+        with concurrent.futures.ProcessPoolExecutor(max_workers=1) as ex:
             futs = [ex.submit(record_single_clip, c) for c in clips]
             for fut in concurrent.futures.as_completed(futs):
                 results.append(fut.result())
