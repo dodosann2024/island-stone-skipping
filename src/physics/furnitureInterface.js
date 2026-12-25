@@ -228,7 +228,7 @@ export function buildUnifiedFurnitureDescriptor(kindId, ctx) {
       footrestSurface: {
         topY: cabinFloorY + 0.155,
         centerX: CABIN_INTERIOR_ORIGIN.x + CABIN_LAYOUT.tableCenter.x,
-        centerZ: CABIN_INTERIOR_ORIGIN.z + CABIN_LAYOUT.tableCenter.z + 0.22,
+        centerZ: CABIN_INTERIOR_ORIGIN.z + CABIN_LAYOUT.tableCenter.z + 0.29,
         width: 0.44,
         depth: 0.22,
       },

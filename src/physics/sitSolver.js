@@ -568,8 +568,18 @@ export function createSitSolver({ scene, getBoy, getBones }) {
       return "free_moving";
     };
 
+    // Only audit vertices referenced by the currently visible index buffer
+    // (excludes detached/hidden straw hat & shoes during bed_lie sleep!)
+    let activeVertMask = null;
+    if (mesh.geometry.index) {
+      activeVertMask = new Uint8Array(posAttr.count);
+      const idxArr = mesh.geometry.index.array;
+      for (let t = 0; t < idxArr.length; t++) activeVertMask[idxArr[t]] = 1;
+    }
+
     const tv = new THREE.Vector3();
     for (let i = 0; i < posAttr.count; i++) {
+      if (activeVertMask && !activeVertMask[i]) continue;
       let bestW = -1, bestB = 0;
       for (let k = 0; k < 4; k++) {
         const w = swAttr.getComponent(i, k);

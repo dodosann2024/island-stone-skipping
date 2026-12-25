@@ -20,7 +20,8 @@ import { BOY_SCALE } from "../worldScaleConfig.js";
 
 function isHatPoint(x, y, z) {
   const r = Math.hypot(x, z);
-  return y > 0.865 || (y > 0.715 && r > 0.145) || (y > 0.805 + 0.31 * z && y > 0.725);
+  // Exclude lower-nape dark hair below the tilted straw brim plane
+  return y > 0.868 || (y > 0.745 && r > 0.155) || (y > 0.832 + 0.27 * z && y > 0.768 && r > 0.095);
 }
 
 function isShoeLPoint(x, y) {

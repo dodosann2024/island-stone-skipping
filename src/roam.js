@@ -135,7 +135,7 @@ export function createRoamSystem(ctx) {
       id: "lounge",
       label: "躺上躺椅",
       hint: "躺着看海",
-      pos: new THREE.Vector3(5.4 + Math.sin(-0.28) * 0.02, loungeGndY + 0.02, 6.9 + Math.cos(-0.28) * 0.02),
+      pos: new THREE.Vector3(5.4 + Math.sin(-0.28) * 0.065, loungeGndY + 0.026, 6.9 + Math.cos(-0.28) * 0.065),
       approach: new THREE.Vector3(6.18, loungeGndY, 7.28),
       radius: 1.85,
       yaw: -0.28,
@@ -250,7 +250,9 @@ export function createRoamSystem(ctx) {
   }
 
   function applyWalkPose(elapsed, speed01) {
-    // Additive on top of Idle so bind-pose axes stay intact
+    // Reset to canonical rest pose before procedural walk offsets so 30/60/120Hz stepping never accumulates drift
+    sitSolver.captureRestPose?.();
+    sitSolver.resetToRest?.();
     const swing = Math.sin(elapsed * 8.2) * 0.48 * speed01;
     const swing2 = Math.sin(elapsed * 8.2 + Math.PI) * 0.48 * speed01;
     const bob = Math.abs(Math.sin(elapsed * 8.2)) * 0.028 * speed01;
@@ -473,8 +475,8 @@ export function createRoamSystem(ctx) {
 
     const pelvis = bone("Pelvis");
     if (pelvis) {
-      pelvis.position.y -= 0.025 * sit + 0.010 * recline + 0.005 * settle;
-      pelvis.rotation.x -= 0.22 * sit + 0.76 * recline;
+      pelvis.position.y -= 0.020 * sit + 0.008 * recline + 0.004 * settle;
+      pelvis.rotation.x -= 0.20 * sit + 0.71 * recline;
     }
 
     // Subtle relaxed spine curve + casual twist into the striped canvas
@@ -553,14 +555,14 @@ export function createRoamSystem(ctx) {
     }
     if (handR) handR.rotation.x += 0.12 * recline;
 
-    // Head resting lazily against the upper canvas, gently tilted & turned toward the sea breeze
+    // Head resting comfortably against upper canvas with chin gently tucked so straw hat brim clears frame
     const neck = bone("Neck");
     const head = bone("Head");
-    if (neck) neck.rotation.x += 0.16 * recline;
+    if (neck) neck.rotation.x += 0.25 * recline;
     if (head) {
-      head.rotation.x += 0.14 * recline;
-      head.rotation.z += 0.11 * recline;
-      head.rotation.y += (0.16 + Math.sin(elapsed * 0.42) * 0.05) * recline;
+      head.rotation.x += 0.24 * recline;
+      head.rotation.z += 0.09 * recline;
+      head.rotation.y += (0.14 + Math.sin(elapsed * 0.42) * 0.05) * recline;
     }
 
     // Gentle idle breathing
@@ -577,13 +579,13 @@ export function createRoamSystem(ctx) {
     const recline = easeInOut(THREE.MathUtils.clamp((blend - 0.48) / 0.52, 0, 1));
     const pelvis = bone("Pelvis");
     if (pelvis) {
-      pelvis.position.y -= 0.04 * sit + 0.01 * recline;
-      pelvis.rotation.x -= 0.18 * sit + 1.30 * recline;
+      pelvis.position.y -= 0.018 * sit;
+      pelvis.rotation.x -= 0.18 * sit + 1.255 * recline;
     }
     const spine = bone("Spine");
     const chest = bone("Chest");
-    if (spine) spine.rotation.x -= 0.04 * recline;
-    if (chest) chest.rotation.x += 0.02 * recline;
+    if (spine) spine.rotation.x += 0.02 * recline;
+    if (chest) chest.rotation.x += 0.03 * recline;
     const thighL = bone("ThighL");
     const thighR = bone("ThighR");
     const shinL = bone("ShinL");
@@ -628,10 +630,10 @@ export function createRoamSystem(ctx) {
     if (handR) handR.rotation.x += 0.18 * recline;
     const neck = bone("Neck");
     const head = bone("Head");
-    // Prop the hatless head gently onto the pillow bowl (positive X tilts chin up onto pillow, zero mattress penetration!)
-    if (neck) neck.rotation.x += 0.18 * recline;
+    // Prop the hatless head gently onto the pillow bowl with zero occiput penetration
+    if (neck) neck.rotation.x += 0.14 * recline;
     if (head) {
-      head.rotation.x += 0.16 * recline;
+      head.rotation.x += 0.10 * recline;
       head.rotation.y += Math.sin(elapsed * 0.5) * 0.03 * recline;
     }
     const breath = Math.sin(elapsed * 1.28) * 0.03;

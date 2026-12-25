@@ -942,7 +942,7 @@ export function createCabinInterior(scene, schemeOverride = null) {
     slat.rotation.x = 0.12;
     slat.castShadow = true; slat.receiveShadow = true; footrestGroup.add(slat);
   }
-  footrestGroup.position.set(L.tableCenter.x, 0, L.tableCenter.z + 0.22);
+  footrestGroup.position.set(L.tableCenter.x, 0, L.tableCenter.z + 0.29);
   group.add(footrestGroup);
 
   // Warm brass & linen desk lamp + stacked adult-scale books on the 0.74 m desk (Section 8)
