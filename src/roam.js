@@ -1749,15 +1749,19 @@ export function createRoamSystem(ctx) {
       return true;
     }
     if (pose === "lounge" || (exitingPose && restKind === "lounge")) {
+      for (const grp of ["root", "pelvis", "spine", "legs", "arms"]) bonePipeline.recordWrite(grp, "RoamRest");
       applyLoungePose(elapsed, blend);
       lifeSense.applyMicroMotion({ pose, bedPhase, restBlend: blend, walking: false, feetDangling: false });
       if (blend > 0.98) settleRestContact();
+      bonePipeline.endFrame();
       return true;
     }
     if (pose === "lie" || (exitingPose && restKind === "lie")) {
+      for (const grp of ["root", "pelvis", "spine", "legs", "arms"]) bonePipeline.recordWrite(grp, "RoamRest");
       applyLiePose(elapsed, blend);
       lifeSense.applyMicroMotion({ pose, bedPhase, restBlend: blend, walking: false, feetDangling: false });
       if (blend > 0.98) settleRestContact();
+      bonePipeline.endFrame();
       return true;
     }
     return blend > 0.001;

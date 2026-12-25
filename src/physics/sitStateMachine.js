@@ -166,7 +166,7 @@ export function createSitStateMachine({ sitSolver, getBoy, applyWalkPose, bonePi
 
   function update(dt, elapsed) {
     if (state === "idle" || !desc) return null;
-    if (manualStepping) return applyCurrentFrame(elapsed);
+    if (manualStepping) return applyCurrentFrame(elapsed, false);
     simClock += dt;
 
     if (state === "sitting_down") {
@@ -193,17 +193,57 @@ export function createSitStateMachine({ sitSolver, getBoy, applyWalkPose, bonePi
         const finalYaw = desc.seatYaw;
         const cb = onStandComplete;
         // Apply final standing frame cleanly before handoff
-        applyCurrentFrame(elapsed);
+        applyCurrentFrame(elapsed, false);
         cancel();
         if (cb) cb(finalPos, finalYaw);
         return { pos: finalPos, yaw: finalYaw, finishedStand: true, phase: "Locomotion" };
       }
     }
 
-    return applyCurrentFrame(elapsed);
+    return applyCurrentFrame(elapsed, false);
   }
 
-  function applyCurrentFrame(elapsed) {
+  function update(dt, elapsed) {
+    if (state === "idle" || !desc) return null;
+    if (manualStepping) return applyCurrentFrame(elapsed, false);
+    simClock += dt;
+
+    if (state === "sitting_down") {
+      progress = Math.min(1, progress + dt / sitDuration);
+      if (progress >= 1) {
+        state = "seated";
+        restTime = 0;
+        logState("Seated");
+        if (onSeatedComplete) {
+          const cb = onSeatedComplete;
+          onSeatedComplete = null;
+          cb();
+        }
+      }
+    } else if (state === "seated") {
+      restTime += dt;
+      logState("Seated");
+    } else if (state === "standing_up") {
+      progress = Math.min(1, progress + dt / standDuration);
+      if (progress >= 1) {
+        logState("Locomotion");
+        const anchors = sitSolver.computeCanonicalTarget(desc);
+        const finalPos = anchors.standXZ.clone();
+        const finalYaw = desc.seatYaw;
+        const cb = onStandComplete;
+        // Apply final standing frame cleanly before handoff
+        applyCurrentFrame(elapsed, false);
+        cancel();
+        if (cb) cb(finalPos, finalYaw);
+        return { pos: finalPos, yaw: finalYaw, finishedStand: true, phase: "Locomotion" };
+      }
+    }
+
+    return applyCurrentFrame(elapsed, false);
+  }
+
+  function applyCurrentFrame(elapsed, recordOwnership = true) {
+    const bp = recordOwnership ? bonePipeline : null;
     if (state === "idle" || !desc) return null;
     const boy = getBoy();
     if (!boy) return null;
@@ -232,12 +272,12 @@ export function createSitStateMachine({ sitSolver, getBoy, applyWalkPose, bonePi
       contactManager.updateForState("seated", "Seated", 1, desc);
       const diag = sitSolver.solve(desc, { restTime });
       contactManager.syncErrors(diag?.contacts);
-      if (bonePipeline) {
-        bonePipeline.recordWrite("root", "SitSolver");
-        bonePipeline.recordWrite("pelvis", "SitSolver");
-        bonePipeline.recordWrite("spine", "SitSolver");
-        bonePipeline.recordWrite("legs", "SitSolver_2BoneLegIK");
-        bonePipeline.recordWrite("arms", "SitSolver_2BoneArmIK");
+      if (bp) {
+        bp.recordWrite("root", "SitSolver");
+        bp.recordWrite("pelvis", "SitSolver");
+        bp.recordWrite("spine", "SitSolver");
+        bp.recordWrite("legs", "SitSolver_2BoneLegIK");
+        bp.recordWrite("arms", "SitSolver_2BoneArmIK");
       }
       return {
         state,
@@ -267,27 +307,27 @@ export function createSitStateMachine({ sitSolver, getBoy, applyWalkPose, bonePi
         const curYaw = angLerp(startYaw, walkYaw, smoothstep(clamp(localT * 2.2, 0, 1)));
         boy.position.copy(pos);
         boy.rotation.set(0, curYaw, 0);
-        if (applyWalkPose && Math.hypot(dx, dz) > 0.05) {
+        const didWalkPose = Boolean(recordOwnership && applyWalkPose && Math.hypot(dx, dz) > 0.05);
+        if (didWalkPose) {
           applyWalkPose(elapsed, clamp(1 - smoothstep((localT - 0.72) / 0.28), 0.15, 1));
-        }
-        if (bonePipeline) {
-          bonePipeline.recordWrite("root", "SitSM_Approach");
-          bonePipeline.recordWrite("pelvis", "WalkProcedural");
-          bonePipeline.recordWrite("spine", "WalkProcedural");
-          bonePipeline.recordWrite("legs", "WalkProcedural");
-          bonePipeline.recordWrite("arms", "WalkProcedural");
+        } else if (bp) {
+          bp.recordWrite("root", "SitSM_Approach");
+          bp.recordWrite("pelvis", "SitSM_Approach");
+          bp.recordWrite("spine", "SitSM_Approach");
+          bp.recordWrite("legs", "SitSM_Approach");
+          bp.recordWrite("arms", "SitSM_Approach");
         }
         return { state, phase: phaseName, progress: p, pos, yaw: curYaw };
       }
 
       // Helper to record SitSolver ownership
       const markSitOwnership = () => {
-        if (!bonePipeline) return;
-        bonePipeline.recordWrite("root", "SitSolver");
-        bonePipeline.recordWrite("pelvis", "SitSolver");
-        bonePipeline.recordWrite("spine", "SitSolver");
-        bonePipeline.recordWrite("legs", "SitSolver_2BoneLegIK");
-        bonePipeline.recordWrite("arms", "SitSolver_2BoneArmIK");
+        if (!bp) return;
+        bp.recordWrite("root", "SitSolver");
+        bp.recordWrite("pelvis", "SitSolver");
+        bp.recordWrite("spine", "SitSolver");
+        bp.recordWrite("legs", "SitSolver_2BoneLegIK");
+        bp.recordWrite("arms", "SitSolver_2BoneArmIK");
       };
 
       // 2. Turn (0.18 - 0.32): Real stepping turn-in-place until back faces seat
@@ -580,12 +620,12 @@ export function createSitStateMachine({ sitSolver, getBoy, applyWalkPose, bonePi
       contactManager.updateForState("standing_up", phaseName, localT, desc);
 
       const markStandOwnership = () => {
-        if (!bonePipeline) return;
-        bonePipeline.recordWrite("root", "SitSolver");
-        bonePipeline.recordWrite("pelvis", "SitSolver");
-        bonePipeline.recordWrite("spine", "SitSolver");
-        bonePipeline.recordWrite("legs", "SitSolver_2BoneLegIK");
-        bonePipeline.recordWrite("arms", "SitSolver_2BoneArmIK");
+        if (!bp) return;
+        bp.recordWrite("root", "SitSolver");
+        bp.recordWrite("pelvis", "SitSolver");
+        bp.recordWrite("spine", "SitSolver");
+        bp.recordWrite("legs", "SitSolver_2BoneLegIK");
+        bp.recordWrite("arms", "SitSolver_2BoneArmIK");
       };
 
       // Scheme C: Natural Child Slide-Off / Hop-Down from high adult furniture (0.36-0.50 m seats)

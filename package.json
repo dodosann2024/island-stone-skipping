@@ -13,7 +13,8 @@
     "test:stage9": "/workspace/.pwvenv/bin/python skills/performance-profiling/scripts/verify_stage9_browser.py",
     "test:stage11": "/workspace/.pwvenv/bin/python scripts/verify_stage11.py",
     "test:stage12": "/workspace/.pwvenv/bin/python scripts/verify_stage12.py",
-    "test:penetration": "/workspace/.pwvenv/bin/python scripts/verify_penetration_heatmap.py"
+    "test:penetration": "/workspace/.pwvenv/bin/python scripts/verify_penetration_heatmap.py",
+    "test:regression-gate": "npm run test:stage1 && npm run test:penetration && /workspace/.pwvenv/bin/python scripts/verify_golden_baselines.py"
   },
   "dependencies": {
     "three": "^0.188.0",

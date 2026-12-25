@@ -543,6 +543,9 @@ def main():
             }
             for s in segments:
                 print("[CONTINUOUS]", s, flush=True)
+            bone_diag = page.evaluate("() => window.__physicsDebug.getRoam().getBoneOwnership()")
+            report["boneOwnershipViolations"] = int((bone_diag or {}).get("boneOwnershipViolations", 0))
+            report["boneViolationLog"] = (bone_diag or {}).get("violationLog", [])
 
             browser.close()
     finally:
@@ -557,7 +560,8 @@ def main():
     all_furn = all(v["ok"] for v in report["furniture"].values())
     all_cam = all(c["ok"] for c in report["cameraAudit"])
     all_cont = report["continuousLifeScene"].get("allPassed", False)
-    report["passed"] = all_furn and all_cam and all_cont and len(console_errors) == 0 and len(page_errors) == 0
+    bone_ok = report.get("boneOwnershipViolations", 0) == 0
+    report["passed"] = all_furn and all_cam and all_cont and bone_ok and len(console_errors) == 0 and len(page_errors) == 0
 
     with open(os.path.join(OUT_DIR, "stage11_report.json"), "w") as f:
         json.dump(report, f, indent=2)

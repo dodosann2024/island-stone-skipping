@@ -285,6 +285,8 @@ def main():
                 }""", [frame])
             run_scenario("7_cabin_bed_sleep", sc_bed)
 
+            bone_diag = page.evaluate("() => window.__physicsDebug.getRoam().getBoneOwnership()")
+            bone_violations = int(bone_diag.get("boneOwnershipViolations", 0)) if bone_diag else 0
             browser.close()
     finally:
         vite.terminate()
@@ -293,15 +295,21 @@ def main():
         except Exception:
             vite.kill()
 
+    total_red = sum(sum((s.get("pairRedFrames") or {}).values()) for s in scenarios.values())
     full_report = {
         "totalFramesScanned": frame,
+        "totalRedFrames": total_red,
+        "boneOwnershipViolations": bone_violations,
+        "boneViolationLog": (bone_diag or {}).get("violationLog", []),
         "scenarios": scenarios,
         "consoleErrors": console_errors,
         "pageErrors": page_errors,
     }
     with open(os.path.join(OUT_DIR, "dynamic_penetration_report.json"), "w") as f:
         json.dump(full_report, f, indent=2)
-    print("=== DYNAMIC PENETRATION AUDIT COMPLETE ===", flush=True)
+    print(f"=== DYNAMIC PENETRATION AUDIT COMPLETE: totalRedFrames={total_red}, boneOwnershipViolations={bone_violations} ===", flush=True)
+    if total_red > 0 or bone_violations > 0:
+        sys.exit(1)
 
 if __name__ == "__main__":
     main()
