@@ -260,7 +260,7 @@ export function createSitStateMachine({ sitSolver, getBoy, applyWalkPose, bonePi
         sitSolver.resetToRest?.();
         const t = smoothstep(localT);
         const pos = new THREE.Vector3().lerpVectors(startPos, anchors.standXZ, t);
-        pos.y = desc.groundYFn(pos.x, pos.z);
+        pos.y = desc.groundYFn(pos.x, pos.z) + 0.024;
         const dx = anchors.standXZ.x - startPos.x;
         const dz = anchors.standXZ.z - startPos.z;
         const walkYaw = Math.hypot(dx, dz) > 0.08 ? Math.atan2(dx, dz) : startYaw;

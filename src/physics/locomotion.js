@@ -418,7 +418,7 @@ export function createLocomotionController(ctx) {
       const g = pt.y - gY;
       if (g < minGap) minGap = g;
     }
-    const minAllow = isStance ? -0.0012 : 0.003;
+    const minAllow = isStance ? 0.016 : 0.022;
     if (Number.isFinite(minGap) && minGap < minAllow) {
       const liftY = (minAllow - minGap) + 0.0005;
       bones[`Foot${side}`].getWorldPosition(_v);
@@ -655,6 +655,44 @@ export function createLocomotionController(ctx) {
           if (solvedPivot) foot.lastWorld.copy(solvedPivot);
           foot.wasStance = false;
         }
+      }
+
+      // Final real skinned-vertex sole ground clamp (handles sloped beach sand / uneven bumps & foot pitch)
+      px.update();
+      const postAnc = px.getSoleAnchors();
+      let maxPostDef = 0;
+      for (const k of ["heelL", "ballL", "toeL", "heelR", "ballR", "toeR"]) {
+        const pt = postAnc[k];
+        if (!pt) continue;
+        const gY = groundAt(pt.x, pt.z, simPos.y);
+        const def = (gY + 0.015) - pt.y;
+        if (def > maxPostDef) maxPostDef = def;
+      }
+      if (px.measureSkinnedBottoms) {
+        const sb = px.measureSkinnedBottoms();
+        for (const fk of ["footL", "footR"]) {
+          const b = sb?.[fk];
+          if (b && b.n > 0 && b.y < 1e8) {
+            const gY = Math.max(
+              groundAt(b.x, b.z, simPos.y),
+              groundAt(b.x + 0.09, b.z, simPos.y),
+              groundAt(b.x - 0.09, b.z, simPos.y),
+              groundAt(b.x, b.z + 0.09, simPos.y),
+              groundAt(b.x, b.z - 0.09, simPos.y),
+              groundAt(b.x + 0.075, b.z + 0.075, simPos.y),
+              groundAt(b.x - 0.075, b.z + 0.075, simPos.y),
+              groundAt(b.x + 0.075, b.z - 0.075, simPos.y),
+              groundAt(b.x - 0.075, b.z - 0.075, simPos.y)
+            );
+            const def = (gY + 0.016) - b.y;
+            if (def > maxPostDef) maxPostDef = def;
+          }
+        }
+      }
+      if (maxPostDef > 0.001) {
+        boy.position.y += maxPostDef;
+        boy.updateMatrixWorld(true);
+        px.update();
       }
 
       // Measure live bone stretch (must be 0.00 mm)

@@ -1693,6 +1693,39 @@ export function createRoamSystem(ctx) {
     const blend = easeInOut(restBlend);
     if (blend <= 0.001 && restBlendTarget <= 0) {
       lifeSense.applyMicroMotion({ pose, bedPhase, restBlend: 0, walking: false, feetDangling: false });
+      // Idle/stand foot sole ground clamp: never let AnimationMixer idle clip sink sandals below terrain or cabin floor
+      const boy = getBoy();
+      const px = getBodyProxies?.();
+      if (boy && px) {
+        boy.updateMatrixWorld(true);
+        px.update();
+        const anc = px.getSoleAnchors();
+        const pts = [anc.heelL, anc.ballL, anc.toeL, anc.heelR, anc.ballR, anc.toeR].filter(Boolean);
+        let maxDef = 0;
+        const sampleMaxG = (x, z) => {
+          if (insideCabin) return CABIN_INTERIOR_ORIGIN.y + CABIN_LAYOUT.floorTopY;
+          return Math.max(groundY(x, z), groundY(x + 0.04, z), groundY(x - 0.04, z), groundY(x, z + 0.04), groundY(x, z - 0.04));
+        };
+        for (const p of pts) {
+          const def = (sampleMaxG(p.x, p.z) + 0.018) - p.y;
+          if (def > maxDef) maxDef = def;
+        }
+        if (px.measureSkinnedBottoms) {
+          const sb = px.measureSkinnedBottoms();
+          for (const fk of ["footL", "footR"]) {
+            const b = sb?.[fk];
+            if (b && b.n > 0 && b.y < 1e8) {
+              const def = (sampleMaxG(b.x, b.z) + 0.008) - b.y;
+              if (def > maxDef) maxDef = def;
+            }
+          }
+        }
+        if (maxDef > 0.001) {
+          boy.position.y += maxDef;
+          boyPos.y = boy.position.y;
+          boy.updateMatrixWorld(true);
+        }
+      }
       return false;
     }
     if (pose === "sit" || (exitingPose && restKind === "sit")) {

@@ -806,6 +806,7 @@ export function createSitSolver({ scene, getBoy, getBones }) {
     const footXL = canonical.footXL;
     const footXR = canonical.footXR;
 
+    const SOLE_GROUND_MARGIN_M = 0.018;
     const soleTargetL = phaseState?.footTargetL
       ? phaseState.footTargetL.clone()
       : (() => {
@@ -813,6 +814,7 @@ export function createSitSolver({ scene, getBoy, getBones }) {
           p.y = desc.groundYFn(p.x, p.z);
           return p;
         })();
+    soleTargetL.y = Math.max(soleTargetL.y, desc.groundYFn(soleTargetL.x, soleTargetL.z) + SOLE_GROUND_MARGIN_M);
 
     const soleTargetR = phaseState?.footTargetR
       ? phaseState.footTargetR.clone()
@@ -821,6 +823,7 @@ export function createSitSolver({ scene, getBoy, getBones }) {
           p.y = desc.groundYFn(p.x, p.z);
           return p;
         })();
+    soleTargetR.y = Math.max(soleTargetR.y, desc.groundYFn(soleTargetR.x, soleTargetR.z) + SOLE_GROUND_MARGIN_M);
 
     // Check if seat is genuinely too high for feet to reach ground without stretching legs
     // (Section 3.4: for truly elevated seats, let lower legs hang naturally under gravity!)
@@ -882,6 +885,33 @@ export function createSitSolver({ scene, getBoy, getBones }) {
     const ikL = solveLegTwoBoneIK(bones.ThighL, bones.ShinL, bones.FootL, ankleTargetL, poleL, boy);
     const ikR = solveLegTwoBoneIK(bones.ThighR, bones.ShinR, bones.FootR, ankleTargetR, poleR, boy);
 
+    // Grounded sloped-terrain safety guard (e.g. campfire beach slope): if FootL/R sits below sloped sand, lift root cleanly
+    if (!feetDangling && !phaseState?.forceDangle) {
+      boy.updateMatrixWorld(true);
+      const flW = new THREE.Vector3();
+      const frW = new THREE.Vector3();
+      bones.FootL.getWorldPosition(flW);
+      bones.FootR.getWorldPosition(frW);
+      let maxFootDef = 0;
+      for (const fw of [flW, frW]) {
+        const gMax = Math.max(
+          desc.groundYFn(fw.x, fw.z),
+          desc.groundYFn(fw.x + fx * 0.11, fw.z + fz * 0.11),
+          desc.groundYFn(fw.x - fx * 0.08, fw.z - fz * 0.08),
+          desc.groundYFn(fw.x + lxX * 0.06, fw.z + lxZ * 0.06),
+          desc.groundYFn(fw.x - lxX * 0.06, fw.z - lxZ * 0.06)
+        );
+        const soleEstY = fw.y - SKIN_OFFSETS.soleBelowFootM - 0.048;
+        if (gMax + 0.012 - soleEstY > maxFootDef) {
+          maxFootDef = gMax + 0.012 - soleEstY;
+        }
+      }
+      if (maxFootDef > 0.001) {
+        boy.position.y += maxFootDef;
+        boy.updateMatrixWorld(true);
+      }
+    }
+
     // Align sandals flat on ground (only pitch toes down when genuinely high above floor; never sink into floorboards!)
     const gndL = desc.groundYFn(ankleTargetL.x, ankleTargetL.z);
     const gndR = desc.groundYFn(ankleTargetR.x, ankleTargetR.z);
@@ -914,16 +944,16 @@ export function createSitSolver({ scene, getBoy, getBones }) {
     if (style === "bench_cozy") {
       // Relaxed seaside bench rest: palms settle naturally on mid-thighs with relaxed downward elbows
       const ptL = new THREE.Vector3().lerpVectors(hipLPos, kneeLPos, 0.68);
-      ptL.x += lxX * 0.018 * F + fx * fid.handShiftL;
-      ptL.z += lxZ * 0.018 * F + fz * fid.handShiftL;
+      ptL.x += lxX * 0.056 * F + fx * fid.handShiftL;
+      ptL.z += lxZ * 0.056 * F + fz * fid.handShiftL;
       const surfYL = ptL.y + 0.064 * F;
       palmTargetL = ptL.clone();
       palmTargetL.y = surfYL + SKIN_OFFSETS.palmThicknessM;
       handSurfaceL = { y: surfYL, label: "thighL" };
 
       const ptR = new THREE.Vector3().lerpVectors(hipRPos, kneeRPos, 0.68);
-      ptR.x += -lxX * 0.018 * F + fx * fid.handShiftR;
-      ptR.z += -lxZ * 0.018 * F + fz * fid.handShiftR;
+      ptR.x += -lxX * 0.056 * F + fx * fid.handShiftR;
+      ptR.z += -lxZ * 0.056 * F + fz * fid.handShiftR;
       const surfYR = ptR.y + 0.064 * F;
       palmTargetR = ptR.clone();
       palmTargetR.y = surfYR + SKIN_OFFSETS.palmThicknessM;
@@ -957,16 +987,16 @@ export function createSitSolver({ scene, getBoy, getBones }) {
       const surfYL = ptL.y + 0.055 * F;
       palmTargetL = ptL.clone();
       palmTargetL.y = surfYL + SKIN_OFFSETS.palmThicknessM;
-      palmTargetL.x += lxX * 0.014 + fx * fid.handShiftL;
-      palmTargetL.z += lxZ * 0.014 + fz * fid.handShiftL;
+      palmTargetL.x += lxX * 0.056 + fx * fid.handShiftL;
+      palmTargetL.z += lxZ * 0.056 + fz * fid.handShiftL;
       handSurfaceL = { y: surfYL, label: "thighL" };
 
       const ptR = new THREE.Vector3().lerpVectors(hipRPos, kneeRPos, 0.70);
       const surfYR = ptR.y + 0.055 * F;
       palmTargetR = ptR.clone();
       palmTargetR.y = surfYR + SKIN_OFFSETS.palmThicknessM;
-      palmTargetR.x += -lxX * 0.014 + fx * fid.handShiftR;
-      palmTargetR.z += -lxZ * 0.014 + fz * fid.handShiftR;
+      palmTargetR.x += -lxX * 0.056 + fx * fid.handShiftR;
+      palmTargetR.z += -lxZ * 0.056 + fz * fid.handShiftR;
       handSurfaceR = { y: surfYR, label: "thighR" };
     } else {
       // Bed edge / lounger sit transition: both hands resting naturally on thighs/lap (within real arm reach, <= 2mm error!)
@@ -974,16 +1004,16 @@ export function createSitSolver({ scene, getBoy, getBones }) {
       const surfYL = ptL.y + 0.066 * F;
       palmTargetL = ptL.clone();
       palmTargetL.y = surfYL + SKIN_OFFSETS.palmThicknessM;
-      palmTargetL.x += lxX * 0.020 + fx * fid.handShiftL;
-      palmTargetL.z += lxZ * 0.020 + fz * fid.handShiftL;
+      palmTargetL.x += lxX * 0.062 + fx * fid.handShiftL;
+      palmTargetL.z += lxZ * 0.062 + fz * fid.handShiftL;
       handSurfaceL = { y: surfYL, label: "thighL" };
 
       const ptR = new THREE.Vector3().lerpVectors(hipRPos, kneeRPos, 0.58);
       const surfYR = ptR.y + 0.066 * F;
       palmTargetR = ptR.clone();
       palmTargetR.y = surfYR + SKIN_OFFSETS.palmThicknessM;
-      palmTargetR.x += -lxX * 0.020 + fx * fid.handShiftR;
-      palmTargetR.z += -lxZ * 0.020 + fz * fid.handShiftR;
+      palmTargetR.x += -lxX * 0.062 + fx * fid.handShiftR;
+      palmTargetR.z += -lxZ * 0.062 + fz * fid.handShiftR;
       handSurfaceR = { y: surfYR, label: "thighR" };
     }
 
@@ -1003,8 +1033,8 @@ export function createSitSolver({ scene, getBoy, getBones }) {
     bones.UpperArmR.getWorldPosition(shoulderR);
 
     // Relaxed standing/transition hand positions (scaled by BOY_SCALE_FACTOR)
-    const relaxWristL = shoulderL.clone().add(new THREE.Vector3(lxX * 0.09 * F + fx * 0.04 * F, -0.23 * F, lxZ * 0.09 * F + fz * 0.04 * F));
-    const relaxWristR = shoulderR.clone().add(new THREE.Vector3(-lxX * 0.09 * F + fx * 0.04 * F, -0.23 * F, -lxZ * 0.09 * F + fz * 0.04 * F));
+    const relaxWristL = shoulderL.clone().add(new THREE.Vector3(lxX * 0.135 * F + fx * 0.04 * F, -0.23 * F, lxZ * 0.135 * F + fz * 0.04 * F));
+    const relaxWristR = shoulderR.clone().add(new THREE.Vector3(-lxX * 0.135 * F + fx * 0.04 * F, -0.23 * F, -lxZ * 0.135 * F + fz * 0.04 * F));
 
     const isTableHands = style === "chair_table" && Boolean(desc.tableSurface) && !phaseState?.handBraceTargets;
     const wristLiftY = (isTableHands ? 0.020 : 0.010) * F;
