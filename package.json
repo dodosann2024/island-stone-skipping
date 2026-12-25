@@ -11,7 +11,8 @@
     "test:stage2_5": "npm run test:stage1 && node skills/full-body-ik/scripts/verify_leg_ik.mjs && node skills/camera-control/scripts/verify_camera_collision.mjs && /workspace/.pwvenv/bin/python scripts/verify_stage2_5_browser.py",
     "test:stage6_8": "node skills/object-manipulation/scripts/verify_prop_ownership.mjs && node skills/soft-body-physics/scripts/verify_xpbd_sync.mjs && node skills/spatial-audio/scripts/verify_contact_audio.mjs && node skills/interior-design/scripts/verify_cabin_craft.mjs && /workspace/.pwvenv/bin/python scripts/verify_stage6_8_browser.py",
     "test:stage9": "/workspace/.pwvenv/bin/python skills/performance-profiling/scripts/verify_stage9_browser.py",
-    "test:stage11": "/workspace/.pwvenv/bin/python scripts/verify_stage11.py"
+    "test:stage11": "/workspace/.pwvenv/bin/python scripts/verify_stage11.py",
+    "test:stage12": "/workspace/.pwvenv/bin/python scripts/verify_stage12.py"
   },
   "dependencies": {
     "three": "^0.188.0",

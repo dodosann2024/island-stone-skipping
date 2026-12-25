@@ -11,6 +11,7 @@ import { createSitStateMachine } from "./physics/sitStateMachine.js";
 import { createBonePipeline } from "./physics/bonePipeline.js";
 import { buildUnifiedFurnitureDescriptor, getLoungeLocalFrame } from "./physics/furnitureInterface.js";
 import { createNavPlanner } from "./physics/navPlanner.js";
+import { createLifeSense } from "./physics/lifeSense.js";
 import { createChildAccessories } from "./physics/childAccessories.js";
 import { getSoftBodyDiagnostics, sampleSoftSurfaceHeight } from "./physics/softSurfaces.js";
 import { createChildStairWalker } from "./physics/childStairWalker.js";
@@ -95,6 +96,7 @@ export function createRoamSystem(ctx) {
   const contactShadow = createContactShadow(scene);
   const sitSolver = createSitSolver({ scene, getBoy, getBones });
   const bonePipeline = createBonePipeline();
+  const lifeSense = createLifeSense({ getBoy, getBones });
   const childAccessories = createChildAccessories({ scene, getBoy, getBones });
   const stairWalker = createChildStairWalker({ onFootStrike: (ev) => audio.onFootStrike(ev) });
   const cameraController = createCameraController({
@@ -501,14 +503,15 @@ export function createRoamSystem(ctx) {
     // Subtle relaxed spine curve + casual twist into the striped canvas
     const spine = bone("Spine");
     const chest = bone("Chest");
+    // Stage 12: relax upper spine & chest smoothly back into reclined canvas backrest
     if (spine) {
-      spine.rotation.x -= 0.05 * recline;
-      spine.rotation.y += 0.04 * recline;
-      spine.rotation.z += 0.03 * recline;
+      spine.rotation.x -= 0.095 * recline;
+      spine.rotation.y += 0.035 * recline;
+      spine.rotation.z += 0.025 * recline;
     }
     if (chest) {
-      chest.rotation.x -= 0.04 * recline;
-      chest.rotation.y += 0.03 * recline;
+      chest.rotation.x -= 0.085 * recline;
+      chest.rotation.y += 0.025 * recline;
     }
 
     // Lazy asymmetric beach legs:
@@ -575,20 +578,19 @@ export function createRoamSystem(ctx) {
     }
     if (handR) handR.rotation.x += 0.12 * recline;
 
-    // Head resting comfortably against upper canvas with chin gently tucked so straw hat brim clears frame
+    // Stage 12: head & neck relaxed back onto upper backrest canvas (hat brim still clears wood frame)
     const neck = bone("Neck");
     const head = bone("Head");
-    if (neck) neck.rotation.x += 0.25 * recline;
+    if (neck) neck.rotation.x += 0.09 * recline;
     if (head) {
-      head.rotation.x += 0.24 * recline;
-      head.rotation.z += 0.09 * recline;
-      head.rotation.y += (0.14 + Math.sin(elapsed * 0.42) * 0.05) * recline;
+      head.rotation.x += 0.08 * recline;
+      head.rotation.z += 0.07 * recline;
+      head.rotation.y += (0.10 + Math.sin(elapsed * 0.37) * 0.045) * recline;
     }
 
-    // Gentle idle breathing
-    const breath = Math.sin(elapsed * 1.35) * 0.022;
+    // Gentle multi-frequency slow seaside breathing (pure rotation, 0 bone stretch)
+    const breath = (0.65 * Math.sin(elapsed * 1.25) + 0.35 * Math.sin(elapsed * 0.53 + 1.1)) * 0.022;
     if (chest) chest.rotation.x += breath * recline;
-    if (spine) spine.position.y += breath * 0.3 * recline;
   }
 
   function applyLiePose(elapsed, blend = 1) {
@@ -1555,6 +1557,19 @@ export function createRoamSystem(ctx) {
     const near = nearestFacility();
     ctx.onPrompt && ctx.onPrompt(resting ? { label: "起身", hint: "继续散步", id: "stand" } : near);
 
+    // Stage 12: Natural life-sense update (eyelids/blinking, multi-frequency breathing, gaze)
+    const locoYawRate = locomotion?.getDiagnostics?.()?.yawRate || 0;
+    lifeSense.update(dt, {
+      boyPos,
+      yaw,
+      pose,
+      bedPhase,
+      restBlend,
+      insideCabin,
+      walking: moving,
+      turnRate: locoYawRate,
+    });
+
     // proximity audio
     const fireDist = Math.hypot(boyPos.x - -4.2, boyPos.z - 7.0);
     audio.setAmbience({
@@ -1572,6 +1587,15 @@ export function createRoamSystem(ctx) {
     if (!enabled) return false;
     if (sitStateMachine?.isActive()) {
       sitStateMachine.applyCurrentFrame(elapsed);
+      const curDesc = sitStateMachine.getCurrentDesc?.();
+      lifeSense.applyMicroMotion({
+        pose,
+        bedPhase,
+        restBlend,
+        walking: false,
+        feetDangling: curDesc?.feetMode === "dangling",
+      });
+      getBoy()?.updateMatrixWorld(true);
       bonePipeline.endFrame();
       return true;
     }
@@ -1594,7 +1618,10 @@ export function createRoamSystem(ctx) {
       return true;
     }
     const blend = easeInOut(restBlend);
-    if (blend <= 0.001 && restBlendTarget <= 0) return false;
+    if (blend <= 0.001 && restBlendTarget <= 0) {
+      lifeSense.applyMicroMotion({ pose, bedPhase, restBlend: 0, walking: false, feetDangling: false });
+      return false;
+    }
     if (pose === "sit" || (exitingPose && restKind === "sit")) {
       const chair = insideCabin && facility?.id === "chair";
       const bedSit = insideCabin && facility?.id === "bed";
@@ -1617,11 +1644,13 @@ export function createRoamSystem(ctx) {
     }
     if (pose === "lounge" || (exitingPose && restKind === "lounge")) {
       applyLoungePose(elapsed, blend);
+      lifeSense.applyMicroMotion({ pose, bedPhase, restBlend: blend, walking: false, feetDangling: false });
       if (blend > 0.98) settleRestContact();
       return true;
     }
     if (pose === "lie" || (exitingPose && restKind === "lie")) {
       applyLiePose(elapsed, blend);
+      lifeSense.applyMicroMotion({ pose, bedPhase, restBlend: blend, walking: false, feetDangling: false });
       if (blend > 0.98) settleRestContact();
       return true;
     }
@@ -1716,6 +1745,7 @@ export function createRoamSystem(ctx) {
     },
     getAccessoryState: () => childAccessories.getState(),
     getAccessoryDiagnostics: () => childAccessories.getAccessoryDiagnostics(),
+    getLifeSenseDiagnostics: () => lifeSense.getDiagnostics(),
     resetAccessoryDiagnostics: () => childAccessories.resetDiagnostics(),
     startBedSleepAccessorySequence: () => childAccessories.startSleepSequence({
       hatPos: cabinInterior.spots.bedsideHat,

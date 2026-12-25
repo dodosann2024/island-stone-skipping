@@ -101,6 +101,7 @@ export function createLocomotionController(ctx) {
   let simPos = new THREE.Vector3();
   let simVel = new THREE.Vector3();
   let simSpeed = 0;
+  let smoothAccel = 0;
   let simYaw = 0;
   let simYawRate = 0;
   let cyclePhase = 0;
@@ -184,6 +185,7 @@ export function createLocomotionController(ctx) {
     simYaw = yaw;
     simVel.set(0, 0, 0);
     simSpeed = 0;
+    smoothAccel = 0;
     simYawRate = 0;
     accum = 0;
     feet.L.locked = false;
@@ -264,7 +266,10 @@ export function createLocomotionController(ctx) {
       simVel.z += (dvz / dvLen) * maxDv;
     }
 
+    const prevSimSpeed = simSpeed;
     simSpeed = Math.hypot(simVel.x, simVel.z);
+    const instAccel = (simSpeed - prevSimSpeed) / FIXED_DT;
+    smoothAccel += (instAccel - smoothAccel) * Math.min(1, FIXED_DT * 8.0);
     if (simSpeed < 0.015 && !wantMove) {
       simVel.set(0, 0, 0);
       simSpeed = 0;
@@ -488,22 +493,29 @@ export function createLocomotionController(ctx) {
     boy.rotation.set(0, simYaw, 0);
 
     // 1. Pelvis, Spine, Chest, Head (pure rotations — zero bone stretch)
-    const turnBankRad = clamp(-simYawRate * 0.018 * Math.min(1, simSpeed), -0.10, 0.10);
+    // Stage 12: acceleration lean-in on start, heel-plant settle on stop, and turn head-lead
+    const turnBankRad = clamp(-simYawRate * 0.020 * Math.min(1, simSpeed), -0.10, 0.10);
+    const accelLeanRad = clamp(smoothAccel * 0.016, -0.045, 0.065);
+    const turnHeadLeadRad = clamp(-simYawRate * 0.055, -0.22, 0.22);
     if (bones.Pelvis) {
       bones.Pelvis.rotation.y += degToRad(bodyGait.pelvisYawDeg);
       bones.Pelvis.rotation.z += degToRad(bodyGait.pelvisRollDeg) + turnBankRad;
     }
     if (bones.Spine) {
-      bones.Spine.rotation.x += degToRad(params.leanDeg * amp);
+      bones.Spine.rotation.x += degToRad(params.leanDeg * amp) + accelLeanRad * 0.65;
       bones.Spine.rotation.y += degToRad(bodyGait.spineYawDeg);
       bones.Spine.rotation.z += degToRad(bodyGait.spineRollDeg);
     }
     if (bones.Chest) {
+      bones.Chest.rotation.x += accelLeanRad * 0.35;
       bones.Chest.rotation.y += degToRad(bodyGait.chestYawDeg);
+    }
+    if (bones.Neck) {
+      bones.Neck.rotation.y += turnHeadLeadRad * 0.35;
     }
     if (bones.Head) {
       bones.Head.rotation.x += degToRad(bodyGait.headPitchDeg * 0.35);
-      bones.Head.rotation.y -= degToRad((bodyGait.pelvisYawDeg + bodyGait.spineYawDeg) * 0.35);
+      bones.Head.rotation.y -= degToRad((bodyGait.pelvisYawDeg + bodyGait.spineYawDeg) * 0.35) - turnHeadLeadRad * 0.65;
     }
 
     // 2. Arms: counter-swing + delayed elbow bend + wrist follow-through + outward abduction (zero armpit clip)
@@ -664,6 +676,9 @@ export function createLocomotionController(ctx) {
       fixedDt: FIXED_DT,
       fixedStepsTotal,
       speed: +simSpeed.toFixed(3),
+      smoothAccel: +smoothAccel.toFixed(3),
+      yawRate: +simYawRate.toFixed(3),
+      speedTier: simSpeed < 0.08 ? "idle" : simSpeed < 0.72 ? "slow" : simSpeed < 1.45 ? "normal" : "fast",
       yaw: +simYaw.toFixed(4),
       phase: +cyclePhase.toFixed(4),
       leftStage: feet.L.stage,

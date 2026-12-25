@@ -272,11 +272,12 @@ export function createChildStairWalker(opts = {}) {
         ? Math.max(0, stanceStep - 1)
         : Math.min(STEP_COUNT - 1, stanceStep + 1);
 
-      const stanceY = stepTreadY(stanceStep);
+      const SOLE_TREAD_CLEARANCE_M = 0.0065;
+      const stanceY = stepTreadY(stanceStep) + SOLE_TREAD_CLEARANCE_M;
       const stanceZ = stepCenterZ(stanceStep);
-      const startY = stepTreadY(startSwingStep);
+      const startY = stepTreadY(startSwingStep) + SOLE_TREAD_CLEARANCE_M;
       const startZ = stepCenterZ(startSwingStep);
-      const endY = stepTreadY(targetSwingStep);
+      const endY = stepTreadY(targetSwingStep) + SOLE_TREAD_CLEARANCE_M;
       const endZ = stepCenterZ(targetSwingStep);
 
       // Swing arc: clears the higher tread lip by >= 28 mm (zero toe-into-riser clip!)

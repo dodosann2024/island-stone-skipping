@@ -222,6 +222,7 @@ export function buildUnifiedFurnitureDescriptor(kindId, ctx) {
       feetMustGround: false,
       requiresClimbUp: true,
       childForwardSit: true,
+      seatPelvisZOffsetM: -0.015, // Stage 12: comfortably centered on booster cushion
       supportMaterial: cushionH > 0 ? "woven_cushion" : "wood",
       allowedActions: ["sit", "rest", "stand"],
       approachPoint: new THREE.Vector3(cPos.x - 0.54, cabinFloorY, cPos.z + 0.10),

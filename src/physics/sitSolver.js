@@ -447,13 +447,13 @@ export function createSitSolver({ scene, getBoy, getBones }) {
     // while knee joint sits ~0.060 m past seatFrontZ so the back of the skinned calf clears seatFrontZ by >= +18 mm!
     const childThighClear = BOY_ANTHROPOMETRICS.thighLengthM * 0.56; // ~0.0774 m behind front edge
     if (desc.childForwardSit) {
-      pelvisLocalZ = desc.seatFrontZ - childThighClear;
+      pelvisLocalZ = desc.seatFrontZ - childThighClear + (desc.seatPelvisZOffsetM || 0);
     } else if (desc.hasBackrest) {
       const idealFromBack = desc.backrestZ + SKIN_OFFSETS.buttockRearPelvisM - 0.012 * F;
       const minForKneeClear = desc.seatFrontZ - childThighClear;
-      pelvisLocalZ = Math.max(idealFromBack, minForKneeClear);
+      pelvisLocalZ = Math.max(idealFromBack, minForKneeClear) + (desc.seatPelvisZOffsetM || 0);
     } else {
-      pelvisLocalZ = desc.seatFrontZ - childThighClear * 0.96;
+      pelvisLocalZ = desc.seatFrontZ - childThighClear * 0.96 + (desc.seatPelvisZOffsetM || 0);
     }
 
     const pelvisSeated = toWorld(0, pelvisSeatedY, pelvisLocalZ);
