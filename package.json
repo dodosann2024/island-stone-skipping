@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:stage1": "node skills/game-architecture/scripts/audit_bone_ownership.mjs && node skills/world-scale/scripts/audit_world_scale.mjs && node skills/character-anatomy/scripts/audit_character_rig.mjs && node skills/locomotion/scripts/audit_gait_metrics.mjs && node skills/rigid-body-physics/scripts/benchmark_physics_routes.mjs && node skills/furniture-interaction/scripts/audit_contact_classes.mjs && node skills/automated-game-testing/scripts/run_negative_fault_tests.mjs && python3 skills/visual-quality-review/scripts/check_video_and_frames.py --self-test"
   },
   "dependencies": {
     "three": "^0.188.0",

@@ -1,0 +1,410 @@
+{
+  "schemaVersion": "1.0.0",
+  "branch": "commercial-rebuild",
+  "baselineCommit": "59015ed",
+  "backupTag": "v-pre-commercial-rebuild-59015ed",
+  "updatedAt": "2026-12-25T19:30:00+08:00",
+  "summary": {
+    "total": 24,
+    "P0": 4,
+    "P1": 8,
+    "P2": 8,
+    "P3": 4
+  },
+  "defects": [
+    {
+      "id": "DEF-001",
+      "module": "locomotion",
+      "severity": "P0",
+      "title": "PR #6 L1 8-phase biomechanical gait, 3-rocker Foot IK & three-mesh-bvh not integrated into commercial-rebuild",
+      "reproSteps": "Inspect src/physics/ on commercial-rebuild (59015ed) vs origin/cursor/locomotion-l1-foot-locking (9e3f484); observe src/roam.js:252 still runs procedural sine-wave applyWalkPose().",
+      "evidencePath": "src/roam.js:252; git diff HEAD..origin/cursor/locomotion-l1-foot-locking",
+      "rootCause": "L1 (9e3f484) and Scheme C / child-behavior-interactions (59015ed) diverged from main (2e24b26) on separate branches and were never merged.",
+      "fixPlan": "Integrate L1 locomotion.js, legIk.js, gaitCurves.js, and BVH-accelerated contactWorld.js into commercial-rebuild, recalibrated to 85% child anthropometrics (BOY_SCALE = 1.1475) and wired through bonePipeline.js.",
+      "targetFiles": [
+        "src/physics/locomotion.js",
+        "src/physics/legIk.js",
+        "src/physics/gaitCurves.js",
+        "src/physics/contactWorld.js",
+        "src/roam.js",
+        "package.json"
+      ],
+      "testResult": "open — verified missing via audit_gait_metrics.mjs",
+      "status": "open"
+    },
+    {
+      "id": "DEF-002",
+      "module": "object-manipulation",
+      "severity": "P0",
+      "title": "Hat & shoe sleep removal swaps visibility/index-buffer directly without hand-reach, grasp, and placement ownership sequence",
+      "reproSteps": "Trigger bed_lie inside cabin; observe hat and shoes immediately switch from worn to static nightstand/floor props without hand reach, grasp, transfer, or release animation.",
+      "evidencePath": "src/physics/childAccessories.js:99-185",
+      "rootCause": "Phase A prioritized non-destructive GLB triangle extraction and static prop placement; full multi-stage hand-IK prop ownership state machine was deferred.",
+      "fixPlan": "Implement staged prop ownership (worn -> hand_reach -> hand_attached -> placed_on_support) with 2-bone arm IK and wrist socket attachment for hat and shoes.",
+      "targetFiles": [
+        "src/physics/childAccessories.js",
+        "src/physics/sitStateMachine.js",
+        "src/physics/sitSolver.js"
+      ],
+      "testResult": "open — code audit confirmed instant visibility swap",
+      "status": "open"
+    },
+    {
+      "id": "DEF-003",
+      "module": "camera-control",
+      "severity": "P0",
+      "title": "Third-person follow camera lacks wall/furniture collision raycast and occlusion avoidance",
+      "reproSteps": "Walk inside the 5.20 x 4.00 x 2.60 m cabin near walls or orbit camera; observe camera.position lerping directly through cabin walls or furniture.",
+      "evidencePath": "src/roam.js:1414-1442",
+      "rootCause": "Camera controller only applies exponential position lerp toward camGoal without sphere/ray occlusion tests against cabin walls, ceiling, or outdoor obstacles.",
+      "fixPlan": "Add BVH-accelerated sphere-cast / raycast camera spring-arm with smooth pull-in, hysteresis recovery, and indoor FOV/height adaptation.",
+      "targetFiles": [
+        "src/roam.js",
+        "src/physics/contactWorld.js"
+      ],
+      "testResult": "open — code audit confirmed zero camera collision queries",
+      "status": "open"
+    },
+    {
+      "id": "DEF-004",
+      "module": "rigid-body-physics",
+      "severity": "P0",
+      "title": "contactWorld.js on commercial-rebuild still uses unaccelerated Three.js Raycaster instead of three-mesh-bvh",
+      "reproSteps": "Inspect src/physics/contactWorld.js and package.json on commercial-rebuild; three-mesh-bvh is missing from package.json and raycast is brute-force.",
+      "evidencePath": "src/physics/contactWorld.js; benchmark_physics_routes.mjs (1735.21 ms vs 7.82 ms per 1,000 queries = 222x slower)",
+      "rootCause": "three-mesh-bvh acceleration was only added on the L1 branch (9e3f484) and not yet declared in commercial-rebuild package.json.",
+      "fixPlan": "Declare three-mesh-bvh in package.json and enable computeBoundsTree / acceleratedRaycast across terrain, cabin, pier, and furniture meshes in contactWorld.js.",
+      "targetFiles": [
+        "package.json",
+        "src/physics/contactWorld.js"
+      ],
+      "testResult": "open — benchmark confirmed 222x speedup available",
+      "status": "open"
+    },
+    {
+      "id": "DEF-005",
+      "module": "spatial-audio",
+      "severity": "P1",
+      "title": "Footstep audio is driven by distance timer (stepTimer) rather than real foot-strike contact events",
+      "reproSteps": "Walk at varying speeds or start/stop rapidly; audio.playFootstep() fires when stepTimer > CHILD_STRIDE_M rather than when heel/sole contacts ground.",
+      "evidencePath": "src/roam.js:1366-1370",
+      "rootCause": "Procedural walk lacked heel-strike phase events from a biomechanical gait controller.",
+      "fixPlan": "Trigger audio.playFootstep(surface, impactVelocity) directly from L1 heel-strike contact events with material surface tagging (sand, wood, stone, grass).",
+      "targetFiles": [
+        "src/roam.js",
+        "src/audio.js",
+        "src/physics/locomotion.js"
+      ],
+      "testResult": "open — verified via audit_gait_metrics.mjs",
+      "status": "open"
+    },
+    {
+      "id": "DEF-006",
+      "module": "soft-body-physics",
+      "severity": "P1",
+      "title": "Soft surfaces (mattress, pillow, quilt, lounge sling) use independent analytical displacement rather than unified XPBD/vertex-collision solver",
+      "reproSteps": "Inspect src/softSurfaces.js; mattress/pillow/quilt and lounge sling use separate parametric depression formulas with no unified constraint solver or curtain cloth dynamics.",
+      "evidencePath": "src/softSurfaces.js:335-960",
+      "rootCause": "Analytical depressions were built incrementally per furniture item before selecting the unified Scheme D XPBD architecture.",
+      "fixPlan": "Introduce lightweight deterministic XPBD soft-body solver (0.389 ms/frame benchmarked for 256 particles) unified across mattress, pillow, quilt, lounge canvas, and cabin curtains.",
+      "targetFiles": [
+        "src/softSurfaces.js",
+        "src/cabinInterior.js"
+      ],
+      "testResult": "open — XPBD feasibility benchmarked in Stage 1",
+      "status": "open"
+    },
+    {
+      "id": "DEF-007",
+      "module": "locomotion",
+      "severity": "P1",
+      "title": "Child stair walking lacks two-feet-per-step child mode and true Foot-IK tread locking",
+      "reproSteps": "Walk up/down the 15 stone steps (0.154 m riser); childStairWalker applies procedural pose blend without locking planted sole to exact tread plane via 2-bone leg IK.",
+      "evidencePath": "src/physics/childStairWalker.js",
+      "rootCause": "Phase A implemented non-stretching stair clearance heuristics prior to L1 Foot-IK integration.",
+      "fixPlan": "Couple childStairWalker with L1 legIk.js for exact tread locking, weight shift, and optional child two-feet-per-step cadence on steep risers.",
+      "targetFiles": [
+        "src/physics/childStairWalker.js",
+        "src/physics/legIk.js",
+        "src/physics/locomotion.js"
+      ],
+      "testResult": "open — code audit confirmed",
+      "status": "open"
+    },
+    {
+      "id": "DEF-008",
+      "module": "interior-design",
+      "severity": "P1",
+      "title": "Several cabin furniture and life props still rely on basic Three.js primitive BoxGeometry/CylinderGeometry assemblies",
+      "reproSteps": "Inspect src/cabinInterior.js; storage cabinet, books, lamp parts, and frame trims use simple box/cylinder primitives lacking beveled joinery and multi-layer PBR detail.",
+      "evidencePath": "src/cabinInterior.js",
+      "rootCause": "Rapid procedural layout iteration prioritized Scheme C adult dimensions over commercial-grade bevels, joinery, and rich PBR normal/roughness maps.",
+      "fixPlan": "Upgrade cabin furniture geometry with chamfered profiles, realistic wood joinery, multi-channel PBR textures (albedo/roughness/bump), and organic prop silhouettes.",
+      "targetFiles": [
+        "src/cabinInterior.js",
+        "src/softSurfaces.js"
+      ],
+      "testResult": "open — code & visual audit confirmed",
+      "status": "open"
+    },
+    {
+      "id": "DEF-009",
+      "module": "automated-game-testing",
+      "severity": "P1",
+      "title": "Acceptance video capture pipeline needs single-view 1080p 30fps + 0.25x slow-mo export with automated frame QA gate",
+      "reproSteps": "Review Directive Section 35 vs Phase B triptych scripts; Phase B used 0.35x triptychs without standalone 1080p 30fps single-view clips and automated Python QA gate.",
+      "evidencePath": "Directive Section 35; skills/visual-quality-review/scripts/check_video_and_frames.py",
+      "rootCause": "Phase B script was tailored for compact 3-panel review rather than full commercial-grade 1080p single-view + 0.25x slow-mo deliverables.",
+      "fixPlan": "Wire check_video_and_frames.py into Stage 9/10 Playwright recorder producing 1920x1080 30fps normal + 0.25x slow-mo clips per action with automated 0-flash/0-black/0-freeze gate.",
+      "targetFiles": [
+        "skills/visual-quality-review/scripts/check_video_and_frames.py"
+      ],
+      "testResult": "open — detector script built & self-tested in Stage 1",
+      "status": "open"
+    },
+    {
+      "id": "DEF-010",
+      "module": "game-architecture",
+      "severity": "P1",
+      "title": "bonePipeline.js declares 'L1_locomotion' owner name while roam.js still executes legacy 'WalkProcedural'",
+      "reproSteps": "Read src/physics/bonePipeline.js:48-55; root owner is labeled 'L1_locomotion' even though L1 is absent from commercial-rebuild.",
+      "evidencePath": "src/physics/bonePipeline.js:48-55",
+      "rootCause": "Placeholder ownership string anticipated L1 merge that has not yet occurred.",
+      "fixPlan": "Unify bonePipeline ownership stages with actual integrated L1 locomotion, Foot-IK, Arm-IK, and SitSolver stages in Stage 3/4.",
+      "targetFiles": [
+        "src/physics/bonePipeline.js",
+        "src/roam.js"
+      ],
+      "testResult": "open — confirmed by audit_bone_ownership.mjs & code inspection",
+      "status": "open"
+    },
+    {
+      "id": "DEF-011",
+      "module": "locomotion",
+      "severity": "P1",
+      "title": "30 Hz vs 60/120 Hz discrete endpoint delta (30.5 mm flat walk, 40.5 mm stairs) due to variable-dt movement integration in roam.js",
+      "reproSteps": "Run 30/60/120 Hz motion consistency test on flat walk and stone stairs; 30 Hz stops 30-40 mm from 60/120 Hz endpoint.",
+      "evidencePath": "Phase B 30/60/120 Hz consistency report; src/roam.js",
+      "rootCause": "roam.js integrates movement using raw frame dt rather than a fixed-timestep accumulator (FIXED_DT = 1/60) with render interpolation.",
+      "fixPlan": "Adopt L1's fixed-timestep accumulator (FIXED_DT = 1/60) for all locomotion, stair, and physics updates in Stage 3/4.",
+      "targetFiles": [
+        "src/roam.js",
+        "src/physics/locomotion.js"
+      ],
+      "testResult": "open — measured in Phase B",
+      "status": "open"
+    },
+    {
+      "id": "DEF-012",
+      "module": "character-animation",
+      "severity": "P1",
+      "title": "Character idle/turn/stop transitions lack inertial blending and turn-in-place foot stepping",
+      "reproSteps": "Rotate character heading sharply in roam mode; character pivots root instantaneously without foot lift/replant step.",
+      "evidencePath": "src/roam.js",
+      "rootCause": "Procedural walk only animates forward translation; yaw rotation directly sets boy.rotation.y.",
+      "fixPlan": "Add turn-in-place stepping, start/stop deceleration blend, and breathing/weight-shift micro-motion in Stage 3.",
+      "targetFiles": [
+        "src/roam.js",
+        "src/physics/locomotion.js"
+      ],
+      "testResult": "open — code audit confirmed",
+      "status": "open"
+    },
+    {
+      "id": "DEF-013",
+      "module": "game-architecture",
+      "severity": "P2",
+      "title": "Legacy src/restContact.js overlaps with contactWorld.js and softSurfaces.js",
+      "reproSteps": "Inspect src/restContact.js (62 lines); sampleSupportY duplicates contactWorld raycasting and createLoungeDeformer is a 1-line wrapper around createLoungeSling.",
+      "evidencePath": "src/restContact.js:1-62",
+      "rootCause": "Retained for backward compatibility with scaleShowcase.js and s0AuditRunner.js during iterative refactors.",
+      "fixPlan": "Route all support queries through BVH-backed contactWorld.js and deprecate/remove redundant wrappers in restContact.js.",
+      "targetFiles": [
+        "src/restContact.js",
+        "src/roam.js",
+        "src/physics/contactWorld.js"
+      ],
+      "testResult": "open — confirmed by import graph audit",
+      "status": "open"
+    },
+    {
+      "id": "DEF-014",
+      "module": "game-architecture",
+      "severity": "P2",
+      "title": "Three large calibration/audit harnesses (scaleLab.js, scaleShowcase.js, s0AuditRunner.js = 2,853 lines) reside inside production src/",
+      "reproSteps": "Count lines in src/scaleLab.js (1,537), src/scaleShowcase.js (823), src/s0AuditRunner.js (493) loaded via src/boot.js.",
+      "evidencePath": "src/boot.js; src/scaleLab.js; src/scaleShowcase.js; src/s0AuditRunner.js",
+      "rootCause": "Historical S0/Scheme-C calibration UIs were kept alongside gameplay entrypoints.",
+      "fixPlan": "Keep lazy-imported via dynamic import() so production bundle size for roam=0 / roam=1 is not bloated, and prune obsolete S0 miniature paths.",
+      "targetFiles": [
+        "src/boot.js",
+        "src/scaleLab.js",
+        "src/scaleShowcase.js",
+        "src/s0AuditRunner.js"
+      ],
+      "testResult": "open — confirmed by import graph audit",
+      "status": "open"
+    },
+    {
+      "id": "DEF-015",
+      "module": "environment-design",
+      "severity": "P2",
+      "title": "0.95 m adult stair safety railing is 118.5 mm above 85% child comfortable reach without an optional lower child handrail or explicit posture note",
+      "reproSteps": "Inspect src/physics/childStairWalker.js:230-234; railingHeightM=0.95 m vs comfortableReach=0.8315 m (max reach 0.9433 m).",
+      "evidencePath": "src/physics/childStairWalker.js:35-36, 230-234",
+      "rootCause": "Normal adult building code railing is 0.95 m and bone stretching is strictly forbidden.",
+      "fixPlan": "Keep 0.95 m main adult railing locked; optionally add a realistic lower secondary wooden rail (0.68 m) or natural open-arm balance posture when ascending steps.",
+      "targetFiles": [
+        "src/islandModular.js",
+        "src/physics/childStairWalker.js"
+      ],
+      "testResult": "open — measured in Phase A/B",
+      "status": "open"
+    },
+    {
+      "id": "DEF-016",
+      "module": "lighting-rendering",
+      "severity": "P2",
+      "title": "Cabin interior lighting lacks true window sun-shaft contrast, dynamic hearth flicker shadow, and unified tone-mapping exposure balance with outdoor beach",
+      "reproSteps": "Walk from bright coastal beach through cabin doorway into interior; exposure and shadow contrast shift abruptly without adaptation.",
+      "evidencePath": "src/cabinInterior.js; src/world.js",
+      "rootCause": "Fixed renderer toneMappingExposure and static point lights without smooth indoor/outdoor exposure adaptation.",
+      "fixPlan": "Implement smooth indoor/outdoor exposure transition, animated warm fireplace light flicker, and soft window bounce fill in Stage 8.",
+      "targetFiles": [
+        "src/cabinInterior.js",
+        "src/world.js",
+        "src/main.js"
+      ],
+      "testResult": "open — visual audit confirmed",
+      "status": "open"
+    },
+    {
+      "id": "DEF-017",
+      "module": "spatial-audio",
+      "severity": "P2",
+      "title": "Audio system lacks spatial attenuation for ocean waves, campfire crackle, and indoor cabin acoustic muffling",
+      "reproSteps": "Inspect src/audio.js (299 lines); ocean/ambient sounds do not attenuate by distance or apply low-pass filtering when entering the enclosed wooden cabin.",
+      "evidencePath": "src/audio.js",
+      "rootCause": "Procedural Web Audio synthesizer was built for outdoor stone-skipping first.",
+      "fixPlan": "Add distance-based gain curves for ocean/campfire/fireplace and gentle low-pass filter transition when inside cabin.",
+      "targetFiles": [
+        "src/audio.js",
+        "src/roam.js"
+      ],
+      "testResult": "open — code audit confirmed",
+      "status": "open"
+    },
+    {
+      "id": "DEF-018",
+      "module": "performance-profiling",
+      "severity": "P2",
+      "title": "straw_hat_boy_rigged.glb is 10.50 MB uncompressed (47,194 tris) with no Draco/KTX2 compression or LOD strategy",
+      "reproSteps": "Check public/models/straw_hat_boy_rigged.glb file size (10,496,828 bytes) and island_base.glb (4.11 MB, 89,998 tris).",
+      "evidencePath": "public/models/straw_hat_boy_rigged.glb; public/models/island_base.glb",
+      "rootCause": "Raw Tripo-exported GLB assets with embedded uncompressed textures.",
+      "fixPlan": "Profile draw calls, GPU memory, and mobile load time in Stage 9; evaluate lossless/visually-identical texture compression while preserving original asset backups.",
+      "targetFiles": [
+        "public/models/",
+        "src/main.js"
+      ],
+      "testResult": "open — measured via audit_world_scale.mjs",
+      "status": "open"
+    },
+    {
+      "id": "DEF-019",
+      "module": "furniture-interaction",
+      "severity": "P2",
+      "title": "src/furniturePrototypes.js (525 lines) duplicates procedural furniture builders alongside cabinInterior.js",
+      "reproSteps": "Inspect src/furniturePrototypes.js usage (islandModular.js & scaleShowcase.js) vs cabinInterior.js.",
+      "evidencePath": "src/furniturePrototypes.js",
+      "rootCause": "Prototype furniture generators were created during S0 before Scheme C cabin consolidation.",
+      "fixPlan": "Audit and consolidate shared furniture geometry builders so indoor and outdoor wood/fabric shaders stay visually unified.",
+      "targetFiles": [
+        "src/furniturePrototypes.js",
+        "src/cabinInterior.js",
+        "src/islandModular.js"
+      ],
+      "testResult": "open — confirmed by import graph audit",
+      "status": "open"
+    },
+    {
+      "id": "DEF-020",
+      "module": "automated-game-testing",
+      "severity": "P2",
+      "title": "No automated CI/npm test script previously existed to gate bone ownership, world scale, rig integrity, or negative fault tests",
+      "reproSteps": "Inspect package.json scripts prior to Stage 1; only dev, build, preview existed.",
+      "evidencePath": "package.json",
+      "rootCause": "Verification scripts were run ad-hoc during earlier phases rather than registered as a reproducible npm test suite.",
+      "fixPlan": "Add npm run test:stage1 executing all 8 core skill verification scripts and 10/10 negative fault tests.",
+      "targetFiles": [
+        "package.json",
+        "skills/"
+      ],
+      "testResult": "verified — implemented & passing in Stage 1",
+      "status": "verified"
+    },
+    {
+      "id": "DEF-021",
+      "module": "world-scale",
+      "severity": "P3",
+      "title": "Unreferenced dead GLB asset public/models/bench_s0.glb (1.12 MB) remains in repository",
+      "reproSteps": "Search all src/*.js for 'bench_s0.glb'; 0 references found.",
+      "evidencePath": "public/models/bench_s0.glb; audit_world_scale.mjs output",
+      "rootCause": "Replaced by Scheme C adult-scaled bench.glb during world-scale-human migration.",
+      "fixPlan": "Archive or remove after verifying no external/historical link requires it (do not delete original assets without explicit archival).",
+      "targetFiles": [
+        "public/models/bench_s0.glb"
+      ],
+      "testResult": "open — flagged by audit_world_scale.mjs",
+      "status": "open"
+    },
+    {
+      "id": "DEF-022",
+      "module": "world-scale",
+      "severity": "P3",
+      "title": "Legacy public/models/lounge_chair.glb (838 KB) is only referenced by calibration harnesses while gameplay uses lounge_chair_s0.glb",
+      "reproSteps": "Check references to lounge_chair.glb vs lounge_chair_s0.glb across src/.",
+      "evidencePath": "public/models/lounge_chair.glb; public/models/lounge_chair_s0.glb",
+      "rootCause": "S0 sling replacement introduced lounge_chair_s0.glb while keeping lounge_chair.glb for side-by-side scaleLab comparison.",
+      "fixPlan": "Document canonical asset mapping in worldScaleConfig.js and avoid shipping unused GLBs in production deploys.",
+      "targetFiles": [
+        "src/worldScaleConfig.js",
+        "src/scaleLab.js"
+      ],
+      "testResult": "open — confirmed by GLB asset audit",
+      "status": "open"
+    },
+    {
+      "id": "DEF-023",
+      "module": "game-architecture",
+      "severity": "P3",
+      "title": "src/physics/jointHarness.js on commercial-rebuild (255 lines) lacks L1's expanded 6/6 biomechanical fault harness (+513 lines)",
+      "reproSteps": "Compare src/physics/jointHarness.js between HEAD and origin/cursor/locomotion-l1-foot-locking.",
+      "evidencePath": "git diff HEAD..origin/cursor/locomotion-l1-foot-locking -- src/physics/jointHarness.js",
+      "rootCause": "L1 branch expanded jointHarness independently.",
+      "fixPlan": "Merge L1 jointHarness fault checks with Stage 1's 10/10 negative fault suite during Stage 3/4 L1 integration.",
+      "targetFiles": [
+        "src/physics/jointHarness.js",
+        "skills/automated-game-testing/scripts/run_negative_fault_tests.mjs"
+      ],
+      "testResult": "open — confirmed by cross-branch diff",
+      "status": "open"
+    },
+    {
+      "id": "DEF-024",
+      "module": "visual-quality-review",
+      "severity": "P3",
+      "title": "OpenCV (cv2) and Blender are not installed in the Linux execution environment",
+      "reproSteps": "Run blender --version and python3 -c 'import cv2' on box.",
+      "evidencePath": "docs/ENVIRONMENT_AND_TOOLING_AUDIT.md",
+      "rootCause": "Base Linux container ships Python 3.13 + PIL 13.0.0 + numpy 2.5.5 + FFmpeg 7.1.6 + Chrome 157 + Playwright 1.64.1 without Blender or OpenCV.",
+      "fixPlan": "Use PIL + numpy + FFmpeg/ffprobe for automated visual QA (already verified in check_video_and_frames.py) and Three.js procedural/GLB tooling or Tripo when 3D assets are needed; never claim Blender/cv2 usage.",
+      "targetFiles": [
+        "docs/ENVIRONMENT_AND_TOOLING_AUDIT.md",
+        "skills/visual-quality-review/scripts/check_video_and_frames.py"
+      ],
+      "testResult": "verified — documented honestly and fallback verified",
+      "status": "verified"
+    }
+  ]
+}
