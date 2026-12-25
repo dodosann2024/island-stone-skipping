@@ -608,8 +608,8 @@ export function createCabinInterior(scene, schemeOverride = null) {
   }
   const bedding = createBedSoftBodies();
   bed.add(bedding.mattress, bedding.quilt, bedding.pillow, bedding.mattressProbe, bedding.quiltProbe, bedding.pillowProbe);
-  const throwBlanket = new THREE.Mesh(new THREE.BoxGeometry(B.mattressWidthM + 0.03, 0.028, 0.24), new THREE.MeshStandardMaterial({ map: fabricTexture("#3f827c", "#549b94"), roughness: 0.94 }));
-  throwBlanket.position.set(0, floorTop + B.mattressTopHeightM + 0.042, bl * 0.5 - 0.24);
+  const throwBlanket = new THREE.Mesh(new THREE.BoxGeometry(B.mattressWidthM + 0.02, 0.020, 0.20), new THREE.MeshStandardMaterial({ map: fabricTexture("#3f827c", "#549b94"), roughness: 0.94 }));
+  throwBlanket.position.set(0, floorTop + B.mattressTopHeightM + 0.062, bl * 0.5 - 0.20);
   throwBlanket.castShadow = true; throwBlanket.userData.skipSupport = true; bed.add(throwBlanket);
   bed.position.set(L.bedCenter.x, 0, L.bedCenter.z);
   group.add(bed);
@@ -641,8 +641,8 @@ export function createCabinInterior(scene, schemeOverride = null) {
     stretcher.position.set(L.tableCenter.x + sx * legOffX, floorTop + 0.11, L.tableCenter.z);
     group.add(stretcher);
   }
-  const cupX = L.tableCenter.x - 0.24;
-  const cupZ = L.tableCenter.z - 0.04;
+  const cupX = L.tableCenter.x - 0.22;
+  const cupZ = L.tableCenter.z + 0.06;
   const mugMat = new THREE.MeshStandardMaterial({ color: 0xf4ece0, roughness: 0.32 });
   const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.030, 0.075, 14), mugMat);
   mug.position.set(cupX, tableTopY + 0.0375, cupZ); mug.castShadow = true; group.add(mug);
@@ -657,9 +657,9 @@ export function createCabinInterior(scene, schemeOverride = null) {
     group.add(wisp); steamBits.push(wisp);
   }
   const journalCover = new THREE.Mesh(new THREE.BoxGeometry(0.168, 0.008, 0.126), new THREE.MeshStandardMaterial({ color: 0x7c462b, roughness: 0.85 }));
-  journalCover.position.set(L.tableCenter.x + 0.03, tableTopY + 0.004, L.tableCenter.z + 0.05); journalCover.rotation.y = 0.18; group.add(journalCover);
+  journalCover.position.set(L.tableCenter.x + 0.02, tableTopY + 0.004, L.tableCenter.z + 0.11); journalCover.rotation.y = 0.18; group.add(journalCover);
   const journalPages = new THREE.Mesh(new THREE.BoxGeometry(0.158, 0.010, 0.118), new THREE.MeshStandardMaterial({ map: openJournalTexture(), roughness: 0.88 }));
-  journalPages.position.set(L.tableCenter.x + 0.03, tableTopY + 0.010, L.tableCenter.z + 0.05); journalPages.rotation.y = 0.18; group.add(journalPages);
+  journalPages.position.set(L.tableCenter.x + 0.02, tableTopY + 0.010, L.tableCenter.z + 0.11); journalPages.rotation.y = 0.18; group.add(journalPages);
   const lanternX = L.tableCenter.x + 0.30;
   const lanternZ = L.tableCenter.z - 0.11;
   const lantern = new THREE.PointLight(0xffc078, 1.8, 5.2, 1.6);
@@ -882,8 +882,8 @@ export function createCabinInterior(scene, schemeOverride = null) {
   // 11. ERGONOMIC INTERACTION SPOTS SYNCED TO ACTIVE LAYOUT
   const spots = {
     bedSit: new THREE.Vector3(L.bedCenter.x + B.frameWidthM * 0.5 - 0.13, floorTop, L.bedCenter.z + 0.12).add(CABIN_INTERIOR_ORIGIN),
-    bedLie: new THREE.Vector3(L.bedCenter.x, floorTop, L.bedCenter.z - 0.04).add(CABIN_INTERIOR_ORIGIN),
-    chair: new THREE.Vector3(L.chairCenter.x, floorTop, L.chairCenter.z - 0.02).add(CABIN_INTERIOR_ORIGIN),
+    bedLie: new THREE.Vector3(L.bedCenter.x, floorTop, L.bedCenter.z + 0.14).add(CABIN_INTERIOR_ORIGIN),
+    chair: new THREE.Vector3(L.chairCenter.x - 0.42, floorTop, L.chairCenter.z + 0.10).add(CABIN_INTERIOR_ORIGIN),
     stand: new THREE.Vector3(0.0, floorTop, Math.min(0.92, innerHalfD - 0.55)).add(CABIN_INTERIOR_ORIGIN),
     door: new THREE.Vector3(0.0, floorTop, innerHalfD - 0.28).add(CABIN_INTERIOR_ORIGIN),
   };

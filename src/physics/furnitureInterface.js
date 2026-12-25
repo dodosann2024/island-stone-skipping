@@ -33,11 +33,13 @@ function finalizeDescriptor(raw) {
   const fz = Math.cos(yaw);
   const approachDir = new THREE.Vector3(fx, 0, fz).normalize();
   const standDist = raw.seatFrontZ + 0.21;
-  const approachPoint = new THREE.Vector3(
-    raw.seatCenter.x + fx * standDist,
-    raw.groundYFn(raw.seatCenter.x + fx * standDist, raw.seatCenter.z + fz * standDist),
-    raw.seatCenter.z + fz * standDist
-  );
+  const approachPoint = raw.approachPoint
+    ? raw.approachPoint.clone()
+    : new THREE.Vector3(
+        raw.seatCenter.x + fx * standDist,
+        raw.groundYFn(raw.seatCenter.x + fx * standDist, raw.seatCenter.z + fz * standDist),
+        raw.seatCenter.z + fz * standDist
+      );
 
   const supportSurface = {
     center: raw.seatCenter.clone(),
@@ -139,6 +141,15 @@ export function buildUnifiedFurnitureDescriptor(kindId, ctx) {
       feetMustGround: true,
       supportMaterial: "wood",
       allowedActions: ["sit", "rest", "stand"],
+      approachPoint: new THREE.Vector3(cPos.x - 0.42, cabinFloorY, cPos.z + 0.10),
+      tableSurface: {
+        topY: cabinFloorY + S.table.topHeightM,
+        apronClearanceY: cabinFloorY + S.table.apronClearanceM,
+        nearEdgeZ: CABIN_INTERIOR_ORIGIN.z + CABIN_LAYOUT.tableCenter.z + S.table.depthM * 0.5,
+        centerX: CABIN_INTERIOR_ORIGIN.x + CABIN_LAYOUT.tableCenter.x,
+        width: S.table.widthM,
+        depth: S.table.depthM,
+      },
       obstacleZones: [
         { id: "cabin_table", type: "aabb", center: new THREE.Vector3(CABIN_INTERIOR_ORIGIN.x + CABIN_LAYOUT.tableCenter.x, cabinFloorY, CABIN_INTERIOR_ORIGIN.z + CABIN_LAYOUT.tableCenter.z), halfExtents: new THREE.Vector3(S.table.widthM * 0.5, S.table.topHeightM, S.table.depthM * 0.5), yaw: 0 },
       ],

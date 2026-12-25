@@ -684,6 +684,13 @@ export function createSitSolver({ scene, getBoy, getBones }) {
       chestPitch = lean * 0.20 + 0.04;
       neckPitch = -lean * 0.35;
       headPitchBase = -lean * 0.25;
+    } else if (desc.handStyle === "chair_table" && desc.tableSurface) {
+      // Engaged writing-table posture: upright back lightly supported, gentle gaze toward open journal & mug
+      pelvisPitch = 0.01;
+      spinePitch = 0.04 + fid.postureShift * 0.4;
+      chestPitch = 0.05 + fid.breath;
+      neckPitch = -0.04;
+      headPitchBase = 0.09;
     } else if (desc.hasBackrest) {
       // Relaxed, cozy backrest lean: subtle pelvic tilt + soft lumbar/thoracic curve
       // Total upper-back recline matches backrestAngleRad (~8-11 deg), NOT 27 deg!
@@ -850,21 +857,28 @@ export function createSitSolver({ scene, getBoy, getBones }) {
       palmTargetR = ptR.clone();
       palmTargetR.y = surfYR + SKIN_OFFSETS.palmThicknessM;
       handSurfaceR = { y: surfYR, label: "thighR" };
-    } else if (style === "chair_table") {
-      // Cabin chair: both hands resting naturally on thighs/lap with exact palmThicknessM clearance
-      const surfYL = midThighL.y + SKIN_OFFSETS.thighTopR;
-      palmTargetL = midThighL.clone();
-      palmTargetL.y = surfYL + SKIN_OFFSETS.palmThicknessM;
-      palmTargetL.x += lxX * 0.014 + fx * fid.handShiftL;
-      palmTargetL.z += lxZ * 0.014 + fz * fid.handShiftL;
-      handSurfaceL = { y: surfYL, label: "thighL" };
-
-      const surfYR = midThighR.y + SKIN_OFFSETS.thighTopR;
-      palmTargetR = midThighR.clone();
-      palmTargetR.y = surfYR + SKIN_OFFSETS.palmThicknessM;
-      palmTargetR.x += -lxX * 0.014 + fx * fid.handShiftR;
-      palmTargetR.z += -lxZ * 0.014 + fz * fid.handShiftR;
-      handSurfaceR = { y: surfYR, label: "thighR" };
+    } else if (style === "chair_table" && desc.tableSurface) {
+      // Writing table: forearms & palms rest naturally ON TOP of the tabletop near the mug & open journal
+      const tTop = desc.tableSurface.topY;
+      const tEdgeZ = desc.tableSurface.nearEdgeZ;
+      const shL = new THREE.Vector3();
+      const shR = new THREE.Vector3();
+      bones.UpperArmL.getWorldPosition(shL);
+      bones.UpperArmR.getWorldPosition(shR);
+      // Left palm rests on tabletop toward the ceramic mug / left side of journal
+      palmTargetL = new THREE.Vector3(
+        shL.x - lxX * 0.01 + fx * fid.handShiftL,
+        tTop + SKIN_OFFSETS.palmThicknessM,
+        tEdgeZ + fz * 0.085 + fz * fid.handShiftL
+      );
+      handSurfaceL = { y: tTop, label: "tabletop" };
+      // Right palm rests on tabletop near the open journal
+      palmTargetR = new THREE.Vector3(
+        shR.x + lxX * 0.02 + fx * fid.handShiftR,
+        tTop + SKIN_OFFSETS.palmThicknessM,
+        tEdgeZ + fz * 0.105 + fz * fid.handShiftR
+      );
+      handSurfaceR = { y: tTop, label: "tabletop" };
     } else if (style === "campfire_warm") {
       // Campfire log: hands resting comfortably forward on knees/thighs facing the fire
       const ptL = new THREE.Vector3().lerpVectors(hipLPos, kneeLPos, 0.72);
@@ -885,7 +899,7 @@ export function createSitSolver({ scene, getBoy, getBones }) {
     } else {
       // Bed edge / lounger sit transition: both hands resting naturally on thighs/lap (within real arm reach, <= 2mm error!)
       const ptL = new THREE.Vector3().lerpVectors(hipLPos, kneeLPos, 0.58);
-      const surfYL = ptL.y + 0.056;
+      const surfYL = ptL.y + 0.066;
       palmTargetL = ptL.clone();
       palmTargetL.y = surfYL + SKIN_OFFSETS.palmThicknessM;
       palmTargetL.x += lxX * 0.020 + fx * fid.handShiftL;
@@ -893,7 +907,7 @@ export function createSitSolver({ scene, getBoy, getBones }) {
       handSurfaceL = { y: surfYL, label: "thighL" };
 
       const ptR = new THREE.Vector3().lerpVectors(hipRPos, kneeRPos, 0.58);
-      const surfYR = ptR.y + 0.056;
+      const surfYR = ptR.y + 0.066;
       palmTargetR = ptR.clone();
       palmTargetR.y = surfYR + SKIN_OFFSETS.palmThicknessM;
       palmTargetR.x += -lxX * 0.020 + fx * fid.handShiftR;
@@ -912,15 +926,19 @@ export function createSitSolver({ scene, getBoy, getBones }) {
     const relaxWristL = shoulderL.clone().add(new THREE.Vector3(lxX * 0.09 + fx * 0.04, -0.23, lxZ * 0.09 + fz * 0.04));
     const relaxWristR = shoulderR.clone().add(new THREE.Vector3(-lxX * 0.09 + fx * 0.04, -0.23, -lxZ * 0.09 + fz * 0.04));
 
-    const wristSeatedL = palmTargetL.clone().add(new THREE.Vector3(lxX * 0.012 - fx * 0.046, 0.010, lxZ * 0.012 - fz * 0.046));
-    const wristSeatedR = palmTargetR.clone().add(new THREE.Vector3(-lxX * 0.012 - fx * 0.046, 0.010, -lxZ * 0.012 - fz * 0.046));
+    const isTableHands = style === "chair_table" && Boolean(desc.tableSurface);
+    const wristLiftY = isTableHands ? 0.004 : 0.010;
+    const wristBack = isTableHands ? 0.052 : 0.046;
+    const wristSeatedL = palmTargetL.clone().add(new THREE.Vector3(lxX * 0.012 - fx * wristBack, wristLiftY, lxZ * 0.012 - fz * wristBack));
+    const wristSeatedR = palmTargetR.clone().add(new THREE.Vector3(-lxX * 0.012 - fx * wristBack, wristLiftY, -lxZ * 0.012 - fz * wristBack));
 
     const wristTargetL = new THREE.Vector3().lerpVectors(relaxWristL, wristSeatedL, smoothstep(handBlend));
     const wristTargetR = new THREE.Vector3().lerpVectors(relaxWristR, wristSeatedR, smoothstep(handBlend));
 
-    // Natural outward + slightly backward + downward elbow poles (zero rib/torso clipping!)
-    const elbowPoleL = new THREE.Vector3(lxX * 0.85 - fx * 0.42, -0.35, lxZ * 0.85 - fz * 0.42).normalize();
-    const elbowPoleR = new THREE.Vector3(-lxX * 0.85 - fx * 0.42, -0.35, -lxZ * 0.85 - fz * 0.42).normalize();
+    // Natural outward + slightly backward + downward elbow poles (raised slightly for tabletop rest)
+    const elbowDropY = isTableHands ? -0.14 : -0.35;
+    const elbowPoleL = new THREE.Vector3(lxX * 0.85 - fx * 0.42, elbowDropY, lxZ * 0.85 - fz * 0.42).normalize();
+    const elbowPoleR = new THREE.Vector3(-lxX * 0.85 - fx * 0.42, elbowDropY, -lxZ * 0.85 - fz * 0.42).normalize();
 
     solveArmTwoBoneIK(bones.UpperArmL, bones.ForearmL, bones.HandL, wristTargetL, elbowPoleL, restQ.UpperArmL, restQ.ForearmL, boy);
     solveArmTwoBoneIK(bones.UpperArmR, bones.ForearmR, bones.HandR, wristTargetR, elbowPoleR, restQ.UpperArmR, restQ.ForearmR, boy);

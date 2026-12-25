@@ -564,6 +564,7 @@ export function createRoamSystem(ctx) {
   }
 
   function applyLiePose(elapsed, blend = 1) {
+    sitSolver.captureRestPose?.();
     sitSolver.resetToRest?.();
     const sit = easeInOut(THREE.MathUtils.clamp(blend / 0.32, 0, 1));
     const swing = easeInOut(THREE.MathUtils.clamp((blend - 0.22) / 0.34, 0, 1));
@@ -602,20 +603,20 @@ export function createRoamSystem(ctx) {
     const handL = bone("HandL");
     const handR = bone("HandR");
     if (armL) {
-      armL.rotation.z += 0.08 * recline + 0.06 * sit;
-      armL.rotation.x += 0.16 * recline;
+      armL.rotation.z += 0.12 * recline + 0.04 * sit;
+      armL.rotation.x -= 0.06 * recline;
     }
     if (armR) {
-      armR.rotation.z -= 0.08 * recline + 0.06 * sit;
-      armR.rotation.x += 0.16 * recline;
+      armR.rotation.z -= 0.12 * recline + 0.04 * sit;
+      armR.rotation.x -= 0.06 * recline;
     }
     if (foreL) {
-      foreL.rotation.x -= 0.52 * recline + 0.46 * sit;
-      foreL.rotation.y += 0.06 * recline;
+      foreL.rotation.x -= 0.22 * recline + 0.18 * sit;
+      foreL.rotation.y += 0.08 * recline;
     }
     if (foreR) {
-      foreR.rotation.x -= 0.52 * recline + 0.46 * sit;
-      foreR.rotation.y -= 0.06 * recline;
+      foreR.rotation.x -= 0.22 * recline + 0.18 * sit;
+      foreR.rotation.y -= 0.08 * recline;
     }
     if (handL) handL.rotation.x += 0.18 * recline;
     if (handR) handR.rotation.x += 0.18 * recline;
@@ -652,7 +653,7 @@ export function createRoamSystem(ctx) {
         root: cabinInterior.group,
         fromY: CABIN_INTERIOR_ORIGIN.y + 1.4,
         soft: pose === "lie" || facility?.id === "bed",
-        sink: pose === "lie" ? 0.028 : 0.005,
+        sink: pose === "lie" ? 0.012 : 0.005,
       };
     }
     return null;
@@ -685,7 +686,7 @@ export function createRoamSystem(ctx) {
     if (pose === "lounge") contactY = Math.min(pelvis.y - 0.048, chest.y - 0.056);
     if (pose === "lie") contactY = Math.min(pelvis.y - 0.048, chest.y - 0.042);
 
-    const surfaceY = sampleSupportY(support.root, pelvis.x, pelvis.z, support.fromY);
+    const surfaceY = (pose === "lie" && insideCabin) ? (CABIN_INTERIOR_ORIGIN.y + CABIN_LAYOUT.floorTopY + S.bed.mattressTopHeightM + 0.055) : sampleSupportY(support.root, pelvis.x, pelvis.z, support.fromY);
     if (surfaceY == null) return;
     const gap = contactY - surfaceY;
     if (!restSettled || pose === "lounge") {
@@ -694,6 +695,7 @@ export function createRoamSystem(ctx) {
       restSettled = true;
       restTo.y = boyPos.y;
     }
+    boy.traverse((m) => { if (m.isSkinnedMesh) m.frustumCulled = false; });
     boy.position.y = boyPos.y;
     boy.updateMatrixWorld(true);
 
@@ -717,21 +719,26 @@ export function createRoamSystem(ctx) {
     }
   }
 
-  function beginRestTransition(targetPos, targetYaw, kind) {
+  function beginRestTransition(targetPos, targetYaw, kind, instant = false) {
     restFrom.copy(boyPos);
     restTo.copy(targetPos);
     restFromYaw = yaw;
     restToYaw = targetYaw;
-    restBlend = 0;
+    restBlend = instant ? 1 : 0;
     restBlendTarget = 1;
     restKind = kind;
+    exitingPose = false;
     restSettled = false;
     restBlendStamp = lastElapsed;
+    if (instant) {
+      boyPos.copy(targetPos);
+      yaw = targetYaw;
+    }
   }
 
   function beginStandTransition() {
     restFrom.copy(boyPos);
-    const exitPt = (pose === "lounge" && facility?.approach) ? facility.approach : boyPos;
+    const exitPt = (pose === "lounge" && facility?.approach) ? facility.approach : (pose === "lie" && insideCabin) ? new THREE.Vector3(CABIN_INTERIOR_ORIGIN.x + CABIN_LAYOUT.bedCenter.x + S.bed.frameWidthM * 0.5 + 0.30, CABIN_INTERIOR_ORIGIN.y + CABIN_LAYOUT.floorTopY, CABIN_INTERIOR_ORIGIN.z + CABIN_LAYOUT.bedCenter.z + 0.12) : boyPos;
     const standY = insideCabin ? CABIN_INTERIOR_ORIGIN.y + 0.06 : groundY(exitPt.x, exitPt.z);
     restTo.set(exitPt.x, standY, exitPt.z);
     restFromYaw = yaw;
@@ -1055,7 +1062,7 @@ export function createRoamSystem(ctx) {
       }
     }
 
-    beginRestTransition(restTo, targetYaw, pose);
+    beginRestTransition(restTo, targetYaw, pose, Boolean(opts.instant));
     yaw = targetYaw;
     boy.rotation.x = 0;
     loungeDeformer?.setLoad(pose === "lounge");

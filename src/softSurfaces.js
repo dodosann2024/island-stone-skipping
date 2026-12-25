@@ -816,7 +816,7 @@ export function createBedSoftBodies() {
     new THREE.MeshStandardMaterial({ map: linenTexture(), color: 0xfff8ee, roughness: 0.93, vertexColors: true })
   );
   pillow.name = "bed_pillow";
-  pillow.position.set(0.0, mattressTopY + B.pillowHeightM * 0.42, -B.mattressLengthM * 0.5 + B.pillowDepthM * 0.65);
+  pillow.position.set(0.0, mattressTopY + B.pillowHeightM * 0.46, -B.mattressLengthM * 0.5 + B.pillowDepthM * 0.92);
   pillow.castShadow = true;
   pillow.receiveShadow = true;
   pillow.userData.skipSupport = true;
