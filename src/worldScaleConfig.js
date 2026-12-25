@@ -266,6 +266,7 @@ export const ERGONOMIC_STANDARDS = Object.freeze({
   }),
   railing: Object.freeze({
     handrailHeightM: 0.95,                    // Normal adult safety railing height (0.95 m)
+    childHandrailHeightM: 0.62,               // Secondary child-ergonomic wooden handrail (DEF-015, within 0.83 m reach)
   }),
 
   // 9. Campfire Ring & Natural Cylindrical Timber Log
@@ -316,4 +317,21 @@ export const CABIN_LAYOUT = Object.freeze({
   rugWidthM: ACTIVE_CABIN_SCHEME.rugWidthM,
   rugDepthM: ACTIVE_CABIN_SCHEME.rugDepthM,
   plantCenter: ACTIVE_CABIN_SCHEME.plantCenter,
+});
+
+/**
+ * Canonical Production GLB Asset Registry (DEF-021 / DEF-022).
+ * Only these 10 active GLBs ship in public/models/; legacy bench_s0.glb & lounge_chair.glb removed.
+ */
+export const CANONICAL_GLB_ASSETS = Object.freeze({
+  protagonist: "straw_hat_boy_rigged.glb",
+  islandBase: "island_base.glb",
+  woodenCabin: "wooden_cabin.glb",
+  woodenPier: "wooden_pier.glb",
+  lighthouse: "lighthouse.glb",
+  coconutPalm: "coconut_palm.glb",
+  seasideBench: "bench.glb",
+  beachLounger: "lounge_chair_s0.glb",
+  campfireRing: "campfire.glb",
+  campfireLog: "campfire_log.glb",
 });

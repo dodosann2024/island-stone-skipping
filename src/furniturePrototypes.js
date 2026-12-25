@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { ERGONOMIC_STANDARDS } from "./worldScaleConfig.js";
 import { stripeCanvasTexture } from "./softSurfaces.js";
 
-function makeWarmWoodTexture(baseHex = "#b98552", grainHex = "#8c5c32", hiHex = "#d8ab7a") {
+export function makeWarmWoodTexture(baseHex = "#b98552", grainHex = "#8c5c32", hiHex = "#d8ab7a") {
   const c = document.createElement("canvas");
   c.width = 256;
   c.height = 256;
@@ -39,7 +39,7 @@ function makeWarmWoodTexture(baseHex = "#b98552", grainHex = "#8c5c32", hiHex = 
   return tex;
 }
 
-function makeRoundedBox(w, h, d, r = 0.006) {
+export function makeRoundedBox(w, h, d, r = 0.006) {
   const geo = new THREE.BoxGeometry(w, h, d, 3, 2, 3);
   const pos = geo.attributes.position;
   const hx = w * 0.5, hy = h * 0.5, hz = d * 0.5;
@@ -495,15 +495,37 @@ export function createErgonomicStoneSteps() {
     const y1 = S.startY + stepCount * riser;
     const railLen = Math.hypot(z1 - z0, y1 - y0) + 0.14;
     const slopeAngle = Math.atan2(y1 - y0, z0 - z1);
-    for (const [hFrac, rad, tag] of [[1.0, 0.028, "top"], [0.54, 0.018, "mid"]]) {
-      const rail = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, railLen, 10), railMat);
-      rail.name = `stone_step_handrail_${tag}_${sx < 0 ? "L" : "R"}`;
-      rail.position.set(px, (y0 + y1) * 0.5 + railH * hFrac, (z0 + z1) * 0.5);
-      rail.rotation.x = Math.PI * 0.5 + slopeAngle;
-      rail.castShadow = true;
-      rail.receiveShadow = true;
-      rail.userData.skipSupport = true;
-      group.add(rail);
+    // Adult top safety handrail (0.95 m) + secondary child-ergonomic wooden handrail (0.62 m, DEF-015)
+    const childRailH = ERGONOMIC_STANDARDS.railing?.childHandrailHeightM || 0.62;
+    const topRail = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, railLen, 10), railMat);
+    topRail.name = `stone_step_handrail_top_${sx < 0 ? "L" : "R"}`;
+    topRail.position.set(px, (y0 + y1) * 0.5 + railH, (z0 + z1) * 0.5);
+    topRail.rotation.x = Math.PI * 0.5 + slopeAngle;
+    topRail.castShadow = true;
+    topRail.receiveShadow = true;
+    topRail.userData.skipSupport = true;
+    group.add(topRail);
+
+    const childRailX = px - sx * 0.045; // Inner edge at |x| = 0.690 m > 0.675 m stair corridor half-width (zero clipping)
+    const childRail = new THREE.Mesh(new THREE.CylinderGeometry(0.020, 0.020, railLen, 10), railMat);
+    childRail.name = `stone_step_handrail_child_${sx < 0 ? "L" : "R"}`;
+    childRail.position.set(childRailX, (y0 + y1) * 0.5 + childRailH, (z0 + z1) * 0.5);
+    childRail.rotation.x = Math.PI * 0.5 + slopeAngle;
+    childRail.castShadow = true;
+    childRail.receiveShadow = true;
+    childRail.userData.skipSupport = true;
+    group.add(childRail);
+
+    // Warm brass mounting brackets connecting the child handrail cleanly to each timber post
+    const bracketMat = new THREE.MeshStandardMaterial({ color: 0xb68b4c, roughness: 0.42, metalness: 0.68 });
+    for (const idx of postSteps) {
+      const topY = S.startY + (idx + 1) * riser;
+      const zCenter = S.startZ - (idx + 0.5) * treadPitch;
+      const brk = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.022, 0.026), bracketMat);
+      brk.name = `stone_step_child_rail_bracket_${sx < 0 ? "L" : "R"}_${idx}`;
+      brk.position.set(px - sx * 0.024, topY + childRailH, zCenter);
+      brk.userData.skipSupport = true;
+      group.add(brk);
     }
   }
 
@@ -514,6 +536,7 @@ export function createErgonomicStoneSteps() {
     treadPitchM: treadPitch,
     widthM: width,
     railingHeightM: railH,
+    childHandrailHeightM: ERGONOMIC_STANDARDS.railing?.childHandrailHeightM || 0.62,
     startZ: S.startZ,
     endZ: S.endZ,
     startY: S.startY,

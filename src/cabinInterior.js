@@ -1268,6 +1268,23 @@ export function createCabinInterior(scene, schemeOverride = null) {
     setChairLoad(on) { chairLoadTarget = on ? 1 : 0; },
     isOnRug,
     getCraftStats,
+    setQualityConfig(cfg) {
+      if (!cfg) return;
+      if (sunIn && sunIn.shadow && cfg.cabinShadowMapSize) {
+        sunIn.shadow.mapSize.set(cfg.cabinShadowMapSize, cfg.cabinShadowMapSize);
+        if (sunIn.shadow.map) { sunIn.shadow.map.dispose(); sunIn.shadow.map = null; }
+      }
+      if (hearthLight) {
+        hearthLight.castShadow = Boolean(cfg.hearthCastShadow);
+        if (hearthLight.shadow && cfg.hearthShadowMapSize) {
+          hearthLight.shadow.mapSize.set(cfg.hearthShadowMapSize, cfg.hearthShadowMapSize);
+          if (hearthLight.shadow.map) { hearthLight.shadow.map.dispose(); hearthLight.shadow.map = null; }
+        }
+      }
+      if (moteGeo && cfg.particleScale != null) {
+        moteGeo.setDrawRange(0, Math.max(4, Math.round(moteCount * cfg.particleScale)));
+      }
+    },
     supportRoot: group,
     update(elapsed) {
       const dt = Math.min(0.05, Math.max(0.001, elapsed - lastBedElapsed || 0.016));

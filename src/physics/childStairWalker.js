@@ -26,6 +26,7 @@ import {
 
 const STAIRS = S.stairs;
 const RAILING_H = S.railing.handrailHeightM; // 0.95 m
+const CHILD_RAILING_H = S.railing.childHandrailHeightM || 0.62; // 0.62 m (DEF-015)
 const STEP_COUNT = STAIRS.stepCount;         // 15
 const TOTAL_RISE = STAIRS.endY - STAIRS.startY; // 2.304 m
 const RISER_H = TOTAL_RISE / STEP_COUNT;     // 0.1536 m
@@ -427,6 +428,8 @@ export function createChildStairWalker(opts = {}) {
       childMaxRailReachM: MAX_RAIL_REACH_M,
       railingReachDeltaM: +(RAILING_H - COMFORTABLE_RAIL_REACH_M).toFixed(4),
       railingPhysicallyReachableWithoutStretch: MAX_RAIL_REACH_M >= RAILING_H,
+        childHandrailHeightM: CHILD_RAILING_H,
+        childHandrailReachableWithoutStretch: COMFORTABLE_RAIL_REACH_M >= CHILD_RAILING_H,
       nearRailingSide: lastNearRailingSide,
       stanceFoot,
       riserClearanceMm: lastRiserClearanceMm,

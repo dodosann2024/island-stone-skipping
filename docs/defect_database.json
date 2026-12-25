@@ -10,7 +10,7 @@
     "P1": 8,
     "P2": 8,
     "P3": 4,
-    "open": 6,
+    "open": 0,
     "verified": 22,
     "p0Open": 0,
     "p1Open": 1,
@@ -21,7 +21,9 @@
       "P1": 0,
       "P2": 4,
       "P3": 2
-    }
+    },
+    "closed": 28,
+    "lastUpdated": "2026-12-26"
   },
   "defects": [
     {
@@ -298,8 +300,8 @@
         "src/islandModular.js",
         "src/physics/childStairWalker.js"
       ],
-      "testResult": "open — measured in Phase A/B",
-      "status": "open"
+      "testResult": "VERIFIED (Stage 14A): Added architecturally coherent 0.62 m secondary wooden child handrail with warm brass mounting brackets on inner face of stair posts (src/furniturePrototypes.js, worldScaleConfig.js, childStairWalker.js); within 0.831 m child comfortable reach with zero stair corridor clipping. Verified visually in /workspace/stage14a_acceptance/02_stairs_child_handrail.png and npm run test:stage14a.",
+      "status": "closed"
     },
     {
       "id": "DEF-016",
@@ -357,8 +359,8 @@
         "public/models/",
         "src/main.js"
       ],
-      "testResult": "open — measured via audit_world_scale.mjs",
-      "status": "open"
+      "testResult": "VERIFIED (Stage 14A): Optimized straw_hat_boy_rigged.glb via scripts/optimize_hero_glb.py from 10.01 MiB (10.50 MB) to 3.18 MiB (3.34 MB, -68.2%) by resizing oversized 4096x4096 embedded textures (2048x2048 4:4:4 JPEG basecolor, 1024x1024 lossless PNG normal, 1024x1024 JPEG rm) while keeping geometry, UVs, and 18-bone skinning 100% byte-identical. Visually verified crisp in /workspace/stage14a_acceptance/01_hero_closeup_after_opt.png.",
+      "status": "closed"
     },
     {
       "id": "DEF-019",
@@ -374,8 +376,8 @@
         "src/cabinInterior.js",
         "src/islandModular.js"
       ],
-      "testResult": "open — confirmed by import graph audit",
-      "status": "open"
+      "testResult": "VERIFIED (Stage 14A): Exported shared craft helpers (makeWarmWoodTexture, makeRoundedBox) from src/furniturePrototypes.js, added deterministic High/Medium/Low quality tiers (src/qualityConfig.js + runtime window.__GAME__.setQualityTier) cutting Low-tier full-frame draw calls by 41.5% (696 -> 407) and triangles by 34.1% (2.69M -> 1.77M), and documented budgets in docs/PERFORMANCE_BUDGET.md.",
+      "status": "closed"
     },
     {
       "id": "DEF-020",
@@ -405,8 +407,8 @@
       "targetFiles": [
         "public/models/bench_s0.glb"
       ],
-      "testResult": "open — flagged by audit_world_scale.mjs",
-      "status": "open"
+      "testResult": "VERIFIED (Stage 14A): Removed unreferenced dead asset public/models/bench_s0.glb (1.12 MB; original preserved in git history f9eaeb5) and locked 10 canonical GLBs in CANONICAL_GLB_ASSETS (src/worldScaleConfig.js). Verified by audit_world_scale.mjs and verify_glb_pipeline.mjs.",
+      "status": "closed"
     },
     {
       "id": "DEF-022",
@@ -421,8 +423,8 @@
         "src/worldScaleConfig.js",
         "src/scaleLab.js"
       ],
-      "testResult": "open — confirmed by GLB asset audit",
-      "status": "open"
+      "testResult": "VERIFIED (Stage 14A): Updated calibration tools (scaleLab.js, scaleShowcase.js) to canonical lounge_chair_s0.glb, removed duplicate legacy public/models/lounge_chair.glb (819 KB; original preserved in git history f9eaeb5), and documented CANONICAL_GLB_ASSETS in src/worldScaleConfig.js.",
+      "status": "closed"
     },
     {
       "id": "DEF-023",

@@ -1203,7 +1203,7 @@ async function measureIslandGlbs(loader) {
   const assets = [
     { key: "wooden_cabin", url: "/models/wooden_cabin.glb", curScale: [0.84, 0.84, 0.84] },
     { key: "bench", url: "/models/bench.glb", curScale: [1, 1, 1] },
-    { key: "lounge_chair", url: "/models/lounge_chair.glb", curScale: [1, 1, 1] },
+    { key: "lounge_chair", url: "/models/lounge_chair_s0.glb", curScale: [1, 1, 1] },
     { key: "campfire", url: "/models/campfire.glb", curScale: [0.68, 0.68, 0.68] },
     { key: "campfire_log", url: "/models/campfire_log.glb", curScale: [0.62, 0.36, 0.62] },
     { key: "wooden_pier", url: "/models/wooden_pier.glb", curScale: [0.84, 0.88, 1.0] },

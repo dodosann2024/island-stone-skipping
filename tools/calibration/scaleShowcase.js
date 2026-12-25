@@ -428,7 +428,7 @@ export async function bootScaleShowcase() {
   const [boyG, benchG, loungeG, cabinG, pierG, lhG, fireG, logG] = await Promise.all([
     loadG("./models/straw_hat_boy_rigged.glb"),
     loadG("./models/bench.glb"),
-    loadG("./models/lounge_chair.glb"),
+    loadG("./models/lounge_chair_s0.glb"),
     loadG("./models/wooden_cabin.glb"),
     loadG("./models/wooden_pier.glb"),
     loadG("./models/lighthouse.glb"),

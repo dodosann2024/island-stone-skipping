@@ -1,3 +1,4 @@
+import { resolveInitialQualityTier, getQualityPreset, QUALITY_TIERS } from "./qualityConfig.js";
 import "./style.css";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -97,7 +98,9 @@ const renderer = new THREE.WebGLRenderer({
   antialias: true,
   powerPreference: "high-performance",
 });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+let activeQualityTier = resolveInitialQualityTier();
+let activeQualityConfig = getQualityPreset(activeQualityTier);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, activeQualityConfig.dprCap));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1173,6 +1176,12 @@ function renderWatercolorFrame() {
     });
   }
 
+  if (!activeQualityConfig.watercolorPost) {
+    // Low quality tier: single direct canvas pass (saves depth pre-pass + watercolor post-pass)
+    renderer.setRenderTarget(null);
+    renderer.render(scene, camera);
+    return;
+  }
   // Pass A: scene into the linear RT purely to capture a clean depth texture.
   renderer.setRenderTarget(postTarget);
   renderer.render(scene, camera);
@@ -1216,7 +1225,7 @@ window.addEventListener("resize", () => {
   camera.fov = window.innerWidth < 680 ? 54 : 46;
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, activeQualityConfig.dprCap));
   renderer.setSize(window.innerWidth, window.innerHeight);
   resizePostTarget();
   resizeRefractTarget();
@@ -1487,6 +1496,25 @@ window.__GAME__ = {
   roamWalkTo: (x, z) => roam && roam.debugWalkTo(x, z),
   roamFollowCam: (on) => roam && roam.debugFollowCam(on),
   getAuditRefs: () => ({ scene, camera, controls, modularIsland, cabinInterior, createCabinInterior, boyRoot, bones, contactWorld, roam, walkMap, pierSpot: PIER_SPOT, renderer, sunLight }),
+    getQualityTier: () => activeQualityTier,
+    getQualityConfig: () => ({ ...activeQualityConfig }),
+    getQualityTiers: () => QUALITY_TIERS,
+    setQualityTier(tier) {
+      const cfg = getQualityPreset(tier);
+      activeQualityTier = cfg.id;
+      activeQualityConfig = cfg;
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cfg.dprCap));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      resizePostTarget();
+      resizeRefractTarget();
+      if (sunLight && sunLight.shadow) {
+        sunLight.shadow.mapSize.set(cfg.sunShadowMapSize, cfg.sunShadowMapSize);
+        if (sunLight.shadow.map) { sunLight.shadow.map.dispose(); sunLight.shadow.map = null; }
+      }
+      ambientLife?.setQualityScale?.(cfg.particleScale);
+      cabinInterior?.setQualityConfig?.(cfg);
+      return { tier: activeQualityTier, config: { ...activeQualityConfig } };
+    },
     setAllShadows(on) {
       const v = Boolean(on);
       renderer.shadowMap.enabled = v;

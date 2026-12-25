@@ -755,7 +755,17 @@ export function createAmbientLife(scene) {
   const motes = new THREE.Points(moteGeo, moteMat);
   scene.add(motes);
 
+  let activePetalLimit = petals.length;
+  let activeMoteLimit = moteCount;
   return {
+    setQualityScale(scale = 1.0) {
+      const s = Math.max(0.1, Math.min(1.0, Number(scale) || 1.0));
+      activePetalLimit = Math.max(2, Math.round(petals.length * s));
+      activeMoteLimit = Math.max(6, Math.round(moteCount * s));
+      petals.forEach((p, idx) => { p.mesh.visible = idx < activePetalLimit; });
+      moteGeo.setDrawRange(0, activeMoteLimit);
+      motes.visible = s >= 0.2;
+    },
     update(elapsed) {
       ghibliTimeUniform.value = elapsed;
 
