@@ -328,82 +328,104 @@ export function createSitStateMachine({ sitSolver, getBoy, applyWalkPose, bonePi
         return { state, phase: phaseName, progress: p, pos: boy.position.clone(), yaw: curYaw };
       }
 
-      // Scheme C: Natural Child Climb-Up for high adult furniture (0.36-0.50 m seats)
+      // Scheme C: Authentic Multi-Phase Child Climb-Up for high adult furniture (0.36-0.50 m seats)
+      // Hands brace seat edge -> lean forward -> lift one leg -> arm+leg push-up & pelvis pivot -> settle & dangle -> relax hands
       if (useClimbUp) {
-        // 3. HandBrace (0.32 - 0.46): Slight knee dip & both hands reach onto seat front edge to brace
-        if (p < 0.46) {
-          const t = smoothstep(clamp((p - 0.32) / 0.14, 0, 1));
+        const pivotYawOffset = 0.34; // natural oblique pivot while climbing onto a high adult seat
+
+        // 3. HandBrace (0.32 - 0.44): Oblique turn, knee dip & both hands plant firmly on seat front edge (auxiliary_support)
+        if (p < 0.44) {
+          const t = smoothstep(clamp((p - 0.32) / 0.12, 0, 1));
+          const curYaw = desc.seatYaw + pivotYawOffset * t;
           const dipPel = anchors.pelvisStanding.clone();
-          dipPel.y -= 0.035 * Math.sin(t * Math.PI * 0.65);
-          dipPel.x -= fx * 0.03 * t;
-          dipPel.z -= fz * 0.03 * t;
+          dipPel.y -= 0.036 * Math.sin(t * Math.PI * 0.65);
+          dipPel.x -= fx * 0.032 * t;
+          dipPel.z -= fz * 0.032 * t;
           const diag = sitSolver.solve(desc, {
             pelvisWorldPos: dipPel,
-            torsoLeanRad: lerp(0.04, 0.20, t),
+            torsoLeanRad: lerp(0.04, 0.24, t),
             footTargetL: anchors.stanceFootL,
             footTargetR: anchors.stanceFootR,
             handBraceTargets,
             handBlend: t,
+            yawOverride: curYaw,
             allowDangle: false,
           });
           contactManager.syncErrors(diag?.contacts);
           markSitOwnership();
-          return { state, phase: "HandBrace", progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
+          return { state, phase: "HandBrace", progress: p, pos: boy.position.clone(), yaw: curYaw };
         }
 
-        // 4. ClimbLift (0.46 - 0.70): Push off with braced hands & legs; pelvis arcs smoothly up onto seat edge
-        if (p < 0.70) {
-          const t = smoothstep(clamp((p - 0.46) / 0.24, 0, 1));
+        // 4. LegLiftAndPush (0.44 - 0.60): Torso leans over hands, right leg lifts up toward seat while left leg & arms push CoM up
+        if (p < 0.60) {
+          const t = smoothstep(clamp((p - 0.44) / 0.16, 0, 1));
+          const curYaw = desc.seatYaw + pivotYawOffset * (1 - t * 0.25);
           const startLift = anchors.pelvisStanding.clone();
-          startLift.y -= 0.03;
-          startLift.x -= fx * 0.03;
-          startLift.z -= fz * 0.03;
-          const edgePel = new THREE.Vector3(
-            lerp(startLift.x, anchors.pelvisSeated.x, t),
-            lerp(startLift.y, anchors.pelvisSeated.y, t) + Math.sin(t * Math.PI) * 0.055,
-            lerp(startLift.z, anchors.pelvisSeated.z, t)
+          startLift.y -= 0.030;
+          startLift.x -= fx * 0.032;
+          startLift.z -= fz * 0.032;
+          const midPel = new THREE.Vector3(
+            lerp(startLift.x, anchors.pelvisSeated.x, t * 0.62),
+            lerp(startLift.y, anchors.pelvisSeated.y, t * 0.72) + Math.sin(t * Math.PI) * 0.042,
+            lerp(startLift.z, anchors.pelvisSeated.z, t * 0.62)
           );
+          // Lift right foot upward/back toward seat height while left foot pushes off floor
+          const liftFootR = anchors.stanceFootR.clone();
+          liftFootR.y += Math.sin(t * Math.PI * 0.85) * 0.155;
+          liftFootR.x -= fx * 0.06 * t;
+          liftFootR.z -= fz * 0.06 * t;
+          const pushFootL = anchors.stanceFootL.clone();
+          pushFootL.y += Math.max(0, t - 0.55) * 0.08;
           const diag = sitSolver.solve(desc, {
-            pelvisWorldPos: edgePel,
-            torsoLeanRad: lerp(0.20, 0.28, Math.sin(t * Math.PI * 0.7)),
-            footTargetL: t < 0.28 ? anchors.stanceFootL : undefined,
-            footTargetR: t < 0.28 ? anchors.stanceFootR : undefined,
-            forceDangle: t >= 0.28,
+            pelvisWorldPos: midPel,
+            torsoLeanRad: lerp(0.24, 0.30, Math.sin(t * Math.PI * 0.75)),
+            footTargetL: t < 0.72 ? pushFootL : undefined,
+            footTargetR: liftFootR,
+            forceDangle: false,
             allowDangle: true,
             handBraceTargets,
             handBlend: 1.0,
+            yawOverride: curYaw,
           });
           contactManager.syncErrors(diag?.contacts);
           markSitOwnership();
-          return { state, phase: "ClimbLift", progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
+          return { state, phase: "ClimbLegLift", progress: p, pos: boy.position.clone(), yaw: curYaw };
         }
 
-        // 5. SeatContact (0.70 - 0.86): Buttocks settle solidly on seat surface; shins hang naturally
-        if (p < 0.86) {
-          const t = smoothstep(clamp((p - 0.70) / 0.16, 0, 1));
-          const pel = anchors.pelvisSeated.clone();
-          pel.y += (1 - t) * 0.012;
+        // 5. PivotAndSettle (0.60 - 0.78): Rotate pelvis cleanly into seated yaw; buttocks settle onto load-bearing zone; legs clear front edge
+        if (p < 0.78) {
+          const t = smoothstep(clamp((p - 0.60) / 0.18, 0, 1));
+          const curYaw = desc.seatYaw + pivotYawOffset * 0.75 * (1 - t);
+          const startPel = new THREE.Vector3(
+            lerp(anchors.pelvisStanding.x - fx * 0.032, anchors.pelvisSeated.x, 0.62),
+            lerp(anchors.pelvisStanding.y - 0.030, anchors.pelvisSeated.y, 0.72),
+            lerp(anchors.pelvisStanding.z - fz * 0.032, anchors.pelvisSeated.z, 0.62)
+          );
+          const pel = new THREE.Vector3().lerpVectors(startPel, anchors.pelvisSeated, t);
+          pel.y += Math.sin(t * Math.PI) * 0.022;
           const diag = sitSolver.solve(desc, {
             pelvisWorldPos: pel,
-            torsoLeanRad: lerp(0.22, anchors.targetTorsoLeanRad, t * 0.65),
+            torsoLeanRad: lerp(0.26, 0.14, t),
             forceDangle: true,
             allowDangle: true,
-            handBraceTargets: t < 0.55 ? handBraceTargets : undefined,
-            handBlend: t < 0.55 ? 1.0 : lerp(0.35, 0.75, (t - 0.55) / 0.45),
+            handBraceTargets,
+            handBlend: 1.0,
+            yawOverride: curYaw,
           });
           contactManager.syncErrors(diag?.contacts);
           markSitOwnership();
-          return { state, phase: "SeatContact", progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
+          return { state, phase: "PivotAndSettle", progress: p, pos: boy.position.clone(), yaw: curYaw };
         }
 
-        // 6. Settle (0.86 - 1.00): Relax torso & settle hands onto thighs/desk, feet dangling naturally
-        const t = smoothstep(clamp((p - 0.86) / 0.14, 0, 1));
+        // 6. RelaxHands (0.78 - 1.00): Release seat edge brace, relax torso & settle hands onto thighs/desk, feet dangling naturally
+        const t = smoothstep(clamp((p - 0.78) / 0.22, 0, 1));
         const diag = sitSolver.solve(desc, {
           pelvisWorldPos: anchors.pelvisSeated,
-          torsoLeanRad: t > 0.96 ? undefined : lerp(lerp(0.22, anchors.targetTorsoLeanRad, 0.65), anchors.targetTorsoLeanRad, t),
+          torsoLeanRad: t > 0.94 ? undefined : lerp(0.14, anchors.targetTorsoLeanRad, t),
           forceDangle: true,
           allowDangle: true,
-          handBlend: lerp(0.75, 1.0, t),
+          handBraceTargets: t < 0.28 ? handBraceTargets : undefined,
+          handBlend: t < 0.28 ? 1.0 : lerp(0.40, 1.0, (t - 0.28) / 0.72),
         });
         contactManager.syncErrors(diag?.contacts);
         markSitOwnership();

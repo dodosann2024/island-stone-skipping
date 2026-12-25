@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { CABIN_INTERIOR_ORIGIN } from "./cabinInterior.js";
-import { ERGONOMIC_STANDARDS, CABIN_LAYOUT, BOY_SCALE_FACTOR } from "./worldScaleConfig.js";
+import { ERGONOMIC_STANDARDS, CABIN_LAYOUT, BOY_SCALE_FACTOR, BOY_ANTHROPOMETRICS } from "./worldScaleConfig.js";
 import {
   createContactShadow,
   createLoungeDeformer,
@@ -10,9 +10,12 @@ import { createSitSolver } from "./physics/sitSolver.js";
 import { createSitStateMachine } from "./physics/sitStateMachine.js";
 import { createBonePipeline } from "./physics/bonePipeline.js";
 import { buildUnifiedFurnitureDescriptor } from "./physics/furnitureInterface.js";
+import { createChildAccessories } from "./physics/childAccessories.js";
+import { createChildStairWalker } from "./physics/childStairWalker.js";
 
-const WALK_SPEED = 2.55;
-const BOY_RADIUS = 0.32;
+const WALK_SPEED = +(2.15 * BOY_SCALE_FACTOR).toFixed(2); // 1.83 m/s natural 85% child walk
+const BOY_RADIUS = +(0.28 * BOY_SCALE_FACTOR).toFixed(3); // 0.238 m calibrated 85% child collision radius
+const CHILD_STRIDE_M = +(0.42 * BOY_SCALE_FACTOR).toFixed(3); // 0.357 m calibrated 85% child stride
 
 const PALM_SPOTS = [
   [8.2, 5.1], [8.4, -1.2], [-8.0, 5.2], [-7.0, 0.0], [3.8, -4.8], [-6.1, -5.8],
@@ -86,6 +89,9 @@ export function createRoamSystem(ctx) {
   const contactShadow = createContactShadow(scene);
   const sitSolver = createSitSolver({ scene, getBoy, getBones });
   const bonePipeline = createBonePipeline();
+  const childAccessories = createChildAccessories({ scene, getBoy, getBones });
+  const stairWalker = createChildStairWalker();
+  let lastStairInfo = { active: false };
   let sitStateMachine = null;
   let pendingMoveIntent = null;
 
@@ -467,8 +473,8 @@ export function createRoamSystem(ctx) {
 
     const pelvis = bone("Pelvis");
     if (pelvis) {
-      pelvis.position.y -= 0.03 * sit + 0.015 * recline + 0.008 * settle;
-      pelvis.rotation.x -= 0.28 * sit + 0.98 * recline;
+      pelvis.position.y -= 0.025 * sit + 0.010 * recline + 0.005 * settle;
+      pelvis.rotation.x -= 0.22 * sit + 0.76 * recline;
     }
 
     // Subtle relaxed spine curve + casual twist into the striped canvas
@@ -492,11 +498,11 @@ export function createRoamSystem(ctx) {
     const shinL = bone("ShinL");
     const shinR = bone("ShinR");
     if (thighL) {
-      thighL.rotation.x -= 0.54 * sit - 0.08 * recline;
+      thighL.rotation.x -= 0.54 * sit + 0.24 * recline;
       thighL.rotation.z -= 0.09 * recline;
     }
     if (shinL) {
-      shinL.rotation.x += -0.44 * sit + 0.26 * recline;
+      shinL.rotation.x += -0.44 * sit + 0.42 * recline;
     }
     if (thighR) {
       thighR.rotation.x -= 0.54 * sit + 0.62 * recline;
@@ -550,9 +556,9 @@ export function createRoamSystem(ctx) {
     // Head resting lazily against the upper canvas, gently tilted & turned toward the sea breeze
     const neck = bone("Neck");
     const head = bone("Head");
-    if (neck) neck.rotation.x += 0.03 * recline;
+    if (neck) neck.rotation.x += 0.16 * recline;
     if (head) {
-      head.rotation.x += 0.04 * recline;
+      head.rotation.x += 0.14 * recline;
       head.rotation.z += 0.11 * recline;
       head.rotation.y += (0.16 + Math.sin(elapsed * 0.42) * 0.05) * recline;
     }
@@ -571,8 +577,8 @@ export function createRoamSystem(ctx) {
     const recline = easeInOut(THREE.MathUtils.clamp((blend - 0.48) / 0.52, 0, 1));
     const pelvis = bone("Pelvis");
     if (pelvis) {
-      pelvis.position.y -= 0.04 * sit + 0.02 * recline;
-      pelvis.rotation.x -= 0.18 * sit + 1.38 * recline;
+      pelvis.position.y -= 0.04 * sit + 0.01 * recline;
+      pelvis.rotation.x -= 0.18 * sit + 1.30 * recline;
     }
     const spine = bone("Spine");
     const chest = bone("Chest");
@@ -622,10 +628,10 @@ export function createRoamSystem(ctx) {
     if (handR) handR.rotation.x += 0.18 * recline;
     const neck = bone("Neck");
     const head = bone("Head");
-    // Nestle the head back into the pillow bowl. Hat and sandals stay fused to the mesh.
-    if (neck) neck.rotation.x -= 0.12 * recline;
+    // Prop the hatless head gently onto the pillow bowl (positive X tilts chin up onto pillow, zero mattress penetration!)
+    if (neck) neck.rotation.x += 0.18 * recline;
     if (head) {
-      head.rotation.x -= 0.16 * recline;
+      head.rotation.x += 0.16 * recline;
       head.rotation.y += Math.sin(elapsed * 0.5) * 0.03 * recline;
     }
     const breath = Math.sin(elapsed * 1.28) * 0.03;
@@ -686,7 +692,7 @@ export function createRoamSystem(ctx) {
     if (pose === "lounge") contactY = Math.min(pelvis.y - 0.048 * BOY_SCALE_FACTOR, chest.y - 0.056 * BOY_SCALE_FACTOR);
     if (pose === "lie") contactY = Math.min(pelvis.y - 0.048 * BOY_SCALE_FACTOR, chest.y - 0.042 * BOY_SCALE_FACTOR);
 
-    const surfaceY = (pose === "lie" && insideCabin) ? (CABIN_INTERIOR_ORIGIN.y + CABIN_LAYOUT.floorTopY + S.bed.mattressTopHeightM + 0.055) : sampleSupportY(support.root, pelvis.x, pelvis.z, support.fromY);
+    const surfaceY = (pose === "lie" && insideCabin) ? (CABIN_INTERIOR_ORIGIN.y + CABIN_LAYOUT.floorTopY + S.bed.mattressTopHeightM - 0.008) : sampleSupportY(support.root, pelvis.x, pelvis.z, support.fromY);
     if (surfaceY == null) return;
     const gap = contactY - surfaceY;
     if (!restSettled || pose === "lounge") {
@@ -865,6 +871,7 @@ export function createRoamSystem(ctx) {
     contactShadow.hide();
     loungeDeformer?.setLoad(false);
     loungeDeformer?.setBody(null);
+    childAccessories.setSleepAccessoriesRemoved(false);
     cabinInterior.setBedLoad?.(false);
     cabinInterior.setBedBody?.(null);
     const boyStand = getBoy();
@@ -1261,6 +1268,18 @@ export function createRoamSystem(ctx) {
       restBlend = Math.max(0, restBlend - step);
     }
     loungeDeformer?.update(dt, elapsed);
+    // Sleep hat & shoes removal/restoration (Section 5: never vanish, placed neatly at bedside nightstand & floor)
+    if (insideCabin && pose === "lie" && !exitingPose && restBlend >= 0.42) {
+      childAccessories.setSleepAccessoriesRemoved(true, {
+        hatPos: cabinInterior.spots.bedsideHat,
+        hatYaw: 0.35,
+        shoeLPos: cabinInterior.spots.bedsideShoeL,
+        shoeRPos: cabinInterior.spots.bedsideShoeR,
+        shoeYaw: Math.PI * 0.5,
+      });
+    } else if (!insideCabin || (pose !== "lie" && restKind !== "lie") || (exitingPose && restKind === "lie" && restBlend < 0.42)) {
+      childAccessories.setSleepAccessoriesRemoved(false);
+    }
     if (exitingPose && !sitStateMachine?.isActive() && restBlend <= 0.02) finishStand();
 
     const resting = Boolean(sitStateMachine?.isActive()) || pose === "sit" || pose === "warm" || pose === "lounge" || pose === "lie" || restBlend > 0.02;
@@ -1332,10 +1351,18 @@ export function createRoamSystem(ctx) {
       const nx = boyPos.x + (mx / len) * spd * dt;
       const nz = boyPos.z + (mz / len) * spd * dt;
       tryMove(nx, nz, dt);
+      if (!insideCabin) {
+        lastStairInfo = stairWalker.update(boyPos, yaw, dt, true);
+        if (lastStairInfo.active && typeof lastStairInfo.recommendedY === "number") {
+          boyPos.y = THREE.MathUtils.lerp(boyPos.y, lastStairInfo.recommendedY, Math.min(1, dt * 14));
+        }
+      } else {
+        lastStairInfo = { active: false };
+      }
       const targetYaw = Math.atan2(mx, mz);
       yaw = angLerp(yaw, targetYaw, Math.min(1, dt * 10));
       stepTimer += dt * spd;
-      if (stepTimer > 0.42) {
+      if (stepTimer > CHILD_STRIDE_M) {
         stepTimer = 0;
         lastSurface = insideCabin ? "wood" : walkMap.surfaceKind(boyPos.x, boyPos.z, boyPos.y);
         audio.playFootstep(lastSurface);
@@ -1391,7 +1418,7 @@ export function createRoamSystem(ctx) {
         controls.target.lerp(tgtGoal, Math.min(1, dt * 2.6));
         camera.position.lerp(camGoal, Math.min(1, dt * 2.1));
       } else {
-        tgtGoal.copy(boyPos).add(new THREE.Vector3(0, 1.15, 0));
+        tgtGoal.copy(boyPos).add(new THREE.Vector3(0, +(BOY_ANTHROPOMETRICS.eyeHeightApproxM + 0.08).toFixed(3), 0));
         const offset = camera.position.clone().sub(controls.target);
         controls.target.lerp(tgtGoal, Math.min(1, dt * 4.2));
         const desired = tgtGoal.clone().add(offset);
@@ -1436,7 +1463,13 @@ export function createRoamSystem(ctx) {
     const mixer = getMixer();
     if (pose === "walk") {
       if (mixer) mixer.update(0); // keep mixer from fighting; we'll still call mixer in main
-      applyWalkPose(elapsed, 1);
+      if (!insideCabin && lastStairInfo?.active) {
+        sitSolver.captureRestPose?.();
+        sitSolver.resetToRest?.();
+        stairWalker.applyStairPose(getBones(), elapsed, true);
+      } else {
+        applyWalkPose(elapsed, 1);
+      }
       return true;
     }
     const blend = easeInOut(restBlend);
@@ -1548,9 +1581,29 @@ export function createRoamSystem(ctx) {
     },
     shouldMixerRun: () => bonePipeline.shouldMixerRun(),
     getBoneOwnership: () => bonePipeline.getDiagnostics(),
-    getSkinnedMeshAudit: () => {
-      const d = sitStateMachine?.getCurrentDesc() || buildFurnitureDescriptor("bench");
+    getSkinnedMeshAudit: (kindId) => {
+      const d = kindId ? buildFurnitureDescriptor(kindId) : (sitStateMachine?.getCurrentDesc() || buildFurnitureDescriptor(pose === "lie" ? "bed_lie" : pose === "lounge" ? "lounge" : "bench"));
       return sitSolver.computeSkinnedMeshPenetration(d);
+    },
+    getAccessoryState: () => childAccessories.getState(),
+    getStairDiagnostics: () => stairWalker.getDiagnostics(),
+    debugStepStairs(z, dir = "ascending") {
+      if (insideCabin) exitCabin();
+      const info = stairWalker.update(new THREE.Vector3(0.32, groundY(0.32, z), z), dir === "ascending" ? Math.PI : 0, 0.016, true);
+      boyPos.set(0.32, info.recommendedY ?? groundY(0.32, z), z);
+      yaw = dir === "ascending" ? Math.PI : 0;
+      pose = "walk";
+      lastStairInfo = info;
+      const boy = getBoy();
+      if (boy) {
+        boy.position.copy(boyPos);
+        boy.rotation.y = yaw;
+      }
+      sitSolver.captureRestPose?.();
+      sitSolver.resetToRest?.();
+      stairWalker.applyStairPose(getBones(), 0.5, true);
+      boy?.updateMatrixWorld(true);
+      return stairWalker.getDiagnostics();
     },
     getSitDiagnostics: () => {
       const base = sitSolver.getDiagnostics();

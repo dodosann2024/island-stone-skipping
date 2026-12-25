@@ -572,6 +572,27 @@ export async function loadModularIsland(scene, sunDir, maxAnisotropy, onProgress
     measuredSeatWorldY = seatSamples[Math.floor(seatSamples.length * 0.5)];
   }
   bench.userData.measuredSeatHeightM = measuredSeatWorldY - bench.position.y;
+  // Also measure exact seat front edge Z in bench-local scaled meters so child knees clear the real wood plank
+  let maxSeatFrontLocalZ = 0.312;
+  const invBenchMat = bench.matrixWorld.clone().invert();
+  const _bv = new THREE.Vector3();
+  let foundFront = -Infinity;
+  bench.traverse((o) => {
+    if (!o.isMesh || !o.geometry?.attributes?.position) return;
+    const pa = o.geometry.attributes.position;
+    for (let i = 0; i < pa.count; i += 2) {
+      _bv.fromBufferAttribute(pa, i).applyMatrix4(o.matrixWorld);
+      const relY = _bv.y - bench.position.y;
+      if (relY > 0.36 && relY < 0.48) {
+        _bv.applyMatrix4(invBenchMat);
+        const sx = _bv.x * BN.glbScale[0];
+        const sz = _bv.z * BN.glbScale[2];
+        if (Math.abs(sx) < 0.55 && sz > foundFront) foundFront = sz;
+      }
+    }
+  });
+  if (foundFront > 0.18 && foundFront < 0.42) maxSeatFrontLocalZ = foundFront;
+  bench.userData.measuredSeatFrontZM = +maxSeatFrontLocalZ.toFixed(4);
   bench.traverse((o) => {
     if (o.isMesh) o.userData.skipSupport = true;
   });

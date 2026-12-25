@@ -20,7 +20,7 @@ export const SKIN_OFFSETS = Object.freeze({
   heelLocalZ: +(-0.068 * F).toFixed(4),
   ballLocalZ: +(0.085 * F).toFixed(4),
   toeLocalZ: +(0.145 * F).toFixed(4),
-  buttockBelowPelvisM: +(0.061 * F).toFixed(4), // Pelvis joint to seated buttocks underside (flush on seat, zero hover)
+  buttockBelowPelvisM: +(0.069 * F).toFixed(4), // Pelvis joint to seated buttocks underside (flush on seat, zero hover)
   buttockRearPelvisM: +(0.088 * F).toFixed(4),  // Pelvis joint to rear glute surface
   buttockHalfSpanX: +(0.056 * F).toFixed(4),    // L/R buttock contact lateral offset
   thighUndersideR: +(0.058 * F).toFixed(4),     // Mid-thigh bone axis to shorts/thigh underside
@@ -443,13 +443,17 @@ export function createSitSolver({ scene, getBoy, getBones }) {
     const pelvisSeatedY = seatTopY + SKIN_OFFSETS.buttockBelowPelvisM;
 
     let pelvisLocalZ;
-    const childThighClear = BOY_ANTHROPOMETRICS.thighLengthM * 0.92; // ~0.127 m so child knees clear adult seat front cleanly
-    if (desc.hasBackrest) {
+    // Natural child forward-sit on deep adult seats: buttocks & rear thighs rest firmly on seat pan,
+    // while knee joint sits ~0.060 m past seatFrontZ so the back of the skinned calf clears seatFrontZ by >= +18 mm!
+    const childThighClear = BOY_ANTHROPOMETRICS.thighLengthM * 0.56; // ~0.0774 m behind front edge
+    if (desc.childForwardSit) {
+      pelvisLocalZ = desc.seatFrontZ - childThighClear;
+    } else if (desc.hasBackrest) {
       const idealFromBack = desc.backrestZ + SKIN_OFFSETS.buttockRearPelvisM - 0.012 * F;
       const minForKneeClear = desc.seatFrontZ - childThighClear;
       pelvisLocalZ = Math.max(idealFromBack, minForKneeClear);
     } else {
-      pelvisLocalZ = desc.seatFrontZ - childThighClear * 0.94;
+      pelvisLocalZ = desc.seatFrontZ - childThighClear * 0.96;
     }
 
     const pelvisSeated = toWorld(0, pelvisSeatedY, pelvisLocalZ);
@@ -538,7 +542,7 @@ export function createSitSolver({ scene, getBoy, getBones }) {
 
     const regions = {
       pelvis: [], thighL: [], thighR: [], calfL: [], calfR: [],
-      footL: [], footR: [], lowerBack: [], upperBack: [], handL: [], handR: [],
+      footL: [], footR: [], lowerBack: [], upperBack: [], head: [], handL: [], handR: [],
     };
     const keyMap = (rawName) => {
       const n = String(rawName || "").replace(/\./g, "");
@@ -551,9 +555,17 @@ export function createSitSolver({ scene, getBoy, getBones }) {
       if (n === "FootR") return "footR";
       if (n === "Spine") return "lowerBack";
       if (n === "Chest") return "upperBack";
+      if (n === "Head") return "head";
       if (n === "HandL") return "handL";
       if (n === "HandR") return "handR";
       return null;
+    };
+
+    const classOf = (reg) => {
+      const spec = desc.contactClassSpec || {};
+      if (reg === "pelvis") return spec.buttockL || "load_bearing";
+      if (spec[reg]) return spec[reg];
+      return "free_moving";
     };
 
     const tv = new THREE.Vector3();
@@ -573,24 +585,35 @@ export function createSitSolver({ scene, getBoy, getBones }) {
       const lx = dx * lxX + dz * lxZ;
       const lz = dx * fx + dz * fz;
 
-      if (reg === "pelvis" || reg === "thighL" || reg === "thighR") {
-        // Only check vertices horizontally over the actual seat pan
-        if (Math.abs(lx) <= halfW && lz >= rearZ - 0.02 && lz <= frontZ + 0.015) {
-          regions[reg].push((tv.y - seatTopY) * 1000);
+      if (desc.isLying) {
+        // Lying surfaces (bed_lie mattress or beach lounger sling)
+        if (reg === "pelvis" || reg === "lowerBack" || reg === "upperBack" || reg === "thighL" || reg === "thighR" || reg === "calfL" || reg === "calfR" || reg === "head") {
+          let surfY = seatTopY;
+          if (desc.id === "lounge" && lz < -0.18) {
+            // Sloped backrest sling on 1.92 m beach lounger (~30 deg recline)
+            surfY = seatTopY + Math.min(0.56, (-0.18 - lz) * Math.tan(desc.backrestAngleRad || 0.52));
+          }
+          regions[reg].push((tv.y - surfY) * 1000);
         }
-      } else if (reg === "footL" || reg === "footR") {
-        const gy = desc.groundYFn(tv.x, tv.z);
-        regions[reg].push((tv.y - gy) * 1000);
-      } else if (reg === "calfL" || reg === "calfR") {
-        // Check clearance from seat front edge (positive = clear in front of seat)
-        if (tv.y < seatTopY + 0.01 && tv.y > seatTopY - 0.14 && Math.abs(lx) <= halfW) {
-          regions[reg].push((lz - frontZ) * 1000);
-        }
-      } else if ((reg === "lowerBack" || reg === "upperBack") && desc.hasBackrest) {
-        if (tv.y >= seatTopY + 0.04 && tv.y <= (desc.backrestTopY || seatTopY + 0.40) && Math.abs(lx) <= halfW) {
-          const dy = Math.max(0, tv.y - seatTopY);
-          const backZ = desc.backrestZ - Math.tan(desc.backrestAngleRad || 0) * dy;
-          regions[reg].push((lz - backZ) * 1000);
+      } else {
+        if (reg === "pelvis" || reg === "thighL" || reg === "thighR") {
+          if (Math.abs(lx) <= halfW && lz >= rearZ - 0.02 && lz <= frontZ + 0.015) {
+            regions[reg].push((tv.y - seatTopY) * 1000);
+          }
+        } else if (reg === "footL" || reg === "footR") {
+          const gy = desc.groundYFn(tv.x, tv.z);
+          regions[reg].push((tv.y - gy) * 1000);
+        } else if (reg === "calfL" || reg === "calfR") {
+          // Real skinned calf clearance from seat front edge (+ = cleanly in front of seat plank)
+          if (tv.y < seatTopY + 0.01 && tv.y > seatTopY - 0.16 && Math.abs(lx) <= halfW) {
+            regions[reg].push((lz - frontZ) * 1000);
+          }
+        } else if ((reg === "lowerBack" || reg === "upperBack") && desc.hasBackrest && !desc.childForwardSit) {
+          if (tv.y >= seatTopY + 0.04 && tv.y <= (desc.backrestTopY || seatTopY + 0.40) && Math.abs(lx) <= halfW) {
+            const dy = Math.max(0, tv.y - seatTopY);
+            const backZ = desc.backrestZ - Math.tan(desc.backrestAngleRad || 0) * dy;
+            regions[reg].push((lz - backZ) * 1000);
+          }
         }
       }
     }
@@ -599,19 +622,30 @@ export function createSitSolver({ scene, getBoy, getBones }) {
     const summary = {};
     let anyRealPenetration = false;
     for (const [reg, gaps] of Object.entries(regions)) {
+      const contactClass = classOf(reg);
       if (!gaps.length) {
-        summary[reg] = { vertCount: 0, minGapMm: null, p05GapMm: null, penetratingVerts: 0, status: "clear" };
+        summary[reg] = { contactClass, vertCount: 0, minGapMm: null, p05GapMm: null, penetratingVerts: 0, status: contactClass === "allowed_dangling" ? "allowed_dangling" : "clear" };
         continue;
       }
       gaps.sort((a, b) => a - b);
       const minGap = gaps[0];
       const p05 = gaps[Math.min(gaps.length - 1, Math.floor(gaps.length * 0.05))];
-      // Legitimate soft-cloth/sole support contact allows up to -8mm compression;
-      // anything below -12mm at p05 is genuine geometric penetration.
-      const penVerts = gaps.filter((g) => g < -12).length;
-      const status = p05 < -12 ? "penetrating" : minGap <= 10 ? "contact" : "clear";
-      if (status === "penetrating") anyRealPenetration = true;
+      // Soft mattress/canvas allows up to -26mm realistic cushion depression; rigid wood allows -12mm cloth compress
+      const penThreshMm = (desc.supportMaterial === "fabric_mattress" || desc.supportMaterial === "canvas_lounger") ? -26 : -12;
+      const penVerts = gaps.filter((g) => g < penThreshMm).length;
+      let status;
+      if (contactClass === "allowed_dangling" && minGap >= -12) {
+        status = "allowed_dangling";
+      } else if (p05 < penThreshMm) {
+        status = "penetrating";
+        anyRealPenetration = true;
+      } else if (minGap <= 10) {
+        status = "contact";
+      } else {
+        status = "clear";
+      }
       summary[reg] = {
+        contactClass,
         vertCount: gaps.length,
         minGapMm: r2(minGap),
         p05GapMm: r2(p05),
@@ -622,6 +656,7 @@ export function createSitSolver({ scene, getBoy, getBones }) {
 
     return {
       furnitureId: desc.id,
+      contactClassSpec: desc.contactClassSpec || null,
       anyRealPenetration,
       regions: summary,
     };
@@ -701,7 +736,7 @@ export function createSitSolver({ scene, getBoy, getBones }) {
       chestPitch = 0.05 + fid.breath;
       neckPitch = -0.04;
       headPitchBase = 0.09;
-    } else if (desc.hasBackrest && (pelvisLocalZ - desc.backrestZ < 0.16)) {
+    } else if (desc.hasBackrest && !desc.childForwardSit && (pelvisLocalZ - desc.backrestZ < 0.16)) {
       // Relaxed, cozy backrest lean: subtle pelvic tilt + soft lumbar/thoracic curve
       // Total upper-back recline matches backrestAngleRad (~8-11 deg), NOT 27 deg!
       // Slight positive chest curve (+0.07) prevents ANY stiff chest-thrust / belly-out!
@@ -745,8 +780,8 @@ export function createSitSolver({ scene, getBoy, getBones }) {
     boy.updateMatrixWorld(true);
 
     // 3. Independent 2-Bone Leg IK (Hip-Knee-Ankle) + Flat Grounded Sandals (Section 3.2-3.4)
-    // Compute natural seated foot sole targets on actual ground:
-    // Thigh length = 0.163m, Shin length = 0.153m, Ankle height = 0.1005m.
+    // Compute natural seated foot sole targets on actual ground (85% anthropometrics):
+    // Thigh = 0.1382 m, Shin = 0.1298 m, Ankle height = 0.0826 m.
     // For 85-102 deg natural relaxed knees with subtle L/R asymmetry:
     const defaultFootLocalZL = pelvisLocalZ + canonical.footAdvanceL + fid.footShiftLZ;
     const defaultFootLocalZR = pelvisLocalZ + canonical.footAdvanceR + fid.footShiftRZ;
@@ -773,7 +808,7 @@ export function createSitSolver({ scene, getBoy, getBones }) {
     // (Section 3.4: for truly elevated seats, let lower legs hang naturally under gravity!)
     bones.ThighL.getWorldPosition(_v0);
     bones.ThighR.getWorldPosition(_v1);
-    const maxLegReach = (restLengths["ThighL-ShinL"] || 0.1626) + (restLengths["ShinL-FootL"] || 0.1527) - 0.004;
+    const maxLegReach = (restLengths["ThighL-ShinL"] || BOY_ANTHROPOMETRICS.thighLengthM) + (restLengths["ShinL-FootL"] || BOY_ANTHROPOMETRICS.shinLengthM) - 0.004;
 
     const ankleTargetL = soleTargetL.clone();
     ankleTargetL.y += SKIN_OFFSETS.soleBelowFootM;
@@ -796,11 +831,12 @@ export function createSitSolver({ scene, getBoy, getBones }) {
       const thighLen = restLengths["ThighL-ShinL"] || BOY_ANTHROPOMETRICS.thighLengthM;
       const swayL = (fid.footShiftLZ || 0) * 0.55;
       const swayR = (fid.footShiftRZ || 0) * 0.55;
-      // Knee sits near seat front edge (thigh ~horizontal), shin hangs slightly back (-4 deg L, -8 deg R)
-      const fwdL = thighLen * 0.94 - shinLen * 0.06 + swayL;
-      const fwdR = thighLen * 0.91 - shinLen * 0.13 + swayR;
-      const dropL = shinLen * 0.985 + thighLen * 0.08;
-      const dropR = shinLen * 0.975 + thighLen * 0.08;
+      // Knee sits cleanly past seat front edge; shins hang naturally straight down / slightly forward (+2..5 deg),
+      // NEVER tucked backward into the seat front plank or chair crossbar!
+      const fwdL = thighLen * 0.98 + shinLen * 0.06 + swayL;
+      const fwdR = thighLen * 0.95 + shinLen * 0.03 + swayR;
+      const dropL = shinLen * 0.995 + thighLen * 0.06;
+      const dropR = shinLen * 0.990 + thighLen * 0.06;
       ankleTargetL.set(
         _v0.x + fx * fwdL + lxX * 0.016,
         _v0.y - dropL,
@@ -1236,6 +1272,7 @@ export function createSitSolver({ scene, getBoy, getBones }) {
     resetToRest: resetBonesToRest,
     computeCanonicalTarget,
     computeSkinnedMeshPenetration,
+    sampleSkinnedMeshPenetration: computeSkinnedMeshPenetration,
     solve,
     getDiagnostics: () => lastDiagnostics,
     setDebugVisible(on) {

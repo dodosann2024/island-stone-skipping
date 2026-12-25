@@ -3,28 +3,77 @@ import { ERGONOMIC_STANDARDS as S, CABIN_LAYOUT, BOY_ANTHROPOMETRICS as B } from
 import { CABIN_INTERIOR_ORIGIN } from "../cabinInterior.js";
 
 /**
- * Unified Furniture Interaction Interface — Scheme C (Normal Adult Furniture + 85% Child)
+ * Unified 5-Class Furniture Interaction Interface — Scheme C (Normal Adult Furniture + 85% Child)
  *
- * Every seat/furniture item exposes the exact same geometric & interaction descriptor:
- *   supportSurface, seatHeight, seatDepth, backrestSurface, contactZones,
- *   feetMode ("dangling" | "grounded"), requiresClimbUp,
- *   approachDir, reachRange, obstacleZones, supportMaterial, allowedActions.
- * The sitting solver derives posture strictly from these parameters —
- * zero per-furniture hardcoded Euler angle hacks!
+ * Every interaction explicitly classifies all body regions into 5 physical contact classes (Section 9):
+ *   1. load_bearing       - Must carry weight on seat/mattress/canvas/tread (buttocks, thighs, back/head lying)
+ *   2. auxiliary_support  - Hands bracing seat/bed/railing during climb-up, slide-down, or stairs
+ *   3. free_moving        - Relaxed resting hands, head look, breathing
+ *   4. no_penetration     - Must maintain real visible skinned-mesh clearance (calves vs seat front edge/crossbars,
+ *                           hat/head vs wood frame, body vs rigid frame/mattress)
+ *   5. allowed_dangling   - Child shins/feet hanging freely off adult seats (explicitly allowed, NEVER an error)
  */
 
-function makeContactZoneSpec(hasBackrest, feetMustGround = false) {
+export const CONTACT_CLASSES = Object.freeze({
+  LOAD_BEARING: "load_bearing",
+  AUXILIARY_SUPPORT: "auxiliary_support",
+  FREE_MOVING: "free_moving",
+  NO_PENETRATION: "no_penetration",
+  ALLOWED_DANGLING: "allowed_dangling",
+});
+
+function makeContactZoneSpec(hasBackrest, feetMustGround = false, isLying = false, childForwardSit = false) {
+  if (isLying) {
+    return {
+      head: { required: true, surface: "pillow_or_sling", loadBearing: true, contactClass: CONTACT_CLASSES.LOAD_BEARING },
+      upperBack: { required: true, surface: "mattress_or_sling", loadBearing: true, contactClass: CONTACT_CLASSES.LOAD_BEARING },
+      lowerBack: { required: true, surface: "mattress_or_sling", loadBearing: true, contactClass: CONTACT_CLASSES.LOAD_BEARING },
+      buttockL: { required: true, surface: "mattress_or_sling", loadBearing: true, contactClass: CONTACT_CLASSES.LOAD_BEARING },
+      buttockR: { required: true, surface: "mattress_or_sling", loadBearing: true, contactClass: CONTACT_CLASSES.LOAD_BEARING },
+      thighL: { required: true, surface: "mattress_or_sling", loadBearing: true, contactClass: CONTACT_CLASSES.LOAD_BEARING },
+      thighR: { required: true, surface: "mattress_or_sling", loadBearing: true, contactClass: CONTACT_CLASSES.LOAD_BEARING },
+      calfL: { required: false, surface: "mattress_or_sling", loadBearing: false, contactClass: CONTACT_CLASSES.NO_PENETRATION },
+      calfR: { required: false, surface: "mattress_or_sling", loadBearing: false, contactClass: CONTACT_CLASSES.NO_PENETRATION },
+      footL: { required: false, surface: "mattress_or_sling", loadBearing: false, contactClass: CONTACT_CLASSES.FREE_MOVING },
+      footR: { required: false, surface: "mattress_or_sling", loadBearing: false, contactClass: CONTACT_CLASSES.FREE_MOVING },
+      handL: { required: false, surface: "body_or_bed", loadBearing: false, contactClass: CONTACT_CLASSES.FREE_MOVING },
+      handR: { required: false, surface: "body_or_bed", loadBearing: false, contactClass: CONTACT_CLASSES.FREE_MOVING },
+    };
+  }
+  const backRequired = hasBackrest && !childForwardSit;
   return {
-    buttockL: { required: true, surface: "seat", loadBearing: true },
-    buttockR: { required: true, surface: "seat", loadBearing: true },
-    thighL: { required: true, surface: "seat", loadBearing: true },
-    thighR: { required: true, surface: "seat", loadBearing: true },
-    footL: { required: feetMustGround, surface: feetMustGround ? "ground" : "air_dangling", loadBearing: feetMustGround },
-    footR: { required: feetMustGround, surface: feetMustGround ? "ground" : "air_dangling", loadBearing: feetMustGround },
-    lowerBack: { required: hasBackrest, surface: hasBackrest ? "backrest" : null, loadBearing: hasBackrest },
-    upperBack: { required: hasBackrest, surface: hasBackrest ? "backrest" : null, loadBearing: hasBackrest },
-    handL: { required: true, surface: "thighL", loadBearing: false },
-    handR: { required: true, surface: "thighR", loadBearing: false },
+    buttockL: { required: true, surface: "seat", loadBearing: true, contactClass: CONTACT_CLASSES.LOAD_BEARING },
+    buttockR: { required: true, surface: "seat", loadBearing: true, contactClass: CONTACT_CLASSES.LOAD_BEARING },
+    thighL: { required: true, surface: "seat", loadBearing: true, contactClass: CONTACT_CLASSES.LOAD_BEARING },
+    thighR: { required: true, surface: "seat", loadBearing: true, contactClass: CONTACT_CLASSES.LOAD_BEARING },
+    calfL: { required: false, surface: "seat_front_clearance", loadBearing: false, contactClass: CONTACT_CLASSES.NO_PENETRATION },
+    calfR: { required: false, surface: "seat_front_clearance", loadBearing: false, contactClass: CONTACT_CLASSES.NO_PENETRATION },
+    footL: {
+      required: feetMustGround,
+      surface: feetMustGround ? "ground" : "air_dangling",
+      loadBearing: feetMustGround,
+      contactClass: feetMustGround ? CONTACT_CLASSES.LOAD_BEARING : CONTACT_CLASSES.ALLOWED_DANGLING,
+    },
+    footR: {
+      required: feetMustGround,
+      surface: feetMustGround ? "ground" : "air_dangling",
+      loadBearing: feetMustGround,
+      contactClass: feetMustGround ? CONTACT_CLASSES.LOAD_BEARING : CONTACT_CLASSES.ALLOWED_DANGLING,
+    },
+    lowerBack: {
+      required: backRequired,
+      surface: backRequired ? "backrest" : null,
+      loadBearing: backRequired,
+      contactClass: backRequired ? CONTACT_CLASSES.LOAD_BEARING : CONTACT_CLASSES.FREE_MOVING,
+    },
+    upperBack: {
+      required: backRequired,
+      surface: backRequired ? "backrest" : null,
+      loadBearing: backRequired,
+      contactClass: backRequired ? CONTACT_CLASSES.LOAD_BEARING : CONTACT_CLASSES.FREE_MOVING,
+    },
+    handL: { required: false, surface: "thighL", loadBearing: false, contactClass: CONTACT_CLASSES.FREE_MOVING },
+    handR: { required: false, surface: "thighR", loadBearing: false, contactClass: CONTACT_CLASSES.FREE_MOVING },
   };
 }
 
@@ -49,6 +98,12 @@ function finalizeDescriptor(raw) {
     ? Boolean(raw.requiresClimbUp)
     : heightAboveGround > B.climbThresholdSeatHeightM;
 
+  // Deep adult seats (seatDepth > 1.5 * child thigh length) require natural child forward-sit:
+  // knees clear the front edge cleanly, back stays relaxed/self-balanced without being pulled back!
+  const childForwardSit = raw.childForwardSit !== undefined
+    ? Boolean(raw.childForwardSit)
+    : (!raw.isLying && raw.seatDepth > B.thighLengthM * 1.45);
+
   const supportSurface = {
     center: raw.seatCenter.clone(),
     yaw,
@@ -69,7 +124,12 @@ function finalizeDescriptor(raw) {
     normal: new THREE.Vector3(fx, Math.sin(raw.backrestAngleRad || 0), fz).normalize(),
   };
 
-  const contactZones = makeContactZoneSpec(Boolean(raw.hasBackrest), feetMustGround);
+  const contactZones = makeContactZoneSpec(
+    Boolean(raw.hasBackrest),
+    feetMustGround,
+    Boolean(raw.isLying),
+    childForwardSit
+  );
   const requiredContacts = Object.entries(contactZones)
     .filter(([, z]) => z.required)
     .map(([k]) => k);
@@ -78,12 +138,16 @@ function finalizeDescriptor(raw) {
     ...raw,
     seatHeight: heightAboveGround,
     feetMustGround,
-    feetMode: feetMustGround ? "grounded" : "dangling",
+    feetMode: raw.isLying ? "lying" : (feetMustGround ? "grounded" : "dangling"),
     requiresClimbUp,
+    childForwardSit,
     supportSurface,
     backrestSurface,
     contactZones,
     requiredContacts,
+    contactClassSpec: Object.fromEntries(
+      Object.entries(contactZones).map(([k, z]) => [k, z.contactClass])
+    ),
     approachDir,
     approachPoint,
     reachRange: raw.reachRange || { minDistM: 0.14, maxDistM: 1.85, interactRadiusM: 1.85 },
@@ -104,23 +168,26 @@ export function buildUnifiedFurnitureDescriptor(kindId, ctx) {
     const bPos = b ? b.position.clone() : new THREE.Vector3(2.75, benchGndY, 7.55);
     const bYaw = b ? b.rotation.y : -0.18;
     const seatH = b?.userData?.measuredSeatHeightM || S.bench.seatHeightM;
+    // Measured directly from scaled bench.glb seat pan (+0.312 m in bench local Z)
+    const seatFrontZ = b?.userData?.measuredSeatFrontZM || 0.312;
     return finalizeDescriptor({
       id: "bench",
       name: "海边长椅",
       seatCenter: bPos,
       seatYaw: bYaw,
-      seatTopY: bPos.y + seatH - 0.012,
+      seatTopY: bPos.y + seatH - 0.008,
       seatDepth: S.bench.seatDepthM,
       seatWidth: S.bench.clearSeatWidthM,
-      seatFrontZ: 0.225,
+      seatFrontZ,
       hasBackrest: true,
-      backrestZ: -0.165,
+      backrestZ: -0.155,
       backrestAngleRad: 0.14,
       backrestTopY: bPos.y + S.bench.backrestTopHeightM,
       groundYFn: gndOut,
       handStyle: "bench_cozy",
       feetMustGround: false,
       requiresClimbUp: true,
+      childForwardSit: true,
       supportMaterial: "mossy_wood",
       allowedActions: ["sit", "rest", "stand"],
       obstacleZones: [
@@ -154,9 +221,17 @@ export function buildUnifiedFurnitureDescriptor(kindId, ctx) {
       handStyle: "chair_table",
       feetMustGround: false,
       requiresClimbUp: true,
+      childForwardSit: true,
       supportMaterial: cushionH > 0 ? "woven_cushion" : "wood",
       allowedActions: ["sit", "rest", "stand"],
       approachPoint: new THREE.Vector3(cPos.x - 0.54, cabinFloorY, cPos.z + 0.10),
+      footrestSurface: {
+        topY: cabinFloorY + 0.155,
+        centerX: CABIN_INTERIOR_ORIGIN.x + CABIN_LAYOUT.tableCenter.x,
+        centerZ: CABIN_INTERIOR_ORIGIN.z + CABIN_LAYOUT.tableCenter.z + 0.22,
+        width: 0.44,
+        depth: 0.22,
+      },
       tableSurface: {
         topY: cabinFloorY + S.table.topHeightM,
         apronClearanceY: cabinFloorY + S.table.apronClearanceM,
@@ -178,7 +253,7 @@ export function buildUnifiedFurnitureDescriptor(kindId, ctx) {
     if (log) {
       log.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(log);
-      topY = box.max.y - 0.012;
+      topY = box.max.y - 0.010;
     }
     const fireYaw = Math.atan2(-4.2 - lPos.x, 7.0 - lPos.z);
     return finalizeDescriptor({
@@ -187,17 +262,18 @@ export function buildUnifiedFurnitureDescriptor(kindId, ctx) {
       seatCenter: lPos,
       seatYaw: fireYaw,
       seatTopY: topY,
-      seatDepth: 0.32,
+      seatDepth: 0.34,
       seatWidth: 1.50,
-      seatFrontZ: 0.21,
+      seatFrontZ: 0.20,
       hasBackrest: false,
-      backrestZ: -0.14,
+      backrestZ: -0.15,
       backrestAngleRad: 0,
       backrestTopY: topY,
       groundYFn: gndOut,
       handStyle: "campfire_warm",
       feetMustGround: false,
       requiresClimbUp: true,
+      childForwardSit: true,
       supportMaterial: "log_wood",
       allowedActions: ["sit", "warm", "rest", "stand"],
       obstacleZones: [
@@ -218,7 +294,7 @@ export function buildUnifiedFurnitureDescriptor(kindId, ctx) {
       name: "床边坐姿",
       seatCenter: bPos,
       seatYaw: Math.PI * 0.5,
-      seatTopY: cabinFloorY + S.bed.mattressTopHeightM - 0.020,
+      seatTopY: cabinFloorY + S.bed.mattressTopHeightM - 0.014,
       seatDepth: 0.32,
       seatWidth: 1.50,
       seatFrontZ: 0.16,
@@ -230,33 +306,66 @@ export function buildUnifiedFurnitureDescriptor(kindId, ctx) {
       handStyle: "bed_edge",
       feetMustGround: false,
       requiresClimbUp: true,
+      childForwardSit: true,
       supportMaterial: "fabric_mattress",
       allowedActions: ["sit", "lie", "rest", "stand"],
       obstacleZones: [],
     });
   }
 
-  if (kindId === "lounge_sit") {
+  if (kindId === "bed_lie") {
+    const bPos = new THREE.Vector3(
+      CABIN_INTERIOR_ORIGIN.x + CABIN_LAYOUT.bedCenter.x,
+      cabinFloorY,
+      CABIN_INTERIOR_ORIGIN.z + CABIN_LAYOUT.bedCenter.z
+    );
+    return finalizeDescriptor({
+      id: "bed_lie",
+      name: "成人单人床躺卧",
+      isLying: true,
+      seatCenter: bPos,
+      seatYaw: 0,
+      seatTopY: cabinFloorY + S.bed.mattressTopHeightM - 0.024, // soft mattress depression under child weight
+      seatDepth: S.bed.mattressLengthM,
+      seatWidth: S.bed.mattressWidthM,
+      seatFrontZ: S.bed.mattressLengthM * 0.5,
+      hasBackrest: false,
+      backrestZ: -S.bed.mattressLengthM * 0.5,
+      backrestAngleRad: 0,
+      backrestTopY: cabinFloorY + S.bed.headboardHeightM,
+      groundYFn: gndCab,
+      handStyle: "bed_sleep",
+      feetMustGround: false,
+      requiresClimbUp: true,
+      supportMaterial: "fabric_mattress",
+      allowedActions: ["lie", "sleep", "stand"],
+      obstacleZones: [],
+    });
+  }
+
+  if (kindId === "lounge_sit" || kindId === "lounge") {
     const lc = modularIsland?.loungeChair;
     const lcPos = lc ? lc.position.clone() : new THREE.Vector3(5.4, loungeGndY, 6.9);
     const lcYaw = lc ? lc.rotation.y : -0.28;
-    const sideX = Math.cos(lcYaw) * 0.22;
-    const sideZ = -Math.sin(lcYaw) * 0.22;
+    const isLying = kindId === "lounge";
+    const sideX = isLying ? 0 : Math.cos(lcYaw) * 0.22;
+    const sideZ = isLying ? 0 : -Math.sin(lcYaw) * 0.22;
     return finalizeDescriptor({
-      id: "lounge_sit",
-      name: "沙滩躺椅过渡坐姿",
+      id: kindId,
+      name: isLying ? "沙滩躺椅躺卧" : "沙滩躺椅过渡坐姿",
+      isLying,
       seatCenter: new THREE.Vector3(lcPos.x + sideX, lcPos.y, lcPos.z + sideZ),
-      seatYaw: lcYaw + Math.PI * 0.5,
+      seatYaw: isLying ? lcYaw : lcYaw + Math.PI * 0.5,
       seatTopY: lcPos.y + S.loungeChair.seatHipHeightM,
-      seatDepth: 0.30,
-      seatWidth: 0.62,
-      seatFrontZ: 0.16,
-      hasBackrest: false,
-      backrestZ: -0.14,
-      backrestAngleRad: 0,
-      backrestTopY: lcPos.y + S.loungeChair.seatHipHeightM,
+      seatDepth: isLying ? S.loungeChair.overallLengthM : 0.30,
+      seatWidth: S.loungeChair.usableSlingWidthM,
+      seatFrontZ: isLying ? S.loungeChair.overallLengthM * 0.5 : 0.16,
+      hasBackrest: isLying,
+      backrestZ: isLying ? -0.34 : -0.14,
+      backrestAngleRad: isLying ? (S.loungeChair.backrestReclineDeg * Math.PI) / 180 : 0,
+      backrestTopY: lcPos.y + S.loungeChair.backrestTopHeightM,
       groundYFn: gndOut,
-      handStyle: "bed_edge",
+      handStyle: isLying ? "lounge_recline" : "bed_edge",
       feetMustGround: false,
       requiresClimbUp: true,
       supportMaterial: "canvas_lounger",

@@ -509,11 +509,29 @@ export function createCabinInterior(scene, schemeOverride = null) {
     group.add(fin);
   }
   const curtainMat = new THREE.MeshStandardMaterial({ map: fabricTexture("#f8f2e6", "rgba(226, 206, 172, 0.5)"), transparent: true, opacity: 0.88, side: THREE.DoubleSide, roughness: 0.92 });
-  const curtainL = new THREE.Mesh(new THREE.PlaneGeometry(0.24, winH + 0.14, 6, 4), curtainMat);
-  curtainL.position.set(winX - winW * 0.48, winCenterY + 0.02, winZ + 0.068);
+  const makePleatedCurtain = (sideSign) => {
+    const geo = new THREE.PlaneGeometry(0.28, winH + 0.16, 16, 10);
+    const pa = geo.attributes.position;
+    for (let i = 0; i < pa.count; i++) {
+      const vx = pa.getX(i);
+      const vy = pa.getY(i);
+      const u = (vx + 0.14) / 0.28; // 0..1 across width
+      const v = (vy + (winH + 0.16) * 0.5) / (winH + 0.16); // 0 bottom .. 1 top
+      const cinch = Math.exp(-Math.pow((v - 0.38) / 0.18, 2)); // gentle tie-back cinch
+      const pleatZ = Math.sin(u * Math.PI * 5.0) * (0.020 + 0.008 * (1 - v));
+      const pullX = sideSign * cinch * 0.042 * (1 - Math.abs(u - 0.5));
+      pa.setXYZ(i, vx * (1 - cinch * 0.24) + pullX, vy, pleatZ);
+    }
+    geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, curtainMat);
+    m.castShadow = true;
+    return m;
+  };
+  const curtainL = makePleatedCurtain(-1);
+  curtainL.position.set(winX - winW * 0.46, winCenterY + 0.02, winZ + 0.072);
   group.add(curtainL);
-  const curtainR = new THREE.Mesh(new THREE.PlaneGeometry(0.24, winH + 0.14, 6, 4), curtainMat);
-  curtainR.position.set(winX + winW * 0.48, winCenterY + 0.02, winZ + 0.068);
+  const curtainR = makePleatedCurtain(1);
+  curtainR.position.set(winX + winW * 0.46, winCenterY + 0.02, winZ + 0.072);
   group.add(curtainR);
   const beam = new THREE.Mesh(new THREE.PlaneGeometry(0.85, 1.65), new THREE.MeshBasicMaterial({ color: 0xffe4ad, transparent: true, opacity: 0.11, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
   beam.position.set(winX, winCenterY - 0.34, winZ + 0.82);
@@ -883,6 +901,87 @@ export function createCabinInterior(scene, schemeOverride = null) {
   const frameArt = new THREE.Mesh(new THREE.PlaneGeometry(0.38, 0.28), new THREE.MeshStandardMaterial({ map: sketchTexture(), roughness: 0.85 }));
   frameArt.position.set(-(innerHalfW - 0.030), floorTop + 1.08, L.bedCenter.z + 0.08); frameArt.rotation.y = Math.PI / 2; group.add(frameArt);
 
+  // 9b. BEDSIDE NIGHTSTAND (for removed straw hat during sleep) & WOODEN DESK FOOTREST
+  const nightstandGroup = new THREE.Group();
+  nightstandGroup.name = "cabin_bedside_nightstand";
+  const nsW = 0.38, nsD = 0.36, nsH = 0.44;
+  const nsX = L.bedCenter.x + B.frameWidthM * 0.5 + 0.24;
+  const nsZ = L.bedCenter.z - B.frameLengthM * 0.5 + 0.24;
+  const nsTop = new THREE.Mesh(new THREE.BoxGeometry(nsW + 0.03, 0.026, nsD + 0.03), trimMat);
+  nsTop.position.set(0, floorTop + nsH - 0.013, 0); nsTop.castShadow = true; nsTop.receiveShadow = true; nightstandGroup.add(nsTop);
+  const nsBody = new THREE.Mesh(new THREE.BoxGeometry(nsW, 0.14, nsD - 0.02), warmWoodMat);
+  nsBody.position.set(0, floorTop + nsH - 0.095, 0); nsBody.castShadow = true; nsBody.receiveShadow = true; nightstandGroup.add(nsBody);
+  const nsDrawer = new THREE.Mesh(new THREE.BoxGeometry(nsW - 0.04, 0.10, 0.018), medWoodMat);
+  nsDrawer.position.set(0, floorTop + nsH - 0.095, nsD * 0.5 - 0.004); nightstandGroup.add(nsDrawer);
+  const nsKnob = new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 8), brassMat);
+  nsKnob.position.set(0, floorTop + nsH - 0.095, nsD * 0.5 + 0.012); nightstandGroup.add(nsKnob);
+  const nsShelf = new THREE.Mesh(new THREE.BoxGeometry(nsW - 0.04, 0.020, nsD - 0.04), warmWoodMat);
+  nsShelf.position.set(0, floorTop + 0.12, 0); nsShelf.receiveShadow = true; nightstandGroup.add(nsShelf);
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.032, nsH - 0.026, 0.032), darkWoodMat);
+      leg.position.set(sx * (nsW * 0.5 - 0.022), floorTop + (nsH - 0.026) * 0.5, sz * (nsD * 0.5 - 0.022));
+      leg.castShadow = true; nightstandGroup.add(leg);
+    }
+  }
+  nightstandGroup.position.set(nsX, 0, nsZ);
+  group.add(nightstandGroup);
+
+  // Handcrafted wooden footrest under the 0.74 m adult desk (Section 4)
+  const footrestGroup = new THREE.Group();
+  footrestGroup.name = "cabin_desk_footrest";
+  const frW = 0.44, frD = 0.22, frH = 0.155;
+  for (const sx of [-1, 1]) {
+    const side = new THREE.Mesh(new THREE.BoxGeometry(0.028, frH, frD), darkWoodMat);
+    side.position.set(sx * (frW * 0.5 - 0.018), floorTop + frH * 0.5, 0);
+    side.castShadow = true; side.receiveShadow = true; footrestGroup.add(side);
+  }
+  for (let i = 0; i < 3; i++) {
+    const slat = new THREE.Mesh(new THREE.BoxGeometry(frW - 0.01, 0.018, 0.056), warmWoodMat);
+    slat.position.set(0, floorTop + frH - 0.012 + (i - 1) * 0.008, (i - 1) * 0.064);
+    slat.rotation.x = 0.12;
+    slat.castShadow = true; slat.receiveShadow = true; footrestGroup.add(slat);
+  }
+  footrestGroup.position.set(L.tableCenter.x, 0, L.tableCenter.z + 0.22);
+  group.add(footrestGroup);
+
+  // Warm brass & linen desk lamp + stacked adult-scale books on the 0.74 m desk (Section 8)
+  const lampGroup = new THREE.Group();
+  lampGroup.name = "cabin_desk_lamp";
+  const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.068, 0.022, 16), brassMat);
+  lampBase.position.y = tableTopY + 0.011; lampBase.castShadow = true; lampGroup.add(lampBase);
+  const lampStem = new THREE.Mesh(new THREE.CylinderGeometry(0.010, 0.014, 0.22, 10), brassMat);
+  lampStem.position.y = tableTopY + 0.12; lampGroup.add(lampStem);
+  const lampShade = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.062, 0.105, 0.13, 18, 1, true),
+    new THREE.MeshStandardMaterial({ color: 0xfff0d0, emissive: 0xffc978, emissiveIntensity: 0.45, roughness: 0.85, side: THREE.DoubleSide })
+  );
+  lampShade.position.y = tableTopY + 0.255; lampGroup.add(lampShade);
+  const deskLampLight = new THREE.PointLight(0xffcf88, 0.65, 2.4, 1.8);
+  deskLampLight.position.set(0, tableTopY + 0.22, 0); lampGroup.add(deskLampLight);
+  lampGroup.position.set(L.tableCenter.x - 0.40, 0, L.tableCenter.z - 0.16);
+  group.add(lampGroup);
+
+  // Stacked hardcover books with ivory page edges on the desk
+  const deskBooks = [
+    { x: L.tableCenter.x + 0.36, z: L.tableCenter.z - 0.14, y: tableTopY + 0.014, w: 0.18, d: 0.25, h: 0.028, rot: 0.12, c: 0x3b6f78 },
+    { x: L.tableCenter.x + 0.35, z: L.tableCenter.z - 0.13, y: tableTopY + 0.041, w: 0.16, d: 0.22, h: 0.024, rot: -0.08, c: 0xb85a43 },
+  ];
+  for (const b of deskBooks) {
+    const cover = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h, b.d), new THREE.MeshStandardMaterial({ color: b.c, roughness: 0.78 }));
+    cover.position.set(b.x, b.y, b.z); cover.rotation.y = b.rot; cover.castShadow = true; cover.receiveShadow = true; group.add(cover);
+    const pages = new THREE.Mesh(new THREE.BoxGeometry(b.w - 0.012, b.h - 0.008, b.d - 0.014), new THREE.MeshStandardMaterial({ color: 0xf4ebd6, roughness: 0.92 }));
+    pages.position.set(b.x + 0.003, b.y, b.z); pages.rotation.y = b.rot; group.add(pages);
+  }
+
+  // Glowing hearth embers bed under the fireplace logs
+  const emberMat = new THREE.MeshStandardMaterial({ color: 0x3a180d, emissive: 0xff5a18, emissiveIntensity: 0.95, roughness: 0.95 });
+  for (let i = 0; i < 9; i++) {
+    const coal = new THREE.Mesh(new THREE.DodecahedronGeometry(0.028 + (i % 3) * 0.008, 0), emberMat);
+    coal.position.set(L.hearthCenter.x + (i - 4) * 0.045, floorTop + 0.082, L.hearthCenter.z + 0.05 + ((i % 2) - 0.5) * 0.06);
+    group.add(coal);
+  }
+
   // 10. WARM COTTAGE LIGHTING
   group.add(new THREE.HemisphereLight(0xffe8c8, 0x8b5b34, 1.15));
   const sunIn = new THREE.DirectionalLight(0xffe2b4, 1.0);
@@ -900,6 +999,9 @@ export function createCabinInterior(scene, schemeOverride = null) {
     chair: new THREE.Vector3(L.chairCenter.x - 0.42, floorTop, L.chairCenter.z + 0.10).add(CABIN_INTERIOR_ORIGIN),
     stand: new THREE.Vector3(0.0, floorTop, Math.min(0.92, innerHalfD - 0.55)).add(CABIN_INTERIOR_ORIGIN),
     door: new THREE.Vector3(0.0, floorTop, innerHalfD - 0.28).add(CABIN_INTERIOR_ORIGIN),
+    bedsideHat: new THREE.Vector3(nsX, floorTop + nsH, nsZ).add(CABIN_INTERIOR_ORIGIN),
+    bedsideShoeL: new THREE.Vector3(L.bedCenter.x + B.frameWidthM * 0.5 + 0.20, floorTop, L.bedCenter.z + 0.06).add(CABIN_INTERIOR_ORIGIN),
+    bedsideShoeR: new THREE.Vector3(L.bedCenter.x + B.frameWidthM * 0.5 + 0.20, floorTop, L.bedCenter.z + 0.21).add(CABIN_INTERIOR_ORIGIN),
   };
 
   let lastBedElapsed = 0;
