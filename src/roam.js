@@ -609,9 +609,16 @@ export function createRoamSystem(ctx) {
   function applyLiePose(elapsed, blend = 1) {
     sitSolver.captureRestPose?.();
     sitSolver.resetToRest?.();
+    // Biomechanical sit-to-lie coordination (Blocker 2 fix):
+    // 1) blend 0.00..0.34: seated upright on bed edge (feet dangling off +X edge)
+    // 2) blend 0.34..0.78: keep hips & knees flexed/tucked ABOVE mattress during lateral pivot
+    // 3) blend 0.36..0.92: recline torso/pelvis back onto pillow
+    // 4) blend 0.54..0.98: extend legs lengthwise ALONG mattress ONLY after pelvis is already reclining!
     const sit = easeInOut(THREE.MathUtils.clamp(blend / 0.32, 0, 1));
-    const swing = easeInOut(THREE.MathUtils.clamp((blend - 0.22) / 0.34, 0, 1));
-    const recline = easeInOut(THREE.MathUtils.clamp((blend - 0.48) / 0.52, 0, 1));
+    const recline = easeInOut(THREE.MathUtils.clamp((blend - 0.36) / 0.56, 0, 1));
+    const legExtend = easeInOut(THREE.MathUtils.clamp((blend - 0.54) / 0.44, 0, 1));
+    const tuckPhase = THREE.MathUtils.clamp((blend - 0.30) / 0.48, 0, 1);
+    const kneeTuck = Math.sin(tuckPhase * Math.PI);
     const pelvis = bone("Pelvis");
     if (pelvis) {
       pelvis.position.y -= 0.014 * sit;
@@ -626,10 +633,12 @@ export function createRoamSystem(ctx) {
     const thighR = bone("ThighR");
     const shinL = bone("ShinL");
     const shinR = bone("ShinR");
-    if (thighL) thighL.rotation.x -= (1.22 * sit - 1.06 * swing - 0.04 * recline);
-    if (thighR) thighR.rotation.x -= (1.22 * sit - 1.06 * swing - 0.04 * recline);
-    if (shinL) shinL.rotation.x += (-1.2 * sit + 1.16 * swing + 0.06 * recline);
-    if (shinR) shinR.rotation.x += (-1.2 * sit + 1.16 * swing + 0.06 * recline);
+    const thighFlex = 1.28 * sit + 0.28 * kneeTuck - 1.16 * legExtend;
+    const shinFlex = -1.24 * sit - 0.30 * kneeTuck + 1.26 * legExtend;
+    if (thighL) thighL.rotation.x -= thighFlex;
+    if (thighR) thighR.rotation.x -= thighFlex;
+    if (shinL) shinL.rotation.x += shinFlex;
+    if (shinR) shinR.rotation.x += shinFlex;
     const footL = bone("FootL");
     const footR = bone("FootR");
     if (footL) {
@@ -699,6 +708,25 @@ export function createRoamSystem(ctx) {
       if (pY != null && blend > 0.30) {
         const minHeadY = pY + 0.118 * BOY_SCALE_FACTOR - 0.008;
         lift = Math.max(lift, minHeadY - hw.y);
+      }
+      // Full-body skinned-bottom mattress clearance (thighL/R, calfL/R, footL/R, pelvis, head) across entire transition
+      const bedCX = CABIN_INTERIOR_ORIGIN.x + CABIN_LAYOUT.bedCenter.x;
+      const bedCZ = CABIN_INTERIOR_ORIGIN.z + CABIN_LAYOUT.bedCenter.z;
+      const bedHX = S.bed.mattressWidthM * 0.5 + 0.04;
+      const bedHZ = S.bed.mattressLengthM * 0.5 + 0.04;
+      const px = getBodyProxies?.();
+      if (px?.measureSkinnedBottoms) {
+        const sb = px.measureSkinnedBottoms();
+        for (const k of ["pelvis", "thighL", "thighR", "calfL", "calfR", "footL", "footR"]) {
+          const b = sb?.[k];
+          if (b && b.n > 0 && b.y < 1e8 && Math.abs(b.x - bedCX) <= bedHX && Math.abs(b.z - bedCZ) <= bedHZ) {
+            const bmY = sampleSoftSurfaceHeight("bed_mattress", b.x, b.z);
+            if (bmY != null) {
+              // Allow at most 12 mm legal soft mattress compression (well below 26 mm RED limit)
+              lift = Math.max(lift, (bmY - 0.012) - b.y);
+            }
+          }
+        }
       }
       if (lift > 0.001) {
         boyPos.y += lift;
