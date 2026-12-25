@@ -1497,7 +1497,7 @@ export function createRoamSystem(ctx) {
         if (!insideCabin) {
           lastStairInfo = stairWalker.update(boyPos, yaw, dt, true, locoState.speed);
           if (lastStairInfo.active && typeof lastStairInfo.recommendedY === "number") {
-            boyPos.y = THREE.MathUtils.lerp(boyPos.y, lastStairInfo.recommendedY, Math.min(1, dt * 14));
+            boyPos.y = lastStairInfo.recommendedY;
             loco.getSimPos().y = boyPos.y;
           }
         } else {
@@ -1507,6 +1507,10 @@ export function createRoamSystem(ctx) {
         pose = insideCabin ? "cabin" : "stand";
         if (!insideCabin) {
           lastStairInfo = stairWalker.update(boyPos, yaw, dt, false, 0);
+          if (lastStairInfo.active && typeof lastStairInfo.recommendedY === "number") {
+            boyPos.y = lastStairInfo.recommendedY;
+            loco.getSimPos().y = boyPos.y;
+          }
         } else {
           lastStairInfo = { active: false };
         }
@@ -1611,7 +1615,7 @@ export function createRoamSystem(ctx) {
       return true;
     }
     const mixer = getMixer();
-    if (pose === "walk" || (pose === "cabin" && walkingNow)) {
+    if (pose === "walk" || (pose === "cabin" && walkingNow) || (!insideCabin && pose === "stand" && lastStairInfo?.active)) {
       if (!insideCabin && lastStairInfo?.active) {
         bonePipeline.recordWrite("root", "L1_locomotion");
         bonePipeline.recordWrite("pelvis", "L1_locomotion");
@@ -1620,7 +1624,7 @@ export function createRoamSystem(ctx) {
         bonePipeline.recordWrite("arms", "L1_locomotion");
         sitSolver.captureRestPose?.();
         sitSolver.resetToRest?.();
-        stairWalker.applyStairPose(getBones(), elapsed, true, getBodyProxies?.());
+        stairWalker.applyStairPose(getBones(), elapsed, pose === "walk", getBodyProxies?.());
         bonePipeline.endFrame();
       } else {
         applyWalkPose(elapsed, 1);
@@ -1740,7 +1744,7 @@ export function createRoamSystem(ctx) {
     beginBoneFrame: () => {
       if (sitStateMachine?.isActive()) {
         bonePipeline.beginFrame(sitStateMachine.getBoneStage());
-      } else if (pose === "walk" || (pose === "cabin" && walkingNow)) {
+      } else if (pose === "walk" || (pose === "cabin" && walkingNow) || (!insideCabin && pose === "stand" && lastStairInfo?.active)) {
         bonePipeline.beginFrame(!insideCabin && lastStairInfo?.active ? "stairs" : "walk");
       } else if (restBlend > 0.001 || restBlendTarget > 0) {
         bonePipeline.beginFrame("legacy_rest");

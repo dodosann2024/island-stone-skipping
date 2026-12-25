@@ -81,7 +81,26 @@ export function createChildStairWalker(opts = {}) {
   function stepTreadY(idx) {
     if (idx < 0) return STAIRS.startY;
     if (idx >= STEP_COUNT) return STAIRS.endY;
-    return STAIRS.startY + (idx + 0.5) * RISER_H;
+    return STAIRS.startY + (idx + 1) * RISER_H;
+  }
+
+  function maxTreadYUnderFoot(footZ, footHalfLen = 0.12) {
+    let maxY = STAIRS.startY;
+    const offsets = footHalfLen > 0
+      ? [-footHalfLen, -footHalfLen * 0.5, 0, footHalfLen * 0.5, footHalfLen]
+      : [0];
+    for (const dz of offsets) {
+      const z = footZ + dz;
+      if (z <= STAIRS.startZ && z >= STAIRS.endZ) {
+        const raw = (STAIRS.startZ - z) / TREAD_D;
+        const idx = Math.min(STEP_COUNT - 1, Math.max(0, Math.floor(raw)));
+        const ty = stepTreadY(idx);
+        if (ty > maxY) maxY = ty;
+      } else if (z < STAIRS.endZ) {
+        if (STAIRS.endY > maxY) maxY = STAIRS.endY;
+      }
+    }
+    return maxY;
   }
 
   function stepCenterZ(idx) {
@@ -97,12 +116,12 @@ export function createChildStairWalker(opts = {}) {
     const treadY = stepTreadY(stepIdx);
     const prevTreadY = stepTreadY(stepIdx - 1);
     const nextTreadY = stepTreadY(stepIdx + 1);
-    const smoothY = STAIRS.startY + clamped * RISER_H;
+    const smoothY = STAIRS.startY + Math.min(STEP_COUNT, Math.max(0, raw + 0.85)) * RISER_H;
     // Smooth entry/exit blend at both bottom and top landings
     const bottomBlend = smoothstep((STAIRS.startZ + LANDING_BLEND_M - z) / LANDING_BLEND_M);
     const topBlend = smoothstep((z - (STAIRS.endZ - LANDING_BLEND_M)) / LANDING_BLEND_M);
     const blend = Math.min(bottomBlend, topBlend);
-    return { stepIdx, frac, treadY, prevTreadY, nextTreadY, smoothY, blend };
+    return { stepIdx, frac, treadY, prevTreadY, nextTreadY, smoothY, blend, raw };
   }
 
   function update(boyPos, yaw, dt, moving, speedMps = 1.4) {
@@ -160,8 +179,9 @@ export function createChildStairWalker(opts = {}) {
     else if (boyPos.x < -0.42) lastNearRailingSide = "R_or_W";
     else lastNearRailingSide = "center";
 
-    // Keep CoM smoothly following tread elevation with slight crouch for IK reach on 0.1536 m risers
-    const recommendedY = info.smoothY - 0.018 * info.blend;
+    // Align CoM cleanly to actual stone step top heights so 2-bone IK reaches every tread with zero burial
+    const landingY = boyPos.z > STAIRS.startZ ? STAIRS.startY : STAIRS.endY;
+    const recommendedY = THREE.MathUtils.lerp(landingY, Math.max(info.treadY - 0.008, info.smoothY), info.blend);
 
     return {
       active: true,
@@ -272,22 +292,31 @@ export function createChildStairWalker(opts = {}) {
         ? Math.max(0, stanceStep - 1)
         : Math.min(STEP_COUNT - 1, stanceStep + 1);
 
-      const SOLE_TREAD_CLEARANCE_M = 0.0065;
-      const stanceY = stepTreadY(stanceStep) + SOLE_TREAD_CLEARANCE_M;
-      const stanceZ = stepCenterZ(stanceStep);
-      const startY = stepTreadY(startSwingStep) + SOLE_TREAD_CLEARANCE_M;
-      const startZ = stepCenterZ(startSwingStep);
-      const endY = stepTreadY(targetSwingStep) + SOLE_TREAD_CLEARANCE_M;
-      const endZ = stepCenterZ(targetSwingStep);
+      const SOLE_TREAD_CLEARANCE_M = 0.018;
+      // Keep stance foot z strictly behind the next uphill riser face (+0.045 m toward downhill edge)
+      // so the front half / toe of a planted sandal NEVER crosses into stepIdx + 1.
+      const STANCE_Z_BACKOFF_M = 0.045;
+      const stanceZ = lastBoyPos.z > STAIRS.startZ
+        ? Math.max(stepCenterZ(stanceStep) + STANCE_Z_BACKOFF_M, lastBoyPos.z)
+        : stepCenterZ(stanceStep) + STANCE_Z_BACKOFF_M;
+      const stanceY = Math.max(stepTreadY(stanceStep), maxTreadYUnderFoot(stanceZ, 0.12)) + SOLE_TREAD_CLEARANCE_M;
 
-      // Swing arc: clears the higher tread lip by >= 28 mm (zero toe-into-riser clip!)
+      const startZ = lastBoyPos.z > STAIRS.startZ
+        ? Math.max(stepCenterZ(startSwingStep) + STANCE_Z_BACKOFF_M, lastBoyPos.z)
+        : stepCenterZ(startSwingStep) + STANCE_Z_BACKOFF_M;
+      const endZ = stepCenterZ(targetSwingStep) + STANCE_Z_BACKOFF_M;
+      const startY = Math.max(stepTreadY(startSwingStep), maxTreadYUnderFoot(startZ, 0.12)) + SOLE_TREAD_CLEARANCE_M;
+      const endY = Math.max(stepTreadY(targetSwingStep), maxTreadYUnderFoot(endZ, 0.12)) + SOLE_TREAD_CLEARANCE_M;
+
+      // Clearance-first swing arc: lift vertically ABOVE target tread + 48 mm BEFORE advancing z across riser lip
       const riserLipY = Math.max(startY, endY);
-      const clearanceM = 0.032 * amp;
-      const arcU = smoothstep(swingU);
-      const swingZ = THREE.MathUtils.lerp(startZ, endZ, arcU);
-      const baseLinearY = THREE.MathUtils.lerp(startY, endY, arcU);
-      const arcLift = Math.sin(swingU * Math.PI) * (RISER_H * 0.55 + clearanceM);
-      const swingY = Math.max(baseLinearY, riserLipY + clearanceM * Math.sin(swingU * Math.PI)) + arcLift * 0.25;
+      const liftBell = Math.sin(swingU * Math.PI);
+      const clearanceM = 0.048 * amp;
+      const zU = smoothstep(clamp((swingU - 0.14) / 0.72, 0, 1));
+      const swingZ = THREE.MathUtils.lerp(startZ, endZ, zU);
+      const treadUnderSwing = maxTreadYUnderFoot(swingZ, 0.125) + SOLE_TREAD_CLEARANCE_M;
+      const baseLinearY = THREE.MathUtils.lerp(startY, endY, smoothstep(swingU));
+      const swingY = Math.max(baseLinearY, treadUnderSwing, riserLipY * liftBell + startY * (1 - liftBell)) + clearanceM * liftBell;
 
       // Measure actual riser clearance at mid-swing
       const achievedClearanceMm = (swingY - riserLipY) * 1000;
@@ -295,6 +324,25 @@ export function createChildStairWalker(opts = {}) {
       if (swingU > 0.25 && swingU < 0.75 && swingY < riserLipY - 0.002) {
         riserClipCount += 1;
       }
+
+      const enforceSoleTreadClearance = (side, pitchRad, bindN, minClearM) => {
+        bodyProxies.update();
+        const anchors = bodyProxies.getSoleAnchors();
+        const pts = [anchors[`heel${side}`], anchors[`ball${side}`], anchors[`toe${side}`]].filter(Boolean);
+        let maxDeficit = 0;
+        for (const p of pts) {
+          const reqY = maxTreadYUnderFoot(p.z, 0.045) + minClearM;
+          if (reqY - p.y > maxDeficit) maxDeficit = reqY - p.y;
+        }
+        if (maxDeficit > 0.001) {
+          bones[`Foot${side}`].getWorldPosition(_v);
+          const corrAnkle = _v.clone();
+          corrAnkle.y += maxDeficit;
+          solveLegIk(bones, side, corrAnkle, lastYaw, bindLengths[side]);
+          alignFootToPitch(bones, side, lastYaw, pitchRad, bodyProxies, bindN);
+          bodyProxies.update();
+        }
+      };
 
       // Solve Stance Foot (flat on tread, pitch = 0)
       const stSign = stanceFoot === "L" ? 1 : -1;
@@ -308,22 +356,9 @@ export function createChildStairWalker(opts = {}) {
       let stAnkle = ankleTargetFromPivot(_target, bones, stanceFoot, bodyProxies, "ball");
       solveLegIk(bones, stanceFoot, stAnkle, lastYaw, bindLengths[stanceFoot]);
       alignFootToPitch(bones, stanceFoot, lastYaw, 0, bodyProxies, stBindN);
-      bodyProxies.update();
-      const stAnchors = bodyProxies.getSoleAnchors();
-      const stBall = stAnchors[`ball${stanceFoot}`];
-      if (stBall) {
-        const errY = stanceY - stBall.y;
-        if (Math.abs(errY) > 0.001) {
-          bones[`Foot${stanceFoot}`].getWorldPosition(_v);
-          stAnkle = _v.clone();
-          stAnkle.y += errY;
-          solveLegIk(bones, stanceFoot, stAnkle, lastYaw, bindLengths[stanceFoot]);
-          alignFootToPitch(bones, stanceFoot, lastYaw, 0, bodyProxies, stBindN);
-          bodyProxies.update();
-        }
-        const finalSt = bodyProxies.getSoleAnchors()[`ball${stanceFoot}`];
-        lastStanceTreadErrorMm = finalSt ? +((finalSt.y - stanceY) * 1000).toFixed(2) : 0;
-      }
+      enforceSoleTreadClearance(stanceFoot, 0, stBindN, SOLE_TREAD_CLEARANCE_M);
+      const finalSt = bodyProxies.getSoleAnchors()[`ball${stanceFoot}`];
+      lastStanceTreadErrorMm = finalSt ? +((finalSt.y - stanceY) * 1000).toFixed(2) : 0;
 
       // Solve Swing Foot (dorsiflexed toes-up while lifting over riser, leveling for landing)
       const swSign = swingSide === "L" ? 1 : -1;
@@ -332,13 +367,13 @@ export function createChildStairWalker(opts = {}) {
         swingY,
         swingZ
       );
-      const swPitch = asc ? 0.14 * Math.sin(swingU * Math.PI) : -0.10 * Math.sin(swingU * Math.PI);
+      const swPitch = asc ? 0.14 * liftBell : -0.10 * liftBell;
       const swBindN = bindSoleNormals?.[swingSide] || null;
       alignFootToPitch(bones, swingSide, lastYaw, swPitch, bodyProxies, swBindN);
       const swAnkle = ankleTargetFromPivot(_target, bones, swingSide, bodyProxies, "ball");
       solveLegIk(bones, swingSide, swAnkle, lastYaw, bindLengths[swingSide]);
       alignFootToPitch(bones, swingSide, lastYaw, swPitch, bodyProxies, swBindN);
-      bodyProxies.update();
+      enforceSoleTreadClearance(swingSide, swPitch, swBindN, SOLE_TREAD_CLEARANCE_M);
 
       const stretch = measureBoneStretchMm(bones, bindLengths);
       lastBoneStretchMm = stretch.maxStretchMm;
