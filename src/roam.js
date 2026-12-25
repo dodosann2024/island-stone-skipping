@@ -571,11 +571,11 @@ export function createRoamSystem(ctx) {
     const handR = bone("HandR");
     if (armL) {
       armL.rotation.x -= 0.10 * sit + 0.08 * recline;
-      armL.rotation.z += 0.14 * sit + 0.16 * recline;
+      armL.rotation.z -= 0.06 * sit + 0.06 * recline;
     }
     if (foreL) {
-      foreL.rotation.x += 0.30 * sit + 0.88 * recline;
-      foreL.rotation.z -= 0.52 * recline;
+      foreL.rotation.x += 0.24 * sit + 0.58 * recline;
+      foreL.rotation.z -= 0.16 * recline;
     }
     if (handL) handL.rotation.x += 0.14 * recline;
 
@@ -1190,26 +1190,8 @@ export function createRoamSystem(ctx) {
       pose = "lounge";
       restTo.set(f.pos.x, f.pos.y, f.pos.z);
       targetYaw = f.yaw;
-      if (!opts.instant && !opts.skipSitTransition) {
-        // Section 8: Smooth sit-down transition onto lounger before reclining into the approved lying pose
-        const desc = buildFurnitureDescriptor("lounge_sit");
-        restBlend = 0;
-        restBlendTarget = 0;
-        exitingPose = false;
-        sitStateMachine.startSit(desc, boyPos, yaw, {
-          duration: 1.5,
-          onSeatedComplete: () => {
-            sitStateMachine.cancel();
-            sitSolver.resetToRest?.();
-            beginRestTransition(restTo, targetYaw, "lounge");
-            loungeDeformer?.setLoad(true);
-          },
-        });
-        boy.rotation.x = 0;
-        audio.playUiChime();
-        ctx.onPoseChange && ctx.onPoseChange(pose, f);
-        return true;
-      }
+      // Smooth 2-stage rail-clearing entry (approach -> step OVER wood side rail -> sit on canvas -> recline)
+      sitStateMachine.cancel();
     }
 
     beginRestTransition(restTo, targetYaw, pose, Boolean(opts.instant));
@@ -1572,18 +1554,44 @@ export function createRoamSystem(ctx) {
     } else if (restBlendTarget > 0 || restBlend > 0.02) {
       const t = easeInOut(restBlend);
       if (exitingPose && restKind === "lounge") {
-        // 2-Stage Smooth Lounge Exit grounded in loungeFrame (zero rail clip, zero teleport!):
-        // Stage 1 (restBlend 1.0 -> 0.40): Sit up lengthwise & pivot hips to low flat rail (t=+0.38)
-        // Stage 2 (restBlend 0.40 -> 0.00): Step off cleanly onto sand at loungeFrame.approachPoint
-        const sitPivotPos = new THREE.Vector3(loungeFrame.sitPoint.x, restFrom.y, loungeFrame.sitPoint.z);
+        // 2-Stage Smooth Lounge Exit grounded in loungeFrame with wood side-rail step-over arc (0 RED rail clip!)
+        // Stage 1 (restBlend 1.0 -> 0.40): Sit up lengthwise & lift/pivot hips clear of low flat rail
+        // Stage 2 (restBlend 0.40 -> 0.00): Step cleanly OVER wood side rail onto sand at loungeFrame.approachPoint
+        const sitPivotPos = new THREE.Vector3(loungeFrame.sitPoint.x, Math.max(restFrom.y, loungeFrame.origin.y + 0.34), loungeFrame.sitPoint.z);
         if (restBlend > 0.40) {
           const pT = easeInOut(THREE.MathUtils.clamp((1.0 - restBlend) / 0.60, 0, 1));
           boyPos.lerpVectors(restFrom, sitPivotPos, pT);
+          boyPos.y += 0.18 * Math.sin(pT * Math.PI);
           yaw = angLerp(restFromYaw, loungeFrame.sitYaw, pT);
         } else {
           const stepOffT = easeInOut(THREE.MathUtils.clamp((0.40 - restBlend) / 0.40, 0, 1));
           boyPos.lerpVectors(sitPivotPos, restTo, stepOffT);
+          const dxR = boyPos.x - loungeFrame.origin.x;
+          const dzR = boyPos.z - loungeFrame.origin.z;
+          const sLat = Math.abs(dxR * loungeFrame.right.x + dzR * loungeFrame.right.z);
+          const railBand = THREE.MathUtils.clamp(1.0 - Math.abs(sLat - 0.31) / 0.28, 0, 1);
+          boyPos.y += Math.max(0.28 * Math.sin(stepOffT * Math.PI), 0.38 * railBand);
           yaw = angLerp(loungeFrame.sitYaw, loungeFrame.sitYaw, stepOffT);
+        }
+      } else if (!exitingPose && restKind === "lounge") {
+        // 2-Stage Smooth Lounge Entry grounded in loungeFrame with wood side-rail step-over arc (0 RED rail clip!):
+        // Stage 1 (restBlend 0.00 -> 0.45): Step cleanly OVER wood side rail onto sitPoint
+        // Stage 2 (restBlend 0.45 -> 1.00): Pivot lengthwise into liePoint & recline onto XPBD canvas
+        const sitPivotPos = new THREE.Vector3(loungeFrame.sitPoint.x, Math.max(restTo.y, loungeFrame.origin.y + 0.34), loungeFrame.sitPoint.z);
+        if (restBlend < 0.45) {
+          const stepInT = easeInOut(THREE.MathUtils.clamp(restBlend / 0.45, 0, 1));
+          boyPos.lerpVectors(restFrom, sitPivotPos, stepInT);
+          const dxR = boyPos.x - loungeFrame.origin.x;
+          const dzR = boyPos.z - loungeFrame.origin.z;
+          const sLat = Math.abs(dxR * loungeFrame.right.x + dzR * loungeFrame.right.z);
+          const railBand = THREE.MathUtils.clamp(1.0 - Math.abs(sLat - 0.31) / 0.28, 0, 1);
+          boyPos.y += Math.max(0.28 * Math.sin(stepInT * Math.PI), 0.38 * railBand);
+          yaw = angLerp(restFromYaw, loungeFrame.sitYaw, stepInT);
+        } else {
+          const pT = easeInOut(THREE.MathUtils.clamp((restBlend - 0.45) / 0.55, 0, 1));
+          boyPos.lerpVectors(sitPivotPos, restTo, pT);
+          boyPos.y += 0.16 * Math.sin(pT * Math.PI);
+          yaw = angLerp(loungeFrame.sitYaw, restToYaw, pT);
         }
       } else if (exitingPose) {
         boyPos.lerpVectors(restTo, restFrom, t);
