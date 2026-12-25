@@ -257,6 +257,7 @@ export function createRoamSystem(ctx) {
       }
     });
     restCaptured = true;
+    sitSolver.captureRestPose?.();
   }
 
   function resetBones() {
@@ -498,7 +499,8 @@ export function createRoamSystem(ctx) {
   }
 
   function applyLoungePose(elapsed, blend = 1) {
-    // Reset bones to canonical rest pose before additive deltas (single-owner, mixer-suppressed safe!)
+    // Capture & reset bones to canonical rest pose before additive deltas (prevents first-visit runaway rotation!)
+    sitSolver.captureRestPose?.();
     sitSolver.resetToRest?.();
     // Lazy, deeply relaxed seaside lounging pose matched flush to vintage lounge_chair_s0.glb
     const sit = easeInOut(THREE.MathUtils.clamp(blend / 0.34, 0, 1));
