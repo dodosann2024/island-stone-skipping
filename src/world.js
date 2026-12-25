@@ -656,14 +656,18 @@ export function createAmbientLife(scene) {
   }
   scene.add(distantGroup);
 
-  // --- Gentle Drifting Pale-Cream Blossom Petals Catching the Summer Sea Breeze ---
-  const petalCount = 26;
-  const petalGeo = new THREE.PlaneGeometry(0.11, 0.065);
+  // --- Gentle Drifting Warm-Cream Blossom Petals (soft feathered, kept clear of stair corridor) ---
+  const petalCount = 20;
+  const petalGeo = new THREE.PlaneGeometry(0.068, 0.042);
   const petalCanvas = document.createElement("canvas");
   petalCanvas.width = 32;
   petalCanvas.height = 32;
   const pctx = petalCanvas.getContext("2d");
-  pctx.fillStyle = "rgba(255, 250, 232, 0.94)";
+  const pgrad = pctx.createRadialGradient(16, 16, 2, 16, 16, 14);
+  pgrad.addColorStop(0.0, "rgba(255, 248, 224, 0.90)");
+  pgrad.addColorStop(0.55, "rgba(255, 240, 206, 0.55)");
+  pgrad.addColorStop(1.0, "rgba(255, 236, 198, 0.0)");
+  pctx.fillStyle = pgrad;
   pctx.beginPath();
   pctx.ellipse(16, 16, 13, 8, 0.15, 0, Math.PI * 2);
   pctx.fill();
@@ -672,20 +676,26 @@ export function createAmbientLife(scene) {
   const petalMat = new THREE.MeshBasicMaterial({
     map: petalTex,
     transparent: true,
-    opacity: 0.84,
+    opacity: 0.58,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
   const petals = [];
   for (let i = 0; i < petalCount; i++) {
     const pm = new THREE.Mesh(petalGeo, petalMat);
+    let px = (Math.random() - 0.5) * 20.0;
+    let pz = (Math.random() - 0.5) * 18.0;
+    // Keep drifting petals clear of the stone stair handrail corridor (|x| < 2.4, z in [-5.8, 1.8])
+    if (Math.abs(px) < 2.4 && pz < 1.8 && pz > -5.8) {
+      px = (px >= 0 ? 1 : -1) * (2.6 + Math.random() * 4.5);
+    }
     const base = {
-      x: (Math.random() - 0.5) * 20.0,
-      y: 1.0 + Math.random() * 6.5,
-      z: (Math.random() - 0.5) * 18.0,
-      speed: 0.28 + Math.random() * 0.35,
+      x: px,
+      y: 2.2 + Math.random() * 5.2,
+      z: pz,
+      speed: 0.25 + Math.random() * 0.30,
       phase: Math.random() * Math.PI * 2,
-      spin: 1.2 + Math.random() * 2.2,
+      spin: 1.0 + Math.random() * 1.8,
     };
     pm.position.set(base.x, base.y, base.z);
     pm.renderOrder = 3;
@@ -693,21 +703,27 @@ export function createAmbientLife(scene) {
     petals.push({ mesh: pm, base });
   }
 
-  const moteCount = 34;
+  // Delicate sunlit sea-air dust motes (soft radial gradient, small scale, clear of stair handrail)
+  const moteCount = 26;
   const motePos = new Float32Array(moteCount * 3);
   const moteData = [];
   for (let i = 0; i < moteCount; i++) {
     const a = Math.random() * Math.PI * 2;
-    const r = 2.0 + Math.random() * 14.5;
-    const y = 0.9 + Math.random() * 6.8;
-    motePos[i * 3] = Math.cos(a) * r;
+    const r = 4.5 + Math.random() * 13.0;
+    let mx = Math.cos(a) * r;
+    let mz = Math.sin(a) * r;
+    if (Math.abs(mx) < 2.6 && mz < 2.0 && mz > -6.0) {
+      mx = (mx >= 0 ? 1 : -1) * (3.2 + Math.random() * 4.0);
+    }
+    const y = 2.0 + Math.random() * 5.5;
+    motePos[i * 3] = mx;
     motePos[i * 3 + 1] = y;
-    motePos[i * 3 + 2] = Math.sin(a) * r;
+    motePos[i * 3 + 2] = mz;
     moteData.push({
-      baseX: motePos[i * 3],
+      baseX: mx,
       baseY: y,
-      baseZ: motePos[i * 3 + 2],
-      speed: 0.4 + Math.random() * 0.6,
+      baseZ: mz,
+      speed: 0.35 + Math.random() * 0.5,
       phase: Math.random() * Math.PI * 2,
     });
   }
@@ -715,23 +731,24 @@ export function createAmbientLife(scene) {
   moteGeo.setAttribute("position", new THREE.BufferAttribute(motePos, 3));
 
   const moteCanvas = document.createElement("canvas");
-  moteCanvas.width = 32;
-  moteCanvas.height = 32;
+  moteCanvas.width = 64;
+  moteCanvas.height = 64;
   const mctx = moteCanvas.getContext("2d");
-  const grad = mctx.createRadialGradient(16, 16, 1, 16, 16, 15);
-  grad.addColorStop(0, "rgba(255, 252, 232, 0.95)");
-  grad.addColorStop(0.45, "rgba(255, 245, 205, 0.55)");
-  grad.addColorStop(1, "rgba(255, 245, 205, 0.0)");
+  const grad = mctx.createRadialGradient(32, 32, 1, 32, 32, 30);
+  grad.addColorStop(0.0, "rgba(255, 250, 224, 0.85)");
+  grad.addColorStop(0.35, "rgba(255, 242, 198, 0.32)");
+  grad.addColorStop(0.75, "rgba(255, 238, 190, 0.06)");
+  grad.addColorStop(1.0, "rgba(255, 238, 190, 0.0)");
   mctx.fillStyle = grad;
-  mctx.fillRect(0, 0, 32, 32);
+  mctx.fillRect(0, 0, 64, 64);
   const moteTex = new THREE.CanvasTexture(moteCanvas);
 
   const moteMat = new THREE.PointsMaterial({
-    color: 0xfff8dc,
+    color: 0xfff4d0,
     map: moteTex,
-    size: 0.14,
+    size: 0.052,
     transparent: true,
-    opacity: 0.78,
+    opacity: 0.36,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });

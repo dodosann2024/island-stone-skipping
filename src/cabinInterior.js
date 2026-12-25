@@ -569,20 +569,121 @@ export function createCabinInterior(scene, schemeOverride = null) {
     iterations: 2,
     mesh: curtainR,
   });
-  const beam = new THREE.Mesh(new THREE.PlaneGeometry(0.85, 1.65), new THREE.MeshBasicMaterial({ color: 0xffe4ad, transparent: true, opacity: 0.11, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
-  beam.position.set(winX, winCenterY - 0.34, winZ + 0.82);
-  beam.rotation.x = -0.58;
+  // DEF-016: Soft feathered volumetric-style window sun shafts (no hard rectangular card edges)
+  const makeSunShaftTex = () => {
+    const c = document.createElement("canvas");
+    c.width = 128; c.height = 256;
+    const g = c.getContext("2d");
+    const vGrad = g.createLinearGradient(0, 0, 0, 256);
+    vGrad.addColorStop(0.0, "rgba(255, 236, 188, 0.0)");
+    vGrad.addColorStop(0.10, "rgba(255, 236, 188, 0.55)");
+    vGrad.addColorStop(0.45, "rgba(255, 224, 162, 0.28)");
+    vGrad.addColorStop(0.82, "rgba(255, 214, 144, 0.07)");
+    vGrad.addColorStop(1.0, "rgba(255, 210, 138, 0.0)");
+    g.fillStyle = vGrad;
+    g.fillRect(0, 0, 128, 256);
+    // Soft horizontal vignette so side edges feather smoothly to 0
+    g.globalCompositeOperation = "destination-in";
+    const hGrad = g.createLinearGradient(0, 0, 128, 0);
+    hGrad.addColorStop(0.0, "rgba(255,255,255,0.0)");
+    hGrad.addColorStop(0.22, "rgba(255,255,255,0.85)");
+    hGrad.addColorStop(0.50, "rgba(255,255,255,1.0)");
+    hGrad.addColorStop(0.78, "rgba(255,255,255,0.85)");
+    hGrad.addColorStop(1.0, "rgba(255,255,255,0.0)");
+    g.fillStyle = hGrad;
+    g.fillRect(0, 0, 128, 256);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+  const makeSoftCircleTex = (innerColor, outerColor) => {
+    const c = document.createElement("canvas");
+    c.width = 64; c.height = 64;
+    const g = c.getContext("2d");
+    const rad = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+    rad.addColorStop(0.0, innerColor);
+    rad.addColorStop(0.45, outerColor);
+    rad.addColorStop(1.0, "rgba(255, 232, 180, 0.0)");
+    g.fillStyle = rad;
+    g.fillRect(0, 0, 64, 64);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+  const shaftTex = makeSunShaftTex();
+  const sunShaftMat = new THREE.MeshBasicMaterial({
+    map: shaftTex,
+    color: 0xffe4ad,
+    transparent: true,
+    opacity: 0.30,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+  const beam = new THREE.Mesh(new THREE.PlaneGeometry(1.05, 1.95), sunShaftMat);
+  beam.name = "cabin_sun_shaft_main";
+  beam.position.set(winX, winCenterY - 0.36, winZ + 0.84);
+  beam.rotation.x = -0.62;
   group.add(beam);
-  const moteCount = 22;
+  // Two subtle crossed inner sunbeam planes for 3D volumetric depth from any indoor camera angle
+  const beamCrossL = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 1.85), sunShaftMat);
+  beamCrossL.name = "cabin_sun_shaft_cross_l";
+  beamCrossL.position.set(winX - 0.14, winCenterY - 0.38, winZ + 0.80);
+  beamCrossL.rotation.set(-0.62, 0.32, 0.06);
+  group.add(beamCrossL);
+  const beamCrossR = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 1.85), sunShaftMat);
+  beamCrossR.name = "cabin_sun_shaft_cross_r";
+  beamCrossR.position.set(winX + 0.14, winCenterY - 0.38, winZ + 0.80);
+  beamCrossR.rotation.set(-0.62, -0.32, -0.06);
+  group.add(beamCrossR);
+  // Soft warm sunlit pool projected onto the wood floor beneath the window
+  const floorSunPatch = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.38, 1.18),
+    new THREE.MeshBasicMaterial({
+      map: makeSoftCircleTex("rgba(255, 236, 184, 0.34)", "rgba(255, 218, 152, 0.14)"),
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    })
+  );
+  floorSunPatch.name = "cabin_window_sun_patch";
+  floorSunPatch.rotation.x = -Math.PI * 0.5;
+  floorSunPatch.position.set(winX, floorTop + 0.004, winZ + 1.18);
+  group.add(floorSunPatch);
+
+  // Soft circular golden dust motes drifting inside the sunlit window cone
+  const moteCount = 24;
   const motePos = new Float32Array(moteCount * 3);
+  const moteBaseX = new Float32Array(moteCount);
+  const moteBaseZ = new Float32Array(moteCount);
   for (let i = 0; i < moteCount; i++) {
-    motePos[i * 3] = winX - 0.48 + Math.random() * 0.96;
-    motePos[i * 3 + 1] = 0.42 + Math.random() * 1.2;
-    motePos[i * 3 + 2] = winZ + 0.15 + Math.random() * 1.25;
+    const u = Math.random();
+    const mx = winX - 0.44 + Math.random() * 0.88;
+    const mz = winZ + 0.18 + u * 1.18;
+    const my = 0.36 + (1 - u * 0.45) * (0.35 + Math.random() * 0.95);
+    motePos[i * 3] = mx;
+    motePos[i * 3 + 1] = my;
+    motePos[i * 3 + 2] = mz;
+    moteBaseX[i] = mx;
+    moteBaseZ[i] = mz;
   }
   const moteGeo = new THREE.BufferGeometry();
   moteGeo.setAttribute("position", new THREE.BufferAttribute(motePos, 3));
-  const motes = new THREE.Points(moteGeo, new THREE.PointsMaterial({ color: 0xfff1cc, size: 0.026, transparent: true, opacity: 0.65, depthWrite: false }));
+  const moteTex = makeSoftCircleTex("rgba(255, 248, 220, 0.95)", "rgba(255, 232, 178, 0.38)");
+  const motes = new THREE.Points(
+    moteGeo,
+    new THREE.PointsMaterial({
+      color: 0xfff0c4,
+      map: moteTex,
+      size: 0.032,
+      transparent: true,
+      opacity: 0.58,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    })
+  );
+  motes.name = "cabin_sun_motes";
   group.add(motes);
 
   // 4. ZONE 6: CENTRAL WOVEN COASTAL RUG
@@ -883,8 +984,28 @@ export function createCabinInterior(scene, schemeOverride = null) {
   const chimH = Math.max(0.4, roomH - mantelH);
   const chimney = new THREE.Mesh(new THREE.BoxGeometry(fpW * 0.74, chimH, fpD * 0.76), new THREE.MeshStandardMaterial({ color: 0xcbb89e, roughness: 0.92 }));
   chimney.position.set(0, floorTop + mantelH + chimH * 0.5, -fpD * 0.12); chimney.castShadow = true; chimney.receiveShadow = true; fpGroup.add(chimney);
-  const hearthLight = new THREE.PointLight(0xff9642, 1.7, 5.2, 1.6);
-  hearthLight.position.set(0, floorTop + 0.36, fpD * 0.5 + 0.18); fpGroup.add(hearthLight);
+  const hearthLight = new THREE.PointLight(0xff8e38, 2.05, 5.8, 1.55);
+  hearthLight.position.set(0, floorTop + 0.38, fpD * 0.5 + 0.22);
+  hearthLight.castShadow = true;
+  hearthLight.shadow.mapSize.set(512, 512);
+  hearthLight.shadow.bias = -0.0018;
+  hearthLight.shadow.near = 0.12;
+  hearthLight.shadow.far = 5.6;
+  fpGroup.add(hearthLight);
+  const hearthFloorGlow = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.45, 1.15),
+    new THREE.MeshBasicMaterial({
+      map: makeSoftCircleTex("rgba(255, 148, 62, 0.30)", "rgba(255, 118, 42, 0.10)"),
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    })
+  );
+  hearthFloorGlow.name = "cabin_hearth_floor_glow";
+  hearthFloorGlow.rotation.x = -Math.PI * 0.5;
+  hearthFloorGlow.position.set(0, floorTop + 0.005, fpD * 0.5 + 0.42);
+  fpGroup.add(hearthFloorGlow);
   fpGroup.position.set(L.hearthCenter.x, 0, L.hearthCenter.z);
   group.add(fpGroup);
 
@@ -1057,13 +1178,25 @@ export function createCabinInterior(scene, schemeOverride = null) {
     group.add(coal);
   }
 
-  // 10. WARM COTTAGE LIGHTING
-  group.add(new THREE.HemisphereLight(0xffe8c8, 0x8b5b34, 1.15));
-  const sunIn = new THREE.DirectionalLight(0xffe2b4, 1.0);
-  sunIn.position.set(0.3, 2.4, -1.1); group.add(sunIn);
-  group.add(new THREE.AmbientLight(0xffe8cf, 0.44));
-  const boyFill = new THREE.PointLight(0xffd4a4, 0.72, 4.2, 1.8);
-  boyFill.position.set(0.0, 1.35, 0.75); group.add(boyFill);
+  // 10. WARM COTTAGE LIGHTING (DEF-016: shadowed window key + dynamic hearth contrast)
+  group.add(new THREE.HemisphereLight(0xffe6c2, 0x6b4222, 0.74));
+  const sunIn = new THREE.DirectionalLight(0xffe0a8, 1.45);
+  sunIn.position.set(winX + 0.35, 2.35, winZ - 1.35);
+  sunIn.target.position.set(winX - 0.10, floorTop + 0.15, winZ + 1.45);
+  sunIn.castShadow = true;
+  sunIn.shadow.mapSize.set(1024, 1024);
+  sunIn.shadow.camera.near = 0.2;
+  sunIn.shadow.camera.far = 7.5;
+  sunIn.shadow.camera.left = -3.2;
+  sunIn.shadow.camera.right = 3.2;
+  sunIn.shadow.camera.top = 2.8;
+  sunIn.shadow.camera.bottom = -2.8;
+  sunIn.shadow.bias = -0.0008;
+  group.add(sunIn);
+  group.add(sunIn.target);
+  group.add(new THREE.AmbientLight(0xffe6c8, 0.26));
+  const boyFill = new THREE.PointLight(0xffd6a8, 0.52, 4.4, 1.7);
+  boyFill.position.set(0.0, 1.45, 0.85); group.add(boyFill);
 
   scene.add(group);
 
@@ -1146,8 +1279,12 @@ export function createCabinInterior(scene, schemeOverride = null) {
         wisp.position.x = cupX + Math.sin(elapsed * 1.6 + i) * 0.02;
         wisp.material.opacity = (1 - t) * 0.28;
       });
-      lantern.intensity = 1.75 + Math.sin(elapsed * 5.2) * 0.14;
-      hearthLight.intensity = 1.65 + Math.sin(elapsed * 7.4) * 0.22;
+      const fireWave = Math.sin(elapsed * 7.4) * 0.24 + Math.sin(elapsed * 13.7 + 1.1) * 0.12 + Math.cos(elapsed * 19.3) * 0.06;
+      lantern.intensity = 1.65 + Math.sin(elapsed * 4.8) * 0.12;
+      hearthLight.intensity = 2.05 + fireWave;
+      hearthLight.position.x = Math.sin(elapsed * 9.2) * 0.018;
+      hearthLight.position.y = floorTop + 0.38 + Math.cos(elapsed * 11.6) * 0.014;
+      hearthFloorGlow.material.opacity = 0.72 + fireWave * 0.22;
       flameOuter.scale.set(0.92 + Math.sin(elapsed * 9.5) * 0.10, 0.90 + Math.sin(elapsed * 12.1) * 0.16, 0.92 + Math.cos(elapsed * 8.4) * 0.10);
       flameInner.scale.set(0.90 + Math.cos(elapsed * 11.2) * 0.10, 0.88 + Math.sin(elapsed * 14.3) * 0.18, 0.90 + Math.sin(elapsed * 10.1) * 0.10);
       softBodyManager.stepSurface("cabin_curtain_L", dt, elapsed, true);
@@ -1160,10 +1297,15 @@ export function createCabinInterior(scene, schemeOverride = null) {
         );
         softBodyManager.stepSurface("chair_cushion", dt, elapsed, true);
       }
-      emberMat.emissiveIntensity = 0.85 + Math.sin(elapsed * 6.2) * 0.18 + Math.cos(elapsed * 11.4) * 0.08;
-      beam.material.opacity = 0.10 + Math.sin(elapsed * 0.6) * 0.022;
+      emberMat.emissiveIntensity = 0.92 + Math.sin(elapsed * 6.2) * 0.20 + Math.cos(elapsed * 11.4) * 0.10;
+      sunShaftMat.opacity = 0.28 + Math.sin(elapsed * 0.55) * 0.032;
+      floorSunPatch.material.opacity = 0.68 + Math.sin(elapsed * 0.55) * 0.06;
       const arr = moteGeo.attributes.position;
-      for (let i = 0; i < moteCount; i++) arr.setY(i, 0.42 + ((elapsed * 0.08 + i * 0.17) % 1.2));
+      for (let i = 0; i < moteCount; i++) {
+        arr.setX(i, moteBaseX[i] + Math.sin(elapsed * 0.45 + i * 1.3) * 0.045);
+        arr.setY(i, 0.36 + ((elapsed * 0.055 + i * 0.17) % 1.25));
+        arr.setZ(i, moteBaseZ[i] + Math.cos(elapsed * 0.38 + i * 0.9) * 0.035);
+      }
       arr.needsUpdate = true;
     },
   };

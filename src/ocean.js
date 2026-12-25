@@ -270,9 +270,9 @@ export function createCoastalOcean(sunDir) {
         // Optical absorption: turquoise shallows -> teal -> cerulean
         vec3 absorb = vec3(0.42, 0.16, 0.10);
         vec3 transmit = exp(-absorb * waterDepth * 1.15);
-        vec3 shallowCol = vec3(0.22, 0.72, 0.66);
-        vec3 midCol = vec3(0.07, 0.42, 0.52);
-        vec3 deepCol = vec3(0.03, 0.18, 0.38);
+        vec3 shallowCol = vec3(0.18, 0.75, 0.69);
+        vec3 midCol = vec3(0.06, 0.43, 0.55);
+        vec3 deepCol = vec3(0.024, 0.16, 0.36);
         vec3 body = mix(shallowCol, midCol, smoothstep(0.35, 2.4, waterDepth));
         body = mix(body, deepCol, smoothstep(2.2, 7.5, waterDepth));
 
@@ -300,9 +300,9 @@ export function createCoastalOcean(sunDir) {
         float sparkleNoise = fbm(p * 3.4 + vec2(t * 0.35, -t * 0.28));
         float sparkle = spec * smoothstep(0.42, 0.78, sparkleNoise + spec * 0.4);
         float crest = smoothstep(0.02, 0.10, vWorldPos.y);
-        col += vec3(1.0, 0.96, 0.86) * sparkle * (1.4 + crest * 1.8);
+        col += vec3(1.0, 0.95, 0.84) * sparkle * (1.05 + crest * 1.35);
         // Broader sun glitter lane
-        float glitter = pow(max(dot(N, H), 0.0), 48.0) * 0.18;
+        float glitter = pow(max(dot(N, H), 0.0), 54.0) * 0.14;
         col += vec3(1.0, 0.94, 0.80) * glitter * (0.35 + 0.65 * sparkleNoise);
 
         // Shoreline surf / foam following the actual island + pier contour
@@ -321,8 +321,8 @@ export function createCoastalOcean(sunDir) {
         float piling = (1.0 - smoothstep(0.0, 0.42, abs(sdf))) * step(groundH, 0.55) * step(0.02, groundH);
         foam = max(foam, piling * smoothstep(0.35, 0.75, foamNoise) * 0.55);
 
-        vec3 foamCol = mix(vec3(0.86, 0.93, 0.92), vec3(0.97, 0.98, 0.95), foamNoise2);
-        col = mix(col, foamCol, foam);
+        vec3 foamCol = mix(vec3(0.82, 0.92, 0.91), vec3(0.95, 0.97, 0.93), foamNoise2);
+        col = mix(col, foamCol, foam * 0.86);
 
         // Transparency: crystal shallows, richer opacity in deep water, foam more opaque
         float alpha = mix(0.42, 0.90, smoothstep(0.12, 3.4, waterDepth));

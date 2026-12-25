@@ -128,7 +128,27 @@ export class GameAudio {
     this.hearthGain.connect(this.ctx.destination);
     hearthSrc.start();
 
-    this.ambient = { oceanSrc, fireSrc, hearthSrc };
+    // Gentle organic ocean wave-swell LFO (0.11 Hz) modulating lowpass cutoff so surf breathes naturally
+    const waveLfo = this.ctx.createOscillator();
+    const waveLfoGain = this.ctx.createGain();
+    waveLfo.type = "sine";
+    waveLfo.frequency.value = 0.11;
+    waveLfoGain.gain.value = 95;
+    waveLfo.connect(waveLfoGain);
+    waveLfoGain.connect(oceanFilter.frequency);
+    waveLfo.start();
+
+    // Subtle hearth warmth modulation (0.42 Hz) so indoor fireplace feels alive without mechanical looping
+    const hearthLfo = this.ctx.createOscillator();
+    const hearthLfoGain = this.ctx.createGain();
+    hearthLfo.type = "sine";
+    hearthLfo.frequency.value = 0.42;
+    hearthLfoGain.gain.value = 65;
+    hearthLfo.connect(hearthLfoGain);
+    hearthLfoGain.connect(hearthFilter.frequency);
+    hearthLfo.start();
+
+    this.ambient = { oceanSrc, fireSrc, hearthSrc, waveLfo, hearthLfo };
     this._applyAmbientGains();
   }
 
@@ -228,9 +248,10 @@ export class GameAudio {
     if (!this.ctx) return;
 
     const now = this.ctx.currentTime;
-    const speedScale = 0.65 + 0.35 * Math.min(2.0, impactSpeed);
+    const speedScale = (0.65 + 0.35 * Math.min(2.0, impactSpeed)) * (0.90 + Math.random() * 0.20);
     const src = this.ctx.createBufferSource();
     src.buffer = this._noiseBuffer(0.14);
+    src.playbackRate.value = 0.92 + Math.random() * 0.16;
 
     const filter = this.ctx.createBiquadFilter();
     const gain = this.ctx.createGain();
@@ -439,6 +460,21 @@ export class GameAudio {
     gain.connect(this.ctx.destination);
     osc.start(now);
     osc.stop(now + dur + 0.02);
+    // Subtle crisp water-droplet harmonic plink on skips (non-final)
+    if (!isFinalSink) {
+      const over = this.ctx.createOscillator();
+      const oGain = this.ctx.createGain();
+      over.type = "sine";
+      over.frequency.setValueAtTime(peakFreq * (1.85 + Math.random() * 0.18), now + 0.008);
+      over.frequency.exponentialRampToValueAtTime(peakFreq * 2.4, now + 0.055);
+      oGain.gain.setValueAtTime(0.0001, now + 0.008);
+      oGain.gain.linearRampToValueAtTime(vol * 0.28, now + 0.016);
+      oGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.068);
+      over.connect(oGain);
+      oGain.connect(this.ctx.destination);
+      over.start(now + 0.008);
+      over.stop(now + 0.075);
+    }
   }
 
   playRingHit() {

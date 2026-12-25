@@ -101,7 +101,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.04;
+renderer.toneMappingExposure = 1.00;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 rootEl.appendChild(renderer.domElement);
@@ -842,10 +842,14 @@ async function initAssets() {
         scene.background = new THREE.Color(inside ? 0xe8c89a : 0xccecf0);
         scene.fog = inside ? new THREE.FogExp2(0xe8c89a, 0.002) : new THREE.FogExp2(0xdcf1ef, 0.0044);
         // DEF-016: the outdoor sun/hemi/ambient otherwise flood the cabin at y=48 with unshadowed fill,
-        // flattening contrast. Dim only those outdoor fills indoors; restore them outdoors.
-        sunLight.intensity = inside ? 0.35 : 2.05;
-        hemiLight.intensity = inside ? 0.35 : 1.22;
-        ambientLight.intensity = inside ? 0.18 : 0.54;
+        // flattening contrast. Dim outdoor fills indoors and balance ACESFilmic exposure for warm depth.
+        sunLight.intensity = inside ? 0.18 : 2.02;
+        hemiLight.intensity = inside ? 0.22 : 1.18;
+        ambientLight.intensity = inside ? 0.10 : 0.50;
+        renderer.toneMappingExposure = inside ? 1.06 : 1.00;
+        if (typeof inkUniforms !== "undefined" && inkUniforms.uExposure) {
+          inkUniforms.uExposure.value = renderer.toneMappingExposure;
+        }
       },
       onStartSkipping() {
         setCameraPreset("aim");

@@ -316,7 +316,15 @@
         "src/main.js"
       ],
       "testResult": "open — visual audit confirmed",
-      "status": "open"
+      "status": "verified",
+      "fixedAt": "2026-12-26",
+      "resolution": "Replaced flat rectangular window beam card and square GL_POINTS motes in src/cabinInterior.js with 3 layered feathered volumetric sun-shaft planes, warm floor sunlit patch, soft circular radial-gradient golden dust motes, shadow-casting window DirectionalLight (1024x1024 PCF), shadow-casting multi-harmonic flickering hearth PointLight (512x512) + hearth floor glow pool, and unified ACESFilmic exposure balance (1.00 outdoor / 1.06 indoor) in src/main.js.",
+      "evidence": [
+        "/workspace/stage13_acceptance/01_cabin_interior_lighting.png",
+        "/workspace/stage13_acceptance/02_bed_xpbd_closeup.png",
+        "/workspace/stage13_acceptance/stage13_report.json",
+        "scripts/verify_stage13.py"
+      ]
     },
     {
       "id": "DEF-017",
