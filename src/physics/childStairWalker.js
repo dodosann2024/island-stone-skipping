@@ -52,7 +52,10 @@ function smoothstep(t) {
   return x * x * (3 - 2 * x);
 }
 
-export function createChildStairWalker() {
+export function createChildStairWalker(opts = {}) {
+  let onFootStrike = opts.onFootStrike || null;
+  let lastTouchdownStep = -1;
+  let stairFootStrikes = 0;
   let active = false;
   let direction = "none"; // "ascending" | "descending" | "none"
   let currentStep = -1;
@@ -118,6 +121,20 @@ export function createChildStairWalker() {
     }
 
     const info = sampleStepInfo(boyPos.z);
+    if (lastTouchdownStep !== -1 && info.stepIdx !== lastTouchdownStep) {
+      stairFootStrikes += 1;
+      const side = (info.stepIdx % 2 === 0) ? "L" : "R";
+      onFootStrike?.({
+        side,
+        surfaceMaterial: "stone_step",
+        impactSpeed: Math.max(0.55, speedMps || 0.8),
+        worldPos: boyPos.clone(),
+        stepIndex: info.stepIdx,
+        phase: "stair_tread_touchdown",
+        source: "childStairWalker",
+      });
+    }
+    lastTouchdownStep = info.stepIdx;
     currentStep = info.stepIdx;
     stepProgress = info.frac;
     landingBlend = info.blend;
@@ -362,6 +379,7 @@ export function createChildStairWalker() {
       direction,
       cadenceMode,
       stepCount: STEP_COUNT,
+      stairFootStrikes,
       currentStep,
       stepProgress: +stepProgress.toFixed(3),
       landingBlend: +landingBlend.toFixed(3),

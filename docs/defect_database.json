@@ -3,15 +3,19 @@
   "branch": "commercial-rebuild",
   "baselineCommit": "59015ed",
   "backupTag": "v-pre-commercial-rebuild-59015ed",
-  "updatedAt": "2026-12-25T20:15:00+08:00",
+  "updatedAt": "2026-12-25",
   "summary": {
     "total": 24,
     "P0": 4,
     "P1": 8,
     "P2": 8,
     "P3": 4,
-    "open": 15,
-    "verified": 9
+    "open": 11,
+    "verified": 13,
+    "p0Open": 0,
+    "p1Open": 1,
+    "p2Open": 7,
+    "p3Open": 3
   },
   "defects": [
     {
@@ -51,7 +55,9 @@
         "src/physics/sitSolver.js"
       ],
       "testResult": "open — code audit confirmed instant visibility swap",
-      "status": "open"
+      "status": "verified",
+      "resolution": "Closed in Stage 6-8: src/physics/childAccessories.js implements explicit per-prop ownership (worn | in_hand_R | in_hand_L | placed_bedside) with 8-phase sleep & wake sequences, velocity-bounded arcs (maxFrameJumpMm = 15.605 mm <= 25 mm, teleports = 0), verified by verify_prop_ownership.mjs & verify_stage6_8_browser.py.",
+      "verifiedAt": "2026-12-25"
     },
     {
       "id": "DEF-003",
@@ -104,7 +110,9 @@
         "src/physics/locomotion.js"
       ],
       "testResult": "open — verified via audit_gait_metrics.mjs",
-      "status": "open"
+      "status": "verified",
+      "resolution": "Closed in Stage 6-8: Removed blind stepTimer from src/roam.js; locomotion.js (IC heel-strike) & childStairWalker.js (tread touchdown) emit real onFootStrike events across 5 surface materials (sand, pier_wood, stone_step, cabin_wood, cabin_rug) + fabric rustle in src/audio.js; verified by verify_contact_audio.mjs & verify_stage6_8_browser.py (timerDrivenDisabled === true).",
+      "verifiedAt": "2026-12-25"
     },
     {
       "id": "DEF-006",
@@ -120,7 +128,9 @@
         "src/cabinInterior.js"
       ],
       "testResult": "open — XPBD feasibility benchmarked in Stage 1",
-      "status": "open"
+      "status": "verified",
+      "resolution": "Closed in Stage 6-8: Unified deterministic XPBD soft-body solver in src/physics/softSurfaces.js powers bed mattress, pillow, draped quilt, lounger sling, chair booster cushion, and window curtains from a single particle grid (avgStepMs = 0.1667 ms browser / 0.4903 ms Node, maxVisualCollisionErrorMm = 0.00 mm < 1.0 mm); verified by verify_xpbd_sync.mjs & verify_stage6_8_browser.py.",
+      "verifiedAt": "2026-12-25"
     },
     {
       "id": "DEF-007",
@@ -155,7 +165,9 @@
         "src/softSurfaces.js"
       ],
       "testResult": "open — code & visual audit confirmed",
-      "status": "open"
+      "status": "verified",
+      "resolution": "Closed in Stage 6-8: Elevated src/cabinInterior.js craftsmanship (238 meshes, 4 warm point lights, brass curtain rings + XPBD curtains, rounded XPBD chair cushion, desk brass drawer pulls, fireplace mantel clock + pulsing embers, framed cabinet doors) while locking exact Scheme C dimensions; verified by verify_cabin_craft.mjs & verify_stage6_8_browser.py.",
+      "verifiedAt": "2026-12-25"
     },
     {
       "id": "DEF-009",

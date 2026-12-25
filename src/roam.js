@@ -11,6 +11,7 @@ import { createSitStateMachine } from "./physics/sitStateMachine.js";
 import { createBonePipeline } from "./physics/bonePipeline.js";
 import { buildUnifiedFurnitureDescriptor } from "./physics/furnitureInterface.js";
 import { createChildAccessories } from "./physics/childAccessories.js";
+import { getSoftBodyDiagnostics, sampleSoftSurfaceHeight } from "./physics/softSurfaces.js";
 import { createChildStairWalker } from "./physics/childStairWalker.js";
 import { createLocomotionController } from "./physics/locomotion.js";
 import { createCameraController } from "./physics/cameraController.js";
@@ -73,7 +74,6 @@ export function createRoamSystem(ctx) {
   let lookout = false;
   let beaconOn = true;
   let yaw = 0;
-  let stepTimer = 0;
   let lastSurface = "sand";
   let followCam = true;
   let camYawOffset = 0;
@@ -94,7 +94,7 @@ export function createRoamSystem(ctx) {
   const sitSolver = createSitSolver({ scene, getBoy, getBones });
   const bonePipeline = createBonePipeline();
   const childAccessories = createChildAccessories({ scene, getBoy, getBones });
-  const stairWalker = createChildStairWalker();
+  const stairWalker = createChildStairWalker({ onFootStrike: (ev) => audio.onFootStrike(ev) });
   const cameraController = createCameraController({
     camera,
     controls,
@@ -271,10 +271,14 @@ export function createRoamSystem(ctx) {
         return boyPos;
       },
       bonePipeline,
-      onFootstep: (_side, pos) => {
-        lastSurface = insideCabin ? "wood" : walkMap.surfaceKind(pos.x, pos.z, pos.y);
-        audio.playFootstep(lastSurface);
-        if (!insideCabin && pos.y < 0.08 && pos.y > -0.14) audio.playWading();
+      getSurfaceMaterial: (x, z, y) => {
+        if (insideCabin) return cabinInterior?.isOnRug?.(x, z) ? "cabin_rug" : "cabin_wood";
+        return walkMap.surfaceKind(x, z, y);
+      },
+      onFootStrike: (ev) => {
+        lastSurface = ev.surfaceMaterial;
+        audio.onFootStrike(ev);
+        if (!insideCabin && ev.worldPos.y < 0.08 && ev.worldPos.y > -0.14) audio.playWading();
       },
     });
     locomotion.syncFromExternal(boyPos, yaw);
@@ -885,7 +889,8 @@ export function createRoamSystem(ctx) {
     contactShadow.hide();
     loungeDeformer?.setLoad(false);
     loungeDeformer?.setBody(null);
-    childAccessories.setSleepAccessoriesRemoved(false);
+    cabinInterior?.setChairLoad?.(false);
+    childAccessories.setSleepAccessoriesRemoved(false, null, { immediate: true });
     cabinInterior.setBedLoad?.(false);
     cabinInterior.setBedBody?.(null);
     const boyStand = getBoy();
@@ -1111,6 +1116,8 @@ export function createRoamSystem(ctx) {
     yaw = targetYaw;
     boy.rotation.x = 0;
     loungeDeformer?.setLoad(pose === "lounge");
+    if (pose === "lounge" || pose === "lie") audio.playFabricRustle(0.75);
+    cabinInterior?.setChairLoad?.(insideCabin && restKind === "chair");
     cabinInterior.setBedLoad?.(pose === "lie");
     audio.playUiChime();
     ctx.onPoseChange && ctx.onPoseChange(pose, f);
@@ -1282,17 +1289,39 @@ export function createRoamSystem(ctx) {
       restBlend = Math.max(0, restBlend - step);
     }
     loungeDeformer?.update(dt, elapsed);
-    // Sleep hat & shoes removal/restoration (Section 5: never vanish, placed neatly at bedside nightstand & floor)
-    if (insideCabin && pose === "lie" && !exitingPose && restBlend >= 0.42) {
-      childAccessories.setSleepAccessoriesRemoved(true, {
-        hatPos: cabinInterior.spots.bedsideHat,
-        hatYaw: 0.35,
-        shoeLPos: cabinInterior.spots.bedsideShoeL,
-        shoeRPos: cabinInterior.spots.bedsideShoeR,
-        shoeYaw: Math.PI * 0.5,
-      });
-    } else if (!insideCabin || (pose !== "lie" && restKind !== "lie") || (exitingPose && restKind === "lie" && restBlend < 0.42)) {
-      childAccessories.setSleepAccessoriesRemoved(false);
+    // Hand-owned sleep hat & shoes removal/placement/wake sequence (DEF-002 closed: zero teleport!)
+    const bedsideSpots = {
+      hatPos: cabinInterior.spots.bedsideHat,
+      hatYaw: 0.35,
+      shoeLPos: cabinInterior.spots.bedsideShoeL,
+      shoeRPos: cabinInterior.spots.bedsideShoeR,
+      shoeYaw: Math.PI * 0.5,
+    };
+    if (insideCabin && pose === "lie" && !exitingPose && restBlend >= 0.12) {
+      childAccessories.startSleepSequence(bedsideSpots);
+    } else if (insideCabin && exitingPose && restKind === "lie") {
+      childAccessories.startWakeSequence(bedsideSpots);
+    } else if (!insideCabin) {
+      childAccessories.setSleepAccessoriesRemoved(false, null, { immediate: true });
+    }
+    childAccessories.update(dt);
+    if (childAccessories.isSequenceActive()) {
+      childAccessories.applyReachOverlay(getBones());
+    }
+    // Subtle living-character micro-details (breathing, seated gaze drift, dangling ankle sway — rotation-only, 0 stretch)
+    {
+      const b = getBones();
+      if (b?.Spine1 && (pose === "sit" || pose === "warm" || pose === "lounge" || pose === "lie" || pose === "stand")) {
+        b.Spine1.rotation.x += Math.sin(elapsed * 1.75) * 0.012;
+      }
+      if (b?.Head && (pose === "sit" || pose === "warm" || pose === "stand") && !childAccessories.isSequenceActive()) {
+        b.Head.rotation.y += Math.sin(elapsed * 0.48) * 0.045;
+        b.Head.rotation.x += Math.sin(elapsed * 0.33) * 0.020;
+      }
+      if ((pose === "sit" || pose === "warm") && (restKind === "bench" || restKind === "chair")) {
+        if (b?.FootL) b.FootL.rotation.x += Math.sin(elapsed * 1.45) * 0.042;
+        if (b?.FootR) b.FootR.rotation.x += Math.sin(elapsed * 1.45 + 1.1) * 0.042;
+      }
     }
     if (exitingPose && !sitStateMachine?.isActive() && restBlend <= 0.02) finishStand();
 
@@ -1593,6 +1622,31 @@ export function createRoamSystem(ctx) {
       return sitSolver.computeSkinnedMeshPenetration(d);
     },
     getAccessoryState: () => childAccessories.getState(),
+    getAccessoryDiagnostics: () => childAccessories.getAccessoryDiagnostics(),
+    resetAccessoryDiagnostics: () => childAccessories.resetDiagnostics(),
+    startBedSleepAccessorySequence: () => childAccessories.startSleepSequence({
+      hatPos: cabinInterior.spots.bedsideHat,
+      hatYaw: 0.35,
+      shoeLPos: cabinInterior.spots.bedsideShoeL,
+      shoeRPos: cabinInterior.spots.bedsideShoeR,
+      shoeYaw: Math.PI * 0.5,
+    }),
+    startBedWakeAccessorySequence: () => childAccessories.startWakeSequence({
+      hatPos: cabinInterior.spots.bedsideHat,
+      hatYaw: 0.35,
+      shoeLPos: cabinInterior.spots.bedsideShoeL,
+      shoeRPos: cabinInterior.spots.bedsideShoeR,
+      shoeYaw: Math.PI * 0.5,
+    }),
+    stepAccessorySequence: (stepDt = 1 / 60) => {
+      childAccessories.update(stepDt);
+      return childAccessories.getAccessoryDiagnostics();
+    },
+    getSoftBodyDiagnostics: () => getSoftBodyDiagnostics(),
+    sampleSoftSurfaceHeight: (id, x, z) => sampleSoftSurfaceHeight(id, x, z),
+    getAudioDiagnostics: () => audio.getAudioDiagnostics(),
+    resetAudioDiagnostics: () => audio.resetAudioDiagnostics(),
+    getCabinCraftStats: () => cabinInterior?.getCraftStats?.() || null,
     getStairDiagnostics: () => stairWalker.getDiagnostics(),
     getLocomotionDiagnostics: () => ensureLocomotion().getDiagnostics(),
     getCameraDiagnostics: () => cameraController.getCameraDiagnostics(),

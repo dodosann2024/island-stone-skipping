@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import { ERGONOMIC_STANDARDS, CABIN_LAYOUT } from "./worldScaleConfig.js";
+import { softBodyManager, sampleSoftSurfaceHeight, getSoftBodyDiagnostics } from "./physics/softSurfaces.js";
+export { softBodyManager, sampleSoftSurfaceHeight, getSoftBodyDiagnostics };
 
 const tmpV = new THREE.Vector3();
 const tmpW = new THREE.Vector3();
@@ -471,6 +473,22 @@ export function createLoungeSling(loungeRoot) {
     probe.name = "lounge_canvas_probe";
     loungeRoot.add(probe);
     const probePos = probe.geometry.attributes.position;
+    const slingXpbd = softBodyManager.register("lounge_sling", {
+      mode: "heightfield",
+      nx: 10,
+      nz: 18,
+      width: slingW,
+      depth: 1.55,
+      restTopY: 0.0,
+      maxDepression: 0.055,
+      structuralCompliance: 0.0007,
+      bendingCompliance: 0.003,
+      anchorCompliance: 0.0025,
+      pinEdges: true,
+      iterations: 3,
+      mesh,
+      topThreshold: -10,
+    });
 
     let target = 0;
     let load = 0;
@@ -783,11 +801,11 @@ function restoreRest(mesh) {
 export function createBedSoftBodies() {
   const B = ERGONOMIC_STANDARDS.bed;
   const floorTop = CABIN_LAYOUT.floorTopY; // 0.06 m
-  const mattressTopY = floorTop + B.mattressTopHeightM; // 0.06 + 0.28 = 0.34 m
-  const mattressCenterY = mattressTopY - B.mattressThicknessM * 0.5; // 0.28 m
+  const mattressTopY = floorTop + B.mattressTopHeightM; // 0.06 + 0.45 = 0.51 m (Scheme C)
+  const mattressCenterY = mattressTopY - B.mattressThicknessM * 0.5;
 
   const mattress = new THREE.Mesh(
-    makeRoundedSoftBox(B.mattressWidthM, B.mattressThicknessM, B.mattressLengthM, 0.036, 28, 6, 40),
+    makeRoundedSoftBox(B.mattressWidthM, B.mattressThicknessM, B.mattressLengthM, 0.036, 16, 4, 22),
     new THREE.MeshStandardMaterial({ map: linenTexture(), color: 0xf6efe2, roughness: 0.94, vertexColors: true })
   );
   mattress.name = "bed_mattress";
@@ -797,7 +815,7 @@ export function createBedSoftBodies() {
   mattress.userData.skipSupport = true;
 
   const quilt = new THREE.Mesh(
-    makePuffyQuilt(B.quiltWidthM, B.quiltLengthM, 0.048, 36, 48),
+    makePuffyQuilt(B.quiltWidthM, B.quiltLengthM, 0.048, 18, 24),
     new THREE.MeshStandardMaterial({
       map: quiltPatchTexture(),
       roughness: 0.92,
@@ -812,7 +830,7 @@ export function createBedSoftBodies() {
   quilt.userData.skipSupport = true;
 
   const pillow = new THREE.Mesh(
-    makePlumpPillow(B.pillowWidthM, B.pillowHeightM, B.pillowDepthM, 32),
+    makePlumpPillow(B.pillowWidthM, B.pillowHeightM, B.pillowDepthM, 18),
     new THREE.MeshStandardMaterial({ map: linenTexture(), color: 0xfff8ee, roughness: 0.93, vertexColors: true })
   );
   pillow.name = "bed_pillow";
@@ -825,9 +843,9 @@ export function createBedSoftBodies() {
   copyRest(quilt);
   copyRest(pillow);
 
-  function makeProbe(src, name) {
-    const probe = src.clone();
-    probe.geometry = src.geometry.clone();
+  function makeProbe(srcMesh, name) {
+    const probe = srcMesh.clone();
+    probe.geometry = srcMesh.geometry.clone();
     probe.material = new THREE.MeshBasicMaterial({ visible: false });
     probe.name = name;
     probe.userData.skipSupport = false;
@@ -838,6 +856,56 @@ export function createBedSoftBodies() {
   const mattressProbe = makeProbe(mattress, "bed_mattress_probe");
   const quiltProbe = makeProbe(quilt, "bed_quilt_probe");
   const pillowProbe = makeProbe(pillow, "bed_pillow_probe");
+
+  // Register unified XPBD grids (shared state for visual mesh + sampleSoftSurfaceHeight collision)
+  const mattressGrid = softBodyManager.register("bed_mattress", {
+    mode: "heightfield",
+    nx: 12,
+    nz: 20,
+    width: B.mattressWidthM,
+    depth: B.mattressLengthM,
+    restTopY: B.mattressThicknessM * 0.5,
+    maxDepression: 0.052,
+    structuralCompliance: 0.0009,
+    bendingCompliance: 0.0038,
+    anchorCompliance: 0.0020,
+    iterations: 3,
+    mesh: mattress,
+    topThreshold: B.mattressThicknessM * 0.5 - 0.018,
+  });
+
+  const pillowGrid = softBodyManager.register("bed_pillow", {
+    mode: "heightfield",
+    nx: 10,
+    nz: 8,
+    width: B.pillowWidthM,
+    depth: B.pillowDepthM,
+    restTopY: B.pillowHeightM * 0.5,
+    maxDepression: 0.048,
+    structuralCompliance: 0.0012,
+    bendingCompliance: 0.0045,
+    anchorCompliance: 0.0018,
+    iterations: 3,
+    mesh: pillow,
+    topThreshold: 0.01,
+  });
+
+  const quiltGrid = softBodyManager.register("bed_quilt", {
+    mode: "drape",
+    nx: 14,
+    nz: 18,
+    width: B.quiltWidthM,
+    depth: B.quiltLengthM,
+    restTopY: 0.024,
+    maxDepression: 0.035,
+    maxLift: 0.13,
+    structuralCompliance: 0.0006,
+    bendingCompliance: 0.0028,
+    anchorCompliance: 0.0024,
+    iterations: 3,
+    mesh: quilt,
+    topThreshold: -0.01,
+  });
 
   let load = 0;
   let target = 0;
@@ -850,72 +918,98 @@ export function createBedSoftBodies() {
     calfR: new THREE.Vector3(),
     ready: false,
   };
-  function deformMesh(mesh, bedGroup, kind, amount, elapsed) {
-    restoreRest(mesh);
-    const pos = mesh.geometry.attributes.position;
-    const rest = mesh.userData.rest;
-    const depth = mesh.userData.depth;
-    mesh.updateMatrixWorld(true);
-    const inv = mesh.matrixWorld.clone().invert();
-    const breath = Math.sin(elapsed * 1.35) * 0.003 * amount;
+  const invMat = new THREE.Matrix4();
+  const localHead = new THREE.Vector3();
+  const localChest = new THREE.Vector3();
+  const localPelvis = new THREE.Vector3();
+  const localCalfL = new THREE.Vector3();
+  const localCalfR = new THREE.Vector3();
 
-    const head = tmpW.copy(body.head).applyMatrix4(inv);
-    const chest = new THREE.Vector3().copy(body.chest).applyMatrix4(inv);
-    const pelvis = new THREE.Vector3().copy(body.pelvis).applyMatrix4(inv);
-    const calfL = new THREE.Vector3().copy(body.calfL).applyMatrix4(inv);
-    const calfR = new THREE.Vector3().copy(body.calfR).applyMatrix4(inv);
+  function syncProbe(srcMesh, probeMesh) {
+    const sPos = srcMesh.geometry.attributes.position.array;
+    const pPos = probeMesh.geometry.attributes.position;
+    pPos.array.set(sPos);
+    pPos.needsUpdate = true;
+  }
 
-    for (let i = 0; i < pos.count; i++) {
-      const ix = i * 3;
-      let x = rest[ix];
-      let y = rest[ix + 1];
-      let z = rest[ix + 2];
-      let d = 0;
-      if (amount > 0.001 && body.ready) {
-        if (kind === "pillow") {
-          const hx = body.ready ? head.x : 0;
-          const hz = body.ready ? head.z : 0;
-          const bowl = gauss(x - hx, z - hz, 0.17, 0.15);
-          const ring = gauss(x - hx, z - hz, 0.3, 0.24) * (1 - bowl);
-          const top = y > 0.01 ? 1 : 0.25;
-          d = amount * 0.046 * bowl * top;
-          y -= d;
-          y += amount * 0.026 * ring * top;
-          const outward = ring * amount * 0.022;
-          x += Math.sign(x - head.x || 1) * outward;
-          z += Math.sign(z - head.z || 1) * outward * 0.7;
-        } else {
-          const hipW = Math.max(
-            gauss(x - pelvis.x, z - pelvis.z, 0.22, 0.26),
-            gauss(x, z - 0.02, 0.2, 0.24)
-          );
-          const chestW = Math.max(
-            gauss(x - chest.x, z - chest.z, 0.22, 0.24),
-            gauss(x, z + 0.28, 0.2, 0.22)
-          );
-          const calfW = Math.max(
-            gauss(x - calfL.x, z - calfL.z, 0.16, 0.2),
-            gauss(x - calfR.x, z - calfR.z, 0.16, 0.2),
-            gauss(x, z - 0.42, 0.18, 0.2)
-          );
-          const top = y > -0.01 ? 1 : 0.2;
-          const hipD = kind === "quilt" ? 0.052 : 0.042;
-          const chestD = kind === "quilt" ? 0.036 : 0.030;
-          const calfD = kind === "quilt" ? 0.024 : 0.020;
-          d = amount * top * (hipD * hipW + chestD * chestW + calfD * calfW + breath * chestW);
-          y -= d;
-          const ridge = amount * top * 0.016 * gauss(x - pelvis.x, z - pelvis.z, 0.34, 0.38) * (1 - hipW);
-          y += ridge;
-        }
+  function updateBedXPBD(elapsed, dt) {
+    const breath = Math.sin(elapsed * 1.35) * 0.004 * load;
+
+    // 1. Pillow XPBD colliders
+    pillow.updateMatrixWorld(true);
+    invMat.copy(pillow.matrixWorld).invert();
+    if (load > 0.001) {
+      if (body.ready) {
+        localHead.copy(body.head).applyMatrix4(invMat);
+      } else {
+        localHead.set(0, 0, 0);
       }
-      pos.array[ix] = x;
-      pos.array[ix + 1] = y;
-      pos.array[ix + 2] = z;
-      depth[i] = d;
+      pillowGrid.setColliders([{ x: localHead.x, y: 0, z: localHead.z, rx: 0.17, rz: 0.15, depth: 0.044 }], load);
+    } else {
+      pillowGrid.setColliders([], 0);
     }
-    pos.needsUpdate = true;
-    mesh.geometry.computeVertexNormals();
-    shadeByDepth(mesh.geometry, rest, depth, kind === "pillow" ? 0.07 : 0.09, 0.76);
+    softBodyManager.stepSurface("bed_pillow", dt, elapsed, true);
+    syncProbe(pillow, pillowProbe);
+
+    // 2. Mattress XPBD colliders
+    mattress.updateMatrixWorld(true);
+    invMat.copy(mattress.matrixWorld).invert();
+    if (load > 0.001) {
+      if (body.ready) {
+        localPelvis.copy(body.pelvis).applyMatrix4(invMat);
+        localChest.copy(body.chest).applyMatrix4(invMat);
+        localCalfL.copy(body.calfL).applyMatrix4(invMat);
+        localCalfR.copy(body.calfR).applyMatrix4(invMat);
+      } else {
+        localPelvis.set(0, 0, 0.02);
+        localChest.set(0, 0, -0.26);
+        localCalfL.set(-0.09, 0, 0.42);
+        localCalfR.set(0.09, 0, 0.42);
+      }
+      mattressGrid.setColliders(
+        [
+          { x: localPelvis.x, y: 0, z: localPelvis.z, rx: 0.22, rz: 0.26, depth: 0.042 },
+          { x: localChest.x, y: 0, z: localChest.z, rx: 0.22, rz: 0.24, depth: 0.030 + breath },
+          { x: localCalfL.x, y: 0, z: localCalfL.z, rx: 0.15, rz: 0.20, depth: 0.018 },
+          { x: localCalfR.x, y: 0, z: localCalfR.z, rx: 0.15, rz: 0.20, depth: 0.018 },
+        ],
+        load * 0.94
+      );
+    } else {
+      mattressGrid.setColliders([], 0);
+    }
+    softBodyManager.stepSurface("bed_mattress", dt, elapsed, true);
+    syncProbe(mattress, mattressProbe);
+
+    // 3. Quilt XPBD drape colliders (drapes softly OVER child torso/legs when lying, relaxes flat when empty)
+    quilt.updateMatrixWorld(true);
+    invMat.copy(quilt.matrixWorld).invert();
+    if (load > 0.001) {
+      if (body.ready) {
+        localPelvis.copy(body.pelvis).applyMatrix4(invMat);
+        localChest.copy(body.chest).applyMatrix4(invMat);
+        localCalfL.copy(body.calfL).applyMatrix4(invMat);
+        localCalfR.copy(body.calfR).applyMatrix4(invMat);
+      } else {
+        localPelvis.set(0, 0, -0.10);
+        localChest.set(0, 0, -0.35);
+        localCalfL.set(-0.09, 0, 0.26);
+        localCalfR.set(0.09, 0, 0.26);
+      }
+      quiltGrid.setColliders(
+        [
+          { x: localPelvis.x, y: 0, z: localPelvis.z, rx: 0.24, rz: 0.28, depth: 0.095 },
+          { x: localChest.x, y: 0, z: localChest.z, rx: 0.24, rz: 0.25, depth: 0.082 + breath * 1.5 },
+          { x: localCalfL.x, y: 0, z: localCalfL.z, rx: 0.16, rz: 0.22, depth: 0.058 },
+          { x: localCalfR.x, y: 0, z: localCalfR.z, rx: 0.16, rz: 0.22, depth: 0.058 },
+        ],
+        load
+      );
+    } else {
+      quiltGrid.setColliders([], 0);
+    }
+    softBodyManager.stepSurface("bed_quilt", dt, elapsed, true);
+    syncProbe(quilt, quiltProbe);
   }
 
   return {
@@ -941,7 +1035,7 @@ export function createBedSoftBodies() {
       body.ready = true;
     },
     getLoad: () => load,
-    update(bedGroup, elapsed, dt) {
+    update(_bedGroup, elapsed, dt) {
       const stiff = target > load ? 22 : 14;
       const damp = 6.4;
       vel += (target - load) * stiff * dt;
@@ -951,9 +1045,7 @@ export function createBedSoftBodies() {
         load = target;
         vel = 0;
       }
-      deformMesh(pillow, bedGroup, "pillow", load, elapsed);
-      deformMesh(quilt, bedGroup, "quilt", load, elapsed);
-      deformMesh(mattress, bedGroup, "mattress", load * 0.92, elapsed);
+      updateBedXPBD(elapsed, dt);
     },
   };
 }

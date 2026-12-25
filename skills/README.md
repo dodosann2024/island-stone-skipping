@@ -19,14 +19,14 @@ Every core skill pairs a structured `SKILL.md` (all 11 required sections) with a
 | 10 | `skills/character-animation/` | Stage 3 | Planned | — |
 | 11 | `skills/motion-retargeting/` | Stage 3 | Planned | — |
 | 12 | `skills/full-body-ik/` | Stage 2–5 | **Implemented & Test-Verified** | `scripts/verify_leg_ik.mjs` |
-| 13 | `skills/object-manipulation/` | Stage 5 | Planned | — |
-| 14 | `skills/soft-body-physics/` | Stage 7 | Planned | — |
+| 13 | `skills/object-manipulation/` | Stage 6–8 | **Implemented & Test-Verified** | `scripts/verify_prop_ownership.mjs` |
+| 14 | `skills/soft-body-physics/` | Stage 6–8 | **Implemented & Test-Verified** | `scripts/verify_xpbd_sync.mjs` |
 | 15 | `skills/blender-modeling/` | Stage 6/8 | Planned (note: Blender CLI not installed on this box) | — |
 | 16 | `skills/environment-design/` | Stage 8 | Planned | — |
-| 17 | `skills/interior-design/` | Stage 6/8 | Planned | — |
+| 17 | `skills/interior-design/` | Stage 6–8 | **Implemented & Test-Verified** | `scripts/verify_cabin_craft.mjs` |
 | 18 | `skills/lighting-rendering/` | Stage 8 | Planned | — |
 | 19 | `skills/camera-control/` | Stage 2–5 | **Implemented & Test-Verified** | `scripts/verify_camera_collision.mjs` |
-| 20 | `skills/spatial-audio/` | Stage 8 | Planned | — |
+| 20 | `skills/spatial-audio/` | Stage 6–8 | **Implemented & Test-Verified** | `scripts/verify_contact_audio.mjs` |
 | 21 | `skills/performance-profiling/` | Stage 9 | Planned | — |
 
 ## Running All Stage 1 Skill Tests
@@ -37,4 +37,9 @@ npm run test:stage1
 ## Running Stage 2–5 Verification Suite
 ```bash
 npm run test:stage2_5
+```
+
+## Running Stage 6–8 Verification Suite (14/21 Skills Implemented & Verified)
+```bash
+npm run test:stage6_8
 ```

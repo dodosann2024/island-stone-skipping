@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { createBedSoftBodies } from "./softSurfaces.js";
+import { createBedSoftBodies, makeRoundedSoftBox } from "./softSurfaces.js";
+import { softBodyManager } from "./physics/softSurfaces.js";
 import { ERGONOMIC_STANDARDS, CABIN_LAYOUT, CABIN_SCHEMES } from "./worldScaleConfig.js";
 
 /**
@@ -533,6 +534,41 @@ export function createCabinInterior(scene, schemeOverride = null) {
   const curtainR = makePleatedCurtain(1);
   curtainR.position.set(winX + winW * 0.46, winCenterY + 0.02, winZ + 0.072);
   group.add(curtainR);
+  curtainL.name = "cabin_curtain_L";
+  curtainR.name = "cabin_curtain_R";
+  // Brass curtain rings threaded onto wooden rod
+  for (const sideSign of [-1, 1]) {
+    const cx = winX + sideSign * winW * 0.46;
+    for (let r = 0; r < 5; r++) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.019, 0.004, 8, 14), brassMat);
+      ring.name = sideSign < 0 ? "cabin_curtain_ring_L" : "cabin_curtain_ring_R";
+      ring.rotation.y = Math.PI * 0.5;
+      ring.position.set(cx - 0.11 + r * 0.055, rodY, winZ + 0.072);
+      group.add(ring);
+    }
+  }
+  softBodyManager.register("cabin_curtain_L", {
+    mode: "curtain",
+    nx: 6,
+    nz: 10,
+    width: 0.28,
+    depth: winH + 0.16,
+    structuralCompliance: 0.0012,
+    bendingCompliance: 0.004,
+    iterations: 2,
+    mesh: curtainL,
+  });
+  softBodyManager.register("cabin_curtain_R", {
+    mode: "curtain",
+    nx: 6,
+    nz: 10,
+    width: 0.28,
+    depth: winH + 0.16,
+    structuralCompliance: 0.0012,
+    bendingCompliance: 0.004,
+    iterations: 2,
+    mesh: curtainR,
+  });
   const beam = new THREE.Mesh(new THREE.PlaneGeometry(0.85, 1.65), new THREE.MeshBasicMaterial({ color: 0xffe4ad, transparent: true, opacity: 0.11, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
   beam.position.set(winX, winCenterY - 0.34, winZ + 0.82);
   beam.rotation.x = -0.58;
@@ -647,6 +683,12 @@ export function createCabinInterior(scene, schemeOverride = null) {
     const apron = new THREE.Mesh(new THREE.BoxGeometry(T.widthM - 0.10, apronH, T.depthM - 0.10), trimMat);
     apron.position.set(L.tableCenter.x, floorTop + T.apronClearanceM + apronH * 0.5, L.tableCenter.z);
     group.add(apron);
+    for (const sx of [-0.26, 0.26]) {
+      const pull = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 8), brassMat);
+      pull.name = "cabin_desk_drawer_pull";
+      pull.position.set(L.tableCenter.x + sx, floorTop + T.apronClearanceM + apronH * 0.5, L.tableCenter.z + T.depthM * 0.5 - 0.028);
+      group.add(pull);
+    }
   }
   const legH = T.topHeightM - tableThick;
   const legOffX = T.widthM * 0.5 - 0.065;
@@ -704,13 +746,33 @@ export function createCabinInterior(scene, schemeOverride = null) {
   const seat = new THREE.Mesh(new THREE.BoxGeometry(CH.seatWidthM, seatThick * 0.68, CH.seatDepthM), vintageChairMat);
   seat.name = "cabin_chair_seat"; seat.position.y = seatTopY - seatThick * 0.34; seat.castShadow = true; seat.receiveShadow = true; chair.add(seat);
   // Subtle woven linen booster cushion (0.06 m) resting on the 0.44 m adult wooden chair seat
+  let chairCushionGrid = null;
+  let chairLoad = 0;
+  let chairLoadTarget = 0;
   if (CH.cushionThicknessM && CH.cushionThicknessM > 0.005) {
-    const cushionMat = new THREE.MeshStandardMaterial({ map: fabricTexture("#c97e53", "#dfb08b"), roughness: 0.92 });
-    const cushion = new THREE.Mesh(new THREE.BoxGeometry(CH.seatWidthM - 0.05, CH.cushionThicknessM, CH.seatDepthM - 0.05), cushionMat);
+    const cW = CH.seatWidthM - 0.05;
+    const cD = CH.seatDepthM - 0.05;
+    const cushionMat = new THREE.MeshStandardMaterial({ map: fabricTexture("#c97e53", "#dfb08b"), roughness: 0.92, vertexColors: true });
+    const cushion = new THREE.Mesh(makeRoundedSoftBox(cW, CH.cushionThicknessM, cD, 0.018, 12, 4, 12), cushionMat);
     cushion.name = "cabin_chair_cushion";
     cushion.position.set(0, seatTopY + CH.cushionThicknessM * 0.5, 0.01);
     cushion.castShadow = true; cushion.receiveShadow = true;
     chair.add(cushion);
+    chairCushionGrid = softBodyManager.register("chair_cushion", {
+      mode: "heightfield",
+      nx: 8,
+      nz: 8,
+      width: cW,
+      depth: cD,
+      restTopY: CH.cushionThicknessM * 0.5,
+      maxDepression: 0.022,
+      structuralCompliance: 0.0009,
+      bendingCompliance: 0.0035,
+      anchorCompliance: 0.0018,
+      iterations: 3,
+      mesh: cushion,
+      topThreshold: CH.cushionThicknessM * 0.5 - 0.012,
+    });
   }
   const seatUnder = new THREE.Mesh(new THREE.BoxGeometry(CH.seatWidthM - 0.024, seatThick * 0.42, CH.seatDepthM - 0.024), vintageDarkMat);
   seatUnder.position.y = seatTopY - seatThick * 0.82; seatUnder.userData.skipSupport = true; chair.add(seatUnder);
@@ -808,6 +870,16 @@ export function createCabinInterior(scene, schemeOverride = null) {
   candleStick.position.set(0.32, floorTop + mantelH + 0.012, 0.05); fpGroup.add(candleStick);
   const candleWax = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.015, 0.08, 10), new THREE.MeshStandardMaterial({ color: 0xf8f0dc, roughness: 0.7 }));
   candleWax.position.set(0.32, floorTop + mantelH + 0.062, 0.05); fpGroup.add(candleWax);
+  const candleFlame = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffd268 }));
+  candleFlame.scale.set(0.7, 1.4, 0.7);
+  candleFlame.position.set(0.32, floorTop + mantelH + 0.112, 0.05); fpGroup.add(candleFlame);
+  const clockBody = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.06), darkWoodMat);
+  clockBody.name = "cabin_mantel_clock";
+  clockBody.position.set(0, floorTop + mantelH + 0.06, 0.04); clockBody.castShadow = true; fpGroup.add(clockBody);
+  const clockFace = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.008, 16), new THREE.MeshStandardMaterial({ color: 0xfaf2de, roughness: 0.5 }));
+  clockFace.rotation.x = Math.PI * 0.5; clockFace.position.set(0, floorTop + mantelH + 0.062, 0.072); fpGroup.add(clockFace);
+  const clockBezel = new THREE.Mesh(new THREE.TorusGeometry(0.043, 0.005, 8, 18), brassMat);
+  clockBezel.position.set(0, floorTop + mantelH + 0.062, 0.075); fpGroup.add(clockBezel);
   const chimH = Math.max(0.4, roomH - mantelH);
   const chimney = new THREE.Mesh(new THREE.BoxGeometry(fpW * 0.74, chimH, fpD * 0.76), new THREE.MeshStandardMaterial({ color: 0xcbb89e, roughness: 0.92 }));
   chimney.position.set(0, floorTop + mantelH + chimH * 0.5, -fpD * 0.12); chimney.castShadow = true; chimney.receiveShadow = true; fpGroup.add(chimney);
@@ -843,6 +915,9 @@ export function createCabinInterior(scene, schemeOverride = null) {
     cDoor.position.set(sx * (doorPanelW * 0.5 + 0.005), floorTop + 0.06 + doorPanelH * 0.5, cabD * 0.5 - 0.012); cDoor.castShadow = true; cabGroup.add(cDoor);
     const cKnob = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 8), brassMat);
     cKnob.position.set(sx * 0.048, floorTop + cabH * 0.30, cabD * 0.5 + 0.014); cabGroup.add(cKnob);
+    const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(doorPanelW - 0.05, doorPanelH - 0.06, 0.008), trimMat);
+    doorFrame.position.set(sx * (doorPanelW * 0.5 + 0.005), floorTop + 0.06 + doorPanelH * 0.5, cabD * 0.5 + 0.001);
+    cabGroup.add(doorFrame);
   }
   const upperShelfY = floorTop + cabH * 0.72;
   const upperShelf = new THREE.Mesh(new THREE.BoxGeometry(cabW - boardT * 2, boardT, cabD - 0.02), warmWoodMat);
@@ -1005,6 +1080,49 @@ export function createCabinInterior(scene, schemeOverride = null) {
   };
 
   let lastBedElapsed = 0;
+  function isOnRug(worldX, worldZ) {
+    const lx = worldX - CABIN_INTERIOR_ORIGIN.x;
+    const lz = worldZ - CABIN_INTERIOR_ORIGIN.z;
+    return (
+      Math.abs(lx - L.rugCenter.x) <= L.rugWidthM * 0.52 &&
+      Math.abs(lz - L.rugCenter.z) <= L.rugDepthM * 0.52
+    );
+  }
+
+  function getCraftStats() {
+    let meshCount = 0;
+    let lightCount = 0;
+    let warmPointLights = 0;
+    group.traverse((o) => {
+      if (o.isMesh) meshCount += 1;
+      if (o.isLight) {
+        lightCount += 1;
+        if (o.isPointLight) warmPointLights += 1;
+      }
+    });
+    return {
+      roomDimensionsM: { width: roomW, depth: roomD, height: roomH },
+      bedDimensionsM: { width: B.frameWidthM, length: B.frameLengthM, mattressTopH: B.mattressTopHeightM },
+      deskDimensionsM: { width: T.widthM, depth: T.depthM, height: T.topHeightM },
+      chairDimensionsM: { seatH: CH.seatHeightM, cushionH: CH.cushionThicknessM || 0 },
+      fireplaceWidthM: C.fireplaceWidthM,
+      cabinetDimensionsM: { width: C.shelfWidthM, depth: C.shelfDepthM, height: C.shelfHeightM },
+      meshCount,
+      lightCount,
+      warmPointLights,
+      features: {
+        layeredFloorPlanks: true,
+        wainscotingAndBaseboard: true,
+        ceilingRafters: true,
+        pleatedCurtainsWithBrassRings: true,
+        fireplaceAnimatedEmbersAndMantelClock: true,
+        deskLampBooksAndSteamMug: true,
+        framedCabinetDoorsWithBrassPulls: true,
+        xpbdSoftSurfaces: ["bed_mattress", "bed_pillow", "bed_quilt", "chair_cushion", "cabin_curtain_L", "cabin_curtain_R"],
+      },
+    };
+  }
+
   return {
     group,
     ceilGroup,
@@ -1014,6 +1132,9 @@ export function createCabinInterior(scene, schemeOverride = null) {
     setBedLoad(on) { bedding.setLoad(on); },
     setBedBody(points) { bedding.setBody(points); },
     getBedLoad: () => bedding.getLoad(),
+    setChairLoad(on) { chairLoadTarget = on ? 1 : 0; },
+    isOnRug,
+    getCraftStats,
     supportRoot: group,
     update(elapsed) {
       const dt = Math.min(0.05, Math.max(0.001, elapsed - lastBedElapsed || 0.016));
@@ -1029,8 +1150,17 @@ export function createCabinInterior(scene, schemeOverride = null) {
       hearthLight.intensity = 1.65 + Math.sin(elapsed * 7.4) * 0.22;
       flameOuter.scale.set(0.92 + Math.sin(elapsed * 9.5) * 0.10, 0.90 + Math.sin(elapsed * 12.1) * 0.16, 0.92 + Math.cos(elapsed * 8.4) * 0.10);
       flameInner.scale.set(0.90 + Math.cos(elapsed * 11.2) * 0.10, 0.88 + Math.sin(elapsed * 14.3) * 0.18, 0.90 + Math.sin(elapsed * 10.1) * 0.10);
-      curtainL.rotation.y = Math.sin(elapsed * 0.8) * 0.06;
-      curtainR.rotation.y = Math.sin(elapsed * 0.8 + 1.2) * 0.06;
+      softBodyManager.stepSurface("cabin_curtain_L", dt, elapsed, true);
+      softBodyManager.stepSurface("cabin_curtain_R", dt, elapsed + 0.9, true);
+      if (chairCushionGrid) {
+        chairLoad += (chairLoadTarget - chairLoad) * Math.min(1, dt * 8);
+        chairCushionGrid.setColliders(
+          chairLoad > 0.01 ? [{ x: 0, y: 0, z: 0.01, rx: 0.14, rz: 0.14, depth: 0.018 }] : [],
+          chairLoad
+        );
+        softBodyManager.stepSurface("chair_cushion", dt, elapsed, true);
+      }
+      emberMat.emissiveIntensity = 0.85 + Math.sin(elapsed * 6.2) * 0.18 + Math.cos(elapsed * 11.4) * 0.08;
       beam.material.opacity = 0.10 + Math.sin(elapsed * 0.6) * 0.022;
       const arr = moteGeo.attributes.position;
       for (let i = 0; i < moteCount; i++) arr.setY(i, 0.42 + ((elapsed * 0.08 + i * 0.17) % 1.2));

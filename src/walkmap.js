@@ -75,8 +75,8 @@ export function buildWalkMap(islandBase, pier, stoneSteps = null) {
   }
 
   function surfaceKind(x, z, y) {
-    if (Math.abs(x) < 1.25 && z > 8.3 && z < 16.15 && y > 0.20) return "wood";
-    if (y > 1.15) return "stone";
+    if (Math.abs(x) < 1.25 && z > 8.3 && z < 16.15 && y > 0.20) return "pier_wood";
+    if (y > 1.15 || (Math.abs(x) < 1.4 && z < 0.8 && z > -4.6)) return "stone_step";
     return "sand";
   }
 

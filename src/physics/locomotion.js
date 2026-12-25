@@ -91,6 +91,8 @@ export function createLocomotionController(ctx) {
     tryMovePos,
     bonePipeline,
     onFootstep,
+    onFootStrike,
+    getSurfaceMaterial,
   } = ctx;
 
   // Deterministic fixed-timestep simulation state
@@ -295,14 +297,32 @@ export function createLocomotionController(ctx) {
       const prevPhase = cyclePhase;
       cyclePhase = wrap01(cyclePhase + dPhase);
 
-      // Fire footstep audio callback on exact Heel-Strike (IC) transitions: L at 0.0, R at 0.5
+      // Fire foot-strike contact event on exact Heel-Strike (IC) transitions: L at 0.0, R at 0.5
       if (prevPhase > 0.85 && cyclePhase < 0.15 && lastSteppedSide !== "L") {
         lastSteppedSide = "L";
         diag.footstepsTriggered += 1;
+        const surfaceMaterial = getSurfaceMaterial ? getSurfaceMaterial(simPos.x, simPos.z, simPos.y) : "sand";
+        onFootStrike?.({
+          side: "L",
+          surfaceMaterial,
+          impactSpeed: Math.max(0.35, simSpeed),
+          worldPos: simPos.clone(),
+          phase: "IC_heel_strike",
+          source: "locomotion",
+        });
         onFootstep?.("L", simPos);
       } else if (prevPhase < 0.5 && cyclePhase >= 0.5 && lastSteppedSide !== "R") {
         lastSteppedSide = "R";
         diag.footstepsTriggered += 1;
+        const surfaceMaterial = getSurfaceMaterial ? getSurfaceMaterial(simPos.x, simPos.z, simPos.y) : "sand";
+        onFootStrike?.({
+          side: "R",
+          surfaceMaterial,
+          impactSpeed: Math.max(0.35, simSpeed),
+          worldPos: simPos.clone(),
+          phase: "IC_heel_strike",
+          source: "locomotion",
+        });
         onFootstep?.("R", simPos);
       }
     }

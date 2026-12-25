@@ -7,6 +7,22 @@ export class GameAudio {
     this.fireGain = null;
     this.oceanGain = null;
     this.hearthGain = null;
+    this.diag = {
+      totalFootStrikes: 0,
+      strikesByMaterial: {
+        sand: 0,
+        pier_wood: 0,
+        stone_step: 0,
+        cabin_wood: 0,
+        cabin_rug: 0,
+      },
+      fabricRustles: 0,
+      lastStrikePhase: null,
+      lastStrikeSource: null,
+      lastStrikeMaterial: null,
+      lastImpactSpeed: 0,
+      timerDrivenDisabled: true,
+    };
     this.ambienceState = { enabled: false, insideCabin: false, fireDist: 99, walking: false };
   }
 
@@ -120,39 +136,162 @@ export class GameAudio {
     this._applyAmbientGains();
   }
 
+  _normalizeMaterial(raw = "sand") {
+    if (raw === "sand" || raw === "pier_wood" || raw === "stone_step" || raw === "cabin_wood" || raw === "cabin_rug") {
+      return raw;
+    }
+    if (raw === "wood") return this.ambienceState.insideCabin ? "cabin_wood" : "pier_wood";
+    if (raw === "stone") return "stone_step";
+    if (raw === "rug") return "cabin_rug";
+    return "sand";
+  }
+
+  /**
+   * Primary contact-driven foot-strike handler (Stage 7/8 — Closes DEF-005).
+   * Called strictly on real biomechanical heel-strike (locomotion) or tread touchdown (stairs).
+   */
+  onFootStrike(event = {}) {
+    const mat = this._normalizeMaterial(event.surfaceMaterial || event.surface || "sand");
+    const impactSpeed = Math.max(0.2, Math.min(3.0, Number(event.impactSpeed ?? 1.0)));
+    this.diag.totalFootStrikes += 1;
+    this.diag.strikesByMaterial[mat] = (this.diag.strikesByMaterial[mat] || 0) + 1;
+    this.diag.lastStrikePhase = event.phase || "IC_heel_strike";
+    this.diag.lastStrikeSource = event.source || "locomotion";
+    this.diag.lastStrikeMaterial = mat;
+    this.diag.lastImpactSpeed = +impactSpeed.toFixed(3);
+    this._synthesizeFootstep(mat, impactSpeed);
+  }
+
   playFootstep(surface = "sand") {
+    this.onFootStrike({
+      surfaceMaterial: surface,
+      impactSpeed: 1.0,
+      phase: "IC_heel_strike",
+      source: "locomotion",
+    });
+  }
+
+  _synthesizeFootstep(mat, impactSpeed = 1.0) {
     if (!this.enabled) return;
     this._ensureContext();
     if (!this.ctx) return;
+
     const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
+    const speedScale = 0.65 + 0.35 * Math.min(2.0, impactSpeed);
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._noiseBuffer(0.14);
+
     const filter = this.ctx.createBiquadFilter();
-    filter.type = "lowpass";
-    if (surface === "wood") {
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(180, now);
-      osc.frequency.exponentialRampToValueAtTime(90, now + 0.08);
-      filter.frequency.value = 900;
-    } else if (surface === "stone") {
-      osc.type = "square";
-      osc.frequency.setValueAtTime(240, now);
-      osc.frequency.exponentialRampToValueAtTime(110, now + 0.07);
-      filter.frequency.value = 1200;
+    const gain = this.ctx.createGain();
+
+    if (mat === "pier_wood") {
+      // Hollow resonant wooden dock plank
+      filter.type = "bandpass";
+      filter.frequency.setValueAtTime(240 + Math.random() * 55, now);
+      filter.Q.value = 2.6;
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.09 * speedScale, now + 0.007);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+      // Resonant plank body tone
+      const body = this.ctx.createOscillator();
+      const bGain = this.ctx.createGain();
+      body.type = "triangle";
+      body.frequency.setValueAtTime(145 + Math.random() * 18, now);
+      body.frequency.exponentialRampToValueAtTime(88, now + 0.08);
+      bGain.gain.setValueAtTime(0.045 * speedScale, now);
+      bGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.085);
+      body.connect(bGain);
+      bGain.connect(this.ctx.destination);
+      body.start(now);
+      body.stop(now + 0.095);
+    } else if (mat === "cabin_wood") {
+      // Warm interior hardwood floorboard tap
+      filter.type = "bandpass";
+      filter.frequency.setValueAtTime(320 + Math.random() * 50, now);
+      filter.Q.value = 2.1;
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.075 * speedScale, now + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.095);
+    } else if (mat === "cabin_rug") {
+      // Soft muffled woven rug thump
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(380 + Math.random() * 60, now);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.055 * speedScale, now + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
+    } else if (mat === "stone_step") {
+      // Crisp stone step click + low impact
+      filter.type = "bandpass";
+      filter.frequency.setValueAtTime(1150 + Math.random() * 240, now);
+      filter.Q.value = 2.2;
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.082 * speedScale, now + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.075);
     } else {
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(140, now);
-      osc.frequency.exponentialRampToValueAtTime(70, now + 0.09);
-      filter.frequency.value = 500;
+      // Granular beach sand crunch
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(860 + Math.random() * 190, now);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.072 * speedScale, now + 0.011);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.125);
     }
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(surface === "sand" ? 0.035 : 0.045, now + 0.008);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.1);
-    osc.connect(filter);
+
+    src.connect(filter);
     filter.connect(gain);
     gain.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.12);
+    src.start(now);
+    src.stop(now + 0.14);
+  }
+
+  playFabricRustle(intensity = 0.7) {
+    this.diag.fabricRustles += 1;
+    if (!this.enabled) return;
+    this._ensureContext();
+    if (!this.ctx) return;
+
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._noiseBuffer(0.32);
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.setValueAtTime(620, now);
+    filter.frequency.linearRampToValueAtTime(420, now + 0.28);
+    filter.Q.value = 0.9;
+    const gain = this.ctx.createGain();
+    const peak = 0.045 * Math.max(0.2, Math.min(1.5, intensity));
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.045);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.30);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.ctx.destination);
+    src.start(now);
+    src.stop(now + 0.32);
+  }
+
+  getAudioDiagnostics() {
+    return {
+      totalFootStrikes: this.diag.totalFootStrikes,
+      strikesByMaterial: { ...this.diag.strikesByMaterial },
+      fabricRustles: this.diag.fabricRustles,
+      lastStrikePhase: this.diag.lastStrikePhase,
+      lastStrikeSource: this.diag.lastStrikeSource,
+      lastStrikeMaterial: this.diag.lastStrikeMaterial,
+      lastImpactSpeed: this.diag.lastImpactSpeed,
+      timerDrivenDisabled: this.diag.timerDrivenDisabled,
+    };
+  }
+
+  resetAudioDiagnostics() {
+    this.diag.totalFootStrikes = 0;
+    for (const k of Object.keys(this.diag.strikesByMaterial)) {
+      this.diag.strikesByMaterial[k] = 0;
+    }
+    this.diag.fabricRustles = 0;
+    this.diag.lastStrikePhase = null;
+    this.diag.lastStrikeSource = null;
+    this.diag.lastStrikeMaterial = null;
+    this.diag.lastImpactSpeed = 0;
   }
 
   playWading() {
