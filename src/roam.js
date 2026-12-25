@@ -1224,8 +1224,9 @@ export function createRoamSystem(ctx) {
       }
       return false;
     }
-    // slope limit
-    if (!insideCabin && Math.abs(y - boyPos.y) > 0.62) return false;
+    // slope limit (on stone stairs, vertical height is owned by stairWalker's smooth step-top envelope)
+    const onStairCorridor = Math.abs(nx) <= 0.78 && nz <= S.stairs.startZ + 0.35 && nz >= S.stairs.endZ - 0.35;
+    if (!insideCabin && !onStairCorridor && Math.abs(y - boyPos.y) > 0.62) return false;
     boyPos.x = nx;
     boyPos.z = nz;
     boyPos.y = THREE.MathUtils.lerp(boyPos.y, y, Math.min(1, dt * 12));

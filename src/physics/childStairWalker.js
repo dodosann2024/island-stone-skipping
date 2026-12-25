@@ -311,12 +311,13 @@ export function createChildStairWalker(opts = {}) {
       // Clearance-first swing arc: lift vertically ABOVE target tread + 48 mm BEFORE advancing z across riser lip
       const riserLipY = Math.max(startY, endY);
       const liftBell = Math.sin(swingU * Math.PI);
+      const liftPlateau = smoothstep(clamp(swingU / 0.24, 0, 1)) * smoothstep(clamp((1 - swingU) / 0.24, 0, 1));
       const clearanceM = 0.048 * amp;
-      const zU = smoothstep(clamp((swingU - 0.14) / 0.72, 0, 1));
+      const zU = smoothstep(clamp((swingU - 0.16) / 0.68, 0, 1));
       const swingZ = THREE.MathUtils.lerp(startZ, endZ, zU);
       const treadUnderSwing = maxTreadYUnderFoot(swingZ, 0.125) + SOLE_TREAD_CLEARANCE_M;
       const baseLinearY = THREE.MathUtils.lerp(startY, endY, smoothstep(swingU));
-      const swingY = Math.max(baseLinearY, treadUnderSwing, riserLipY * liftBell + startY * (1 - liftBell)) + clearanceM * liftBell;
+      const swingY = Math.max(baseLinearY, treadUnderSwing, THREE.MathUtils.lerp(baseLinearY, riserLipY, liftPlateau)) + clearanceM * liftBell;
 
       // Measure actual riser clearance at mid-swing
       const achievedClearanceMm = (swingY - riserLipY) * 1000;
