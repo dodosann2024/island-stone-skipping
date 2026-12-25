@@ -1,15 +1,21 @@
-/**
- * Unified Single Bone Ownership Pipeline (P2 Section 6)
- *
- * Enforces deterministic per-frame bone update order and explicit ownership per stage
- * so NO two systems (AnimationMixer, L1 locomotion, sitSolver, Foot IK, Arm IK, rest pose,
- * contactWorld) ever double-write the same bone in the same frame.
- */
+export const BONE_GROUPS = ["root", "pelvis", "spine", "legs", "arms"];
 
-export const BONE_GROUPS = Object.freeze(["root", "pelvis", "spine", "legs", "arms"]);
+/**
+ * Single-Owner Bone Pipeline (Stage 2-5 Architecture — DEF-010 Closed)
+ *
+ * Enforces that in EVERY animation frame, each bone group has EXACTLY ONE writer:
+ *   - "idle" / "skipping"     -> AnimationMixer owns all bones
+ *   - "walk" / "stairs"       -> L1_locomotion owns root, pelvis, spine, legs, arms (0 conflicts)
+ *   - "sit_approach"          -> L1_locomotion owns root + locomotion bones
+ *   - "sit_turn"              -> L1_locomotion / SitSolver transition
+ *   - "sit_settle" / "seated" / "sit_stand" -> SitSolver owns all bones; AnimationMixer suppressed
+ *   - "legacy_rest"           -> RoamRest owns all bones; AnimationMixer suppressed
+ */
 
 export function createBonePipeline() {
   let activeStage = "idle";
+  let frameWriters = new Map();
+  let lastConflictCount = 0;
   let ownership = {
     root: "L1_locomotion",
     pelvis: "AnimationMixer",
@@ -17,27 +23,32 @@ export function createBonePipeline() {
     legs: "AnimationMixer",
     arms: "AnimationMixer",
   };
-  let frameWriters = new Map(); // group -> owner[] for current frame
-  let lastConflictCount = 0;
 
   function beginFrame(stage) {
-    activeStage = stage;
-    frameWriters.clear();
-    if (stage === "sit_ik" || stage === "seated" || stage === "stand_ik") {
+    activeStage = stage || "idle";
+    frameWriters = new Map();
+
+    if (
+      stage === "sit_settle" ||
+      stage === "seated" ||
+      stage === "sit_stand" ||
+      stage === "sit_climb" ||
+      stage === "sit_descend"
+    ) {
       ownership = {
         root: "SitSolver",
         pelvis: "SitSolver",
         spine: "SitSolver",
-        legs: "SitSolver_2BoneLegIK",
-        arms: "SitSolver_2BoneArmIK",
+        legs: "SitSolver",
+        arms: "SitSolver",
       };
-    } else if (stage === "sit_approach") {
+    } else if (stage === "sit_approach" || stage === "sit_turn") {
       ownership = {
-        root: "SitSM_Approach",
-        pelvis: "WalkProcedural",
-        spine: "WalkProcedural",
-        legs: "WalkProcedural",
-        arms: "WalkProcedural",
+        root: "SitStateMachine",
+        pelvis: "L1_locomotion",
+        spine: "L1_locomotion",
+        legs: "L1_locomotion",
+        arms: "L1_locomotion",
       };
     } else if (stage === "legacy_rest") {
       ownership = {
@@ -47,13 +58,13 @@ export function createBonePipeline() {
         legs: "RoamRest",
         arms: "RoamRest",
       };
-    } else if (stage === "walk") {
+    } else if (stage === "walk" || stage === "stairs") {
       ownership = {
         root: "L1_locomotion",
-        pelvis: "WalkProcedural",
-        spine: "WalkProcedural",
-        legs: "WalkProcedural",
-        arms: "WalkProcedural",
+        pelvis: "L1_locomotion",
+        spine: "L1_locomotion",
+        legs: "L1_locomotion",
+        arms: "L1_locomotion",
       };
     } else {
       ownership = {
@@ -80,11 +91,6 @@ export function createBonePipeline() {
     lastConflictCount = conflicts;
   }
 
-  /**
-   * Returns true ONLY when AnimationMixer is the authorized owner of bones this frame.
-   * When SitSolver or WalkProcedural owns the skeleton, mixer.update(dt) is skipped
-   * so it NEVER double-modifies bones!
-   */
   function shouldMixerRun() {
     return activeStage === "idle" || activeStage === "skipping";
   }

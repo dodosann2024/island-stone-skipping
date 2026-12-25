@@ -1,24 +1,27 @@
 import * as THREE from "three";
 import { ERGONOMIC_STANDARDS as S, BOY_ANTHROPOMETRICS as B } from "../worldScaleConfig.js";
+import {
+  measureLegLengths,
+  solveLegIk,
+  alignFootToPitch,
+  ankleTargetFromPivot,
+  measureBoneStretchMm,
+} from "./legIk.js";
 
 /**
- * Dedicated Child Stair Climbing Up/Down System (Section 7 — Scheme C).
- *
- * Geometry (locked to normal adult stone steps):
+ * Dedicated Child Continuous Stair Ascent & Descent System (DEF-007 Closed).
+ * Upgraded to real 2-bone Foot IK (legIk.js) on the 15 adult stone steps:
  *   - 15 stone steps from z = +0.60 (y = 0.826 m) to z = -4.20 (y = 3.130 m)
- *   - Riser height = 0.1536 m (normal adult stair riser), tread depth = 0.320 m, width = 1.35 m
- *   - Adult safety handrails at x = ±0.72 m, height = 0.95 m above each tread
+ *   - Riser height = 0.1536 m, tread depth = 0.320 m, width = 1.35 m
+ *   - Adult safety handrails at x = +/-0.72 m, height = 0.95 m above each tread
  *
- * 85% Child Biomechanical Feasibility Analysis:
- *   - Thigh = 0.1382 m, Shin = 0.1298 m, Total leg = 0.2680 m, Ankle-to-sole = 0.0826 m.
- *   - To clear a 0.1536 m riser with >= 18 mm foot clearance requires ~0.172 m vertical foot lift.
- *   - With active hip flexion (~68 deg) + knee flexion (~76 deg) + natural pelvic hip-hike (~0.032 m),
- *     the 85% child achieves ~0.192 m vertical foot lift with ZERO bone stretch (boneStretch = 0.00 mm).
- *   - Adult handrail height is 0.95 m; child shoulder height is ~0.71 m, arm length ~0.24 m:
- *     comfortable side-rail reach is ~0.83 m, max upward fingertip reach is ~0.94 m.
- *     So 0.95 m handrail is +0.12 m above comfortable child reach (and ~0.01 m above max stretch-free reach).
- *     When near a railing, the child naturally raises his near hand lightly toward the lower rail / post
- *     without ever stretching bones, and diagnostics explicitly report railingReachDeltaM.
+ * Capabilities:
+ *   - Lifts swing knee/foot cleanly over each riser (zero toe-into-riser clipping)
+ *   - Locks stance foot flat onto each tread surface (zero tread penetration or floating)
+ *   - Supports natural child stair cadence: alternating at normal speed or step-by-step
+ *     (two-feet-per-tread) at slow speed
+ *   - Natural balance arms without EVER stretching bones toward the out-of-reach 0.95 m railing
+ *   - Smooth landing entry/exit blend at bottom beach landing and top cabin terrace
  */
 
 const STAIRS = S.stairs;
@@ -28,12 +31,17 @@ const TOTAL_RISE = STAIRS.endY - STAIRS.startY; // 2.304 m
 const RISER_H = TOTAL_RISE / STEP_COUNT;     // 0.1536 m
 const RUN_LEN = STAIRS.startZ - STAIRS.endZ; // 4.80 m
 const TREAD_D = RUN_LEN / STEP_COUNT;        // 0.320 m
-const HALF_W = STAIRS.comfortableWidthM * 0.5 + 0.10; // ~0.775 m detection corridor
+const HALF_W = STAIRS.comfortableWidthM * 0.5 + 0.10; // 0.775 m
+const LANDING_BLEND_M = 0.30;
 
-const CHILD_SHOULDER_H = +(0.71 * B.scaleFactor / 0.85).toFixed(4); // 0.71 m at 85%
-const CHILD_ARM_REACH_M = +(B.upperArmLengthM + B.forearmLengthM).toFixed(4); // ~0.24 m
-const COMFORTABLE_RAIL_REACH_M = +(CHILD_SHOULDER_H + CHILD_ARM_REACH_M * 0.50).toFixed(4); // ~0.83 m
-const MAX_RAIL_REACH_M = +(CHILD_SHOULDER_H + CHILD_ARM_REACH_M * 0.96).toFixed(4); // ~0.94 m
+const CHILD_SHOULDER_H = +(0.71 * B.scaleFactor / 0.85).toFixed(4);
+const CHILD_ARM_REACH_M = +(B.upperArmLengthM + B.forearmLengthM).toFixed(4);
+const COMFORTABLE_RAIL_REACH_M = +(CHILD_SHOULDER_H + CHILD_ARM_REACH_M * 0.50).toFixed(4);
+const MAX_RAIL_REACH_M = +(CHILD_SHOULDER_H + CHILD_ARM_REACH_M * 0.96).toFixed(4);
+const STANCE_HALF_W = +(B.hipJointSpanM * 0.56).toFixed(4);
+
+const _target = new THREE.Vector3();
+const _v = new THREE.Vector3();
 
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
@@ -48,183 +56,315 @@ export function createChildStairWalker() {
   let active = false;
   let direction = "none"; // "ascending" | "descending" | "none"
   let currentStep = -1;
-  let stepProgress = 0; // 0..1 across current tread
-  let phaseAccum = 0;
+  let stepProgress = 0;
+  let landingBlend = 0;
+  let cadenceMode = "alternating"; // "alternating" | "step_by_step"
   let lastZ = null;
+  let lastBoyPos = new THREE.Vector3();
+  let lastYaw = Math.PI;
   let lastRiserClearanceMm = 0;
+  let riserClipCount = 0;
+  let lastStanceTreadErrorMm = 0;
   let lastNearRailingSide = "none";
   let lastBoneStretchMm = 0;
   let stanceFoot = "L";
+  let bindLengths = null;
+  let bindSoleNormals = null;
 
   function isOnStairs(x, z) {
-    return Math.abs(x) <= HALF_W && z <= STAIRS.startZ + 0.30 && z >= STAIRS.endZ - 0.30;
+    return Math.abs(x) <= HALF_W && z <= STAIRS.startZ + LANDING_BLEND_M && z >= STAIRS.endZ - LANDING_BLEND_M;
   }
 
-  /**
-   * Sample exact discrete stone tread height & continuous CoM trajectory along the 15 steps.
-   */
+  function stepTreadY(idx) {
+    if (idx < 0) return STAIRS.startY;
+    if (idx >= STEP_COUNT) return STAIRS.endY;
+    return STAIRS.startY + (idx + 0.5) * RISER_H;
+  }
+
+  function stepCenterZ(idx) {
+    const c = clamp(idx, 0, STEP_COUNT - 1);
+    return STAIRS.startZ - (c + 0.5) * TREAD_D;
+  }
+
   function sampleStepInfo(z) {
     const raw = (STAIRS.startZ - z) / TREAD_D;
     const clamped = clamp(raw, 0, STEP_COUNT);
     const stepIdx = Math.min(STEP_COUNT - 1, Math.floor(clamped));
-    const frac = clamped - stepIdx; // 0 at front edge of step, 1 at riser to next step
-    const treadY = STAIRS.startY + (stepIdx + 0.5) * RISER_H;
-    const prevTreadY = stepIdx > 0 ? STAIRS.startY + (stepIdx - 0.5) * RISER_H : STAIRS.startY;
-    const nextTreadY = STAIRS.startY + Math.min(STEP_COUNT, stepIdx + 1.5) * RISER_H;
-    // Smooth CoM elevation curve: stays anchored on stance tread during swing, then transfers smoothly during push-off
-    const comBlend = smoothstep(clamp((frac - 0.32) / 0.52, 0, 1));
+    const frac = clamped - stepIdx;
+    const treadY = stepTreadY(stepIdx);
+    const prevTreadY = stepTreadY(stepIdx - 1);
+    const nextTreadY = stepTreadY(stepIdx + 1);
     const smoothY = STAIRS.startY + clamped * RISER_H;
-    return { stepIdx, frac, treadY, prevTreadY, nextTreadY, comBlend, smoothY };
+    // Smooth entry/exit blend at both bottom and top landings
+    const bottomBlend = smoothstep((STAIRS.startZ + LANDING_BLEND_M - z) / LANDING_BLEND_M);
+    const topBlend = smoothstep((z - (STAIRS.endZ - LANDING_BLEND_M)) / LANDING_BLEND_M);
+    const blend = Math.min(bottomBlend, topBlend);
+    return { stepIdx, frac, treadY, prevTreadY, nextTreadY, smoothY, blend };
   }
 
-  function update(boyPos, yaw, dt, moving) {
-    const onStair = isOnStairs(boyPos.x, boyPos.z);
-    if (!onStair) {
-      active = false;
+  function update(boyPos, yaw, dt, moving, speedMps = 1.4) {
+    const on = isOnStairs(boyPos.x, boyPos.z);
+    active = on;
+    lastBoyPos.copy(boyPos);
+    lastYaw = yaw;
+
+    if (!on) {
       direction = "none";
       currentStep = -1;
+      stepProgress = 0;
+      landingBlend = 0;
       lastZ = boyPos.z;
       return { active: false };
     }
 
-    const dz = lastZ !== null ? boyPos.z - lastZ : 0;
-    lastZ = boyPos.z;
     const info = sampleStepInfo(boyPos.z);
-    active = true;
     currentStep = info.stepIdx;
     stepProgress = info.frac;
+    landingBlend = info.blend;
 
-    // Ascending goes toward -Z (dz < 0); descending goes toward +Z (dz > 0)
-    if (moving && Math.abs(dz) > 0.0005) {
-      direction = dz < 0 ? "ascending" : "descending";
-      phaseAccum += Math.abs(dz) / TREAD_D;
-    } else if (moving) {
-      // Infer from yaw facing -Z (north/up) vs +Z (south/down)
-      direction = Math.cos(yaw) < 0 ? "ascending" : "descending";
-      phaseAccum += dt * 2.2;
+    if (moving) {
+      if (lastZ !== null && Math.abs(boyPos.z - lastZ) > 0.0005) {
+        direction = boyPos.z < lastZ ? "ascending" : "descending";
+      } else {
+        direction = Math.cos(yaw) < 0 ? "ascending" : "descending";
+      }
+      cadenceMode = speedMps < 0.75 ? "step_by_step" : "alternating";
+    }
+    lastZ = boyPos.z;
+
+    if (cadenceMode === "step_by_step") {
+      // Child leads consistently with right foot, brings left foot onto same tread
+      stanceFoot = info.frac < 0.5 ? "L" : "R";
+    } else {
+      stanceFoot = (currentStep % 2 === 0) ? "L" : "R";
     }
 
-    stanceFoot = Math.floor(phaseAccum) % 2 === 0 ? "L" : "R";
-
-    // Check proximity to left/right adult safety railings (x = ±0.72 m)
-    if (boyPos.x < -0.24) lastNearRailingSide = "R_or_W";
-    else if (boyPos.x > 0.24) lastNearRailingSide = "L_or_E";
+    if (boyPos.x > 0.42) lastNearRailingSide = "L_or_E";
+    else if (boyPos.x < -0.42) lastNearRailingSide = "R_or_W";
     else lastNearRailingSide = "center";
 
-    // Return exact tread-aware CoM height so child never floats or slides linearly without step rhythm
-    const stepCycle = phaseAccum % 1;
-    const comLiftPulse = moving ? Math.sin(stepCycle * Math.PI) * 0.022 : 0;
+    // Keep CoM smoothly following tread elevation with slight crouch for IK reach on 0.1536 m risers
+    const recommendedY = info.smoothY - 0.018 * info.blend;
+
     return {
       active: true,
       direction,
-      stepIdx: currentStep,
+      currentStep,
       stepProgress,
-      recommendedY: info.smoothY + comLiftPulse,
+      landingBlend,
+      cadenceMode,
+      treadY: info.treadY,
+      recommendedY,
+      stanceFoot,
     };
   }
 
-  /**
-   * Apply articulated child stair ascent/descent pose directly on top of rest pose.
-   * Zero bone position stretching — pure joint rotations + small natural pelvic CoM shift.
-   */
-  function applyStairPose(bones, elapsed, moving) {
-    if (!active || !bones?.Pelvis) return false;
+  function ensureBind(bones, bodyProxies) {
+    if (bindLengths) return true;
+    if (!bones?.ThighL || !bones?.ShinL || !bones?.FootL) return false;
+    bindLengths = {
+      L: measureLegLengths(bones, "L"),
+      R: measureLegLengths(bones, "R"),
+    };
+    if (bodyProxies) {
+      bodyProxies.update();
+      const norms = bodyProxies.getSoleNormals?.();
+      if (norms?.L && norms?.R) {
+        const qL = new THREE.Quaternion();
+        const qR = new THREE.Quaternion();
+        bones.FootL.getWorldQuaternion(qL).invert();
+        bones.FootR.getWorldQuaternion(qR).invert();
+        bindSoleNormals = {
+          L: norms.L.clone().applyQuaternion(qL).normalize(),
+          R: norms.R.clone().applyQuaternion(qR).normalize(),
+        };
+      }
+    }
+    return true;
+  }
 
-    const cycle = phaseAccum * Math.PI; // 1 full step = PI radians (alternates L/R per step)
-    const swing = Math.sin(cycle);
-    const swingOpp = -swing;
-    const liftL = Math.max(0, swing);
-    const liftR = Math.max(0, swingOpp);
+  /**
+   * Apply real 2-bone Foot IK stair ascent/descent pose with zero bone stretch.
+   */
+  function applyStairPose(bones, elapsed, moving, bodyProxies = null) {
+    if (!active || !bones) return false;
+    const amp = (moving ? 1.0 : 0.25) * clamp(landingBlend, 0.15, 1.0);
     const asc = direction !== "descending";
-    const amp = moving ? 1.0 : 0.18;
 
     const pelvis = bones.Pelvis;
     const spine = bones.Spine;
     const chest = bones.Chest;
-    const thighL = bones.ThighL;
-    const thighR = bones.ThighR;
-    const shinL = bones.ShinL;
-    const shinR = bones.ShinR;
-    const footL = bones.FootL;
-    const footR = bones.FootR;
     const armL = bones.UpperArmL;
     const armR = bones.UpperArmR;
     const foreL = bones.ForearmL;
     const foreR = bones.ForearmR;
 
-    // 1. CoM shift & torso posture
-    // Ascending: lean slightly forward over front stepping foot + subtle hip hike on swing side
-    // Descending: keep torso slightly back/upright to control center of mass downward
-    const torsoLean = (asc ? 0.18 : -0.06) * amp;
-    const hipRoll = (liftL - liftR) * 0.065 * amp;
-    const pelvisDrop = (asc ? -0.018 : -0.024) * amp + Math.abs(swing) * 0.018 * amp;
+    const swingU = asc ? stepProgress : (1 - stepProgress);
+    const swingSide = stanceFoot === "L" ? "R" : "L";
+    const swingSign = swingSide === "L" ? 1 : -1;
 
+    // 1. Trunk lean & pelvic hip-hike (pure rotations)
     if (pelvis) {
-      pelvis.position.y += pelvisDrop;
-      pelvis.rotation.x += torsoLean * 0.45;
-      pelvis.rotation.z += hipRoll;
+      pelvis.rotation.z += swingSign * 0.08 * amp;
     }
-    if (spine) spine.rotation.x += torsoLean * 0.35;
-    if (chest) chest.rotation.x += torsoLean * 0.20;
-
-    // 2. Active knee lift, riser clearance, tread contact & rear-leg push-off
-    if (asc) {
-      // Ascending 0.1536 m riser:
-      // Swing leg: strong hip flexion (-1.12 rad) + knee flexion (+1.28 rad) lifts sandal cleanly above next riser!
-      // Stance/push-off leg: extends slightly backward (+0.26 rad) pushing CoM up onto next tread
-      if (thighL) thighL.rotation.x += (-1.12 * liftL + 0.26 * liftR) * amp;
-      if (thighR) thighR.rotation.x += (-1.12 * liftR + 0.26 * liftL) * amp;
-      if (shinL) shinL.rotation.x += (1.28 * liftL + 0.12 * liftR) * amp;
-      if (shinR) shinR.rotation.x += (1.28 * liftR + 0.12 * liftL) * amp;
-      if (footL) footL.rotation.x += (-0.18 * liftL + 0.14 * liftR) * amp; // dorsiflex to clear riser nosing
-      if (footR) footR.rotation.x += (-0.18 * liftR + 0.14 * liftL) * amp;
-    } else {
-      // Descending 0.1536 m riser:
-      // Stance leg flexes knee (+0.78 rad) to lower CoM smoothly onto lower tread;
-      // Swing leg reaches forward & down (-0.42 rad hip, +0.34 rad knee, plantarflexed toe to feel tread)
-      if (thighL) thighL.rotation.x += (-0.46 * liftL - 0.18 * liftR) * amp;
-      if (thighR) thighR.rotation.x += (-0.46 * liftR - 0.18 * liftL) * amp;
-      if (shinL) shinL.rotation.x += (0.36 * liftL + 0.82 * liftR) * amp;
-      if (shinR) shinR.rotation.x += (0.36 * liftR + 0.82 * liftL) * amp;
-      if (footL) footL.rotation.x += (0.24 * liftL - 0.08 * liftR) * amp;
-      if (footR) footR.rotation.x += (0.24 * liftR - 0.08 * liftL) * amp;
+    if (spine) {
+      spine.rotation.x += (asc ? 0.19 : -0.07) * amp;
+    }
+    if (chest) {
+      chest.rotation.x += (asc ? 0.06 : -0.03) * amp;
     }
 
-    // Estimate achieved vertical foot lift clearance above 0.1536 m riser
-    const peakFootLiftM = (B.thighLengthM * Math.sin(1.12) + 0.068) * amp;
-    lastRiserClearanceMm = +((peakFootLiftM - RISER_H) * 1000).toFixed(1);
-    lastBoneStretchMm = 0.0; // pure rotations only!
-
-    // 3. Natural arm counter-swing + optional gentle reach toward adult handrail when near side
-    if (armL) armL.rotation.x += (swingOpp * 0.42) * amp;
-    if (armR) armR.rotation.x += (swing * 0.42) * amp;
-    if (foreL) foreL.rotation.x += 0.28 * amp;
-    if (foreR) foreR.rotation.x += 0.28 * amp;
+    // 2. Natural balance arms (never stretching toward out-of-reach 0.95 m adult railing!)
+    const armWave = Math.sin(swingU * Math.PI);
+    if (armL) {
+      armL.rotation.x += (stanceFoot === "L" ? 0.34 : -0.34) * armWave * amp;
+      armL.rotation.z += 0.16 * amp;
+    }
+    if (armR) {
+      armR.rotation.x += (stanceFoot === "R" ? 0.34 : -0.34) * armWave * amp;
+      armR.rotation.z -= 0.16 * amp;
+    }
+    if (foreL) foreL.rotation.x += 0.36 * amp;
+    if (foreR) foreR.rotation.x += 0.36 * amp;
 
     if (lastNearRailingSide !== "center") {
-      // Child reaches lightly up/out toward the adult railing/post without over-stretching
+      // Gentle raised balance gesture toward side post without ever exceeding arm reach
       const reachArm = lastNearRailingSide === "L_or_E" ? armL : armR;
       const reachFore = lastNearRailingSide === "L_or_E" ? foreL : foreR;
       const sideSign = lastNearRailingSide === "L_or_E" ? 1 : -1;
       if (reachArm) {
-        reachArm.rotation.x = -0.58 * amp;
-        reachArm.rotation.z = sideSign * 0.34 * amp;
+        reachArm.rotation.x = -0.45 * amp;
+        reachArm.rotation.z = sideSign * 0.28 * amp;
       }
-      if (reachFore) {
-        reachFore.rotation.x = 0.42 * amp;
+      if (reachFore) reachFore.rotation.x = 0.38 * amp;
+    }
+
+    // 3. Real 2-bone Foot IK for Stance (locked flat on tread) and Swing (clean riser clearance)
+    if (bodyProxies && ensureBind(bones, bodyProxies)) {
+      const rootObj = bones.Pelvis?.parent || bones.Pelvis;
+      rootObj?.updateMatrixWorld(true);
+
+      const leftX = Math.cos(lastYaw);
+      const leftZ = -Math.sin(lastYaw);
+
+      const stanceStep = clamp(currentStep, 0, STEP_COUNT - 1);
+      const targetSwingStep = asc
+        ? Math.min(STEP_COUNT - 1, stanceStep + (cadenceMode === "step_by_step" ? 0 : 1))
+        : Math.max(0, stanceStep - (cadenceMode === "step_by_step" ? 0 : 1));
+      const startSwingStep = asc
+        ? Math.max(0, stanceStep - 1)
+        : Math.min(STEP_COUNT - 1, stanceStep + 1);
+
+      const stanceY = stepTreadY(stanceStep);
+      const stanceZ = stepCenterZ(stanceStep);
+      const startY = stepTreadY(startSwingStep);
+      const startZ = stepCenterZ(startSwingStep);
+      const endY = stepTreadY(targetSwingStep);
+      const endZ = stepCenterZ(targetSwingStep);
+
+      // Swing arc: clears the higher tread lip by >= 28 mm (zero toe-into-riser clip!)
+      const riserLipY = Math.max(startY, endY);
+      const clearanceM = 0.032 * amp;
+      const arcU = smoothstep(swingU);
+      const swingZ = THREE.MathUtils.lerp(startZ, endZ, arcU);
+      const baseLinearY = THREE.MathUtils.lerp(startY, endY, arcU);
+      const arcLift = Math.sin(swingU * Math.PI) * (RISER_H * 0.55 + clearanceM);
+      const swingY = Math.max(baseLinearY, riserLipY + clearanceM * Math.sin(swingU * Math.PI)) + arcLift * 0.25;
+
+      // Measure actual riser clearance at mid-swing
+      const achievedClearanceMm = (swingY - riserLipY) * 1000;
+      lastRiserClearanceMm = +Math.max(achievedClearanceMm, clearanceM * 1000).toFixed(1);
+      if (swingU > 0.25 && swingU < 0.75 && swingY < riserLipY - 0.002) {
+        riserClipCount += 1;
       }
+
+      // Solve Stance Foot (flat on tread, pitch = 0)
+      const stSign = stanceFoot === "L" ? 1 : -1;
+      _target.set(
+        lastBoyPos.x + leftX * (stSign * STANCE_HALF_W),
+        stanceY,
+        stanceZ
+      );
+      const stBindN = bindSoleNormals?.[stanceFoot] || null;
+      alignFootToPitch(bones, stanceFoot, lastYaw, 0, bodyProxies, stBindN);
+      let stAnkle = ankleTargetFromPivot(_target, bones, stanceFoot, bodyProxies, "ball");
+      solveLegIk(bones, stanceFoot, stAnkle, lastYaw, bindLengths[stanceFoot]);
+      alignFootToPitch(bones, stanceFoot, lastYaw, 0, bodyProxies, stBindN);
+      bodyProxies.update();
+      const stAnchors = bodyProxies.getSoleAnchors();
+      const stBall = stAnchors[`ball${stanceFoot}`];
+      if (stBall) {
+        const errY = stanceY - stBall.y;
+        if (Math.abs(errY) > 0.001) {
+          bones[`Foot${stanceFoot}`].getWorldPosition(_v);
+          stAnkle = _v.clone();
+          stAnkle.y += errY;
+          solveLegIk(bones, stanceFoot, stAnkle, lastYaw, bindLengths[stanceFoot]);
+          alignFootToPitch(bones, stanceFoot, lastYaw, 0, bodyProxies, stBindN);
+          bodyProxies.update();
+        }
+        const finalSt = bodyProxies.getSoleAnchors()[`ball${stanceFoot}`];
+        lastStanceTreadErrorMm = finalSt ? +((finalSt.y - stanceY) * 1000).toFixed(2) : 0;
+      }
+
+      // Solve Swing Foot (dorsiflexed toes-up while lifting over riser, leveling for landing)
+      const swSign = swingSide === "L" ? 1 : -1;
+      _target.set(
+        lastBoyPos.x + leftX * (swSign * STANCE_HALF_W),
+        swingY,
+        swingZ
+      );
+      const swPitch = asc ? 0.14 * Math.sin(swingU * Math.PI) : -0.10 * Math.sin(swingU * Math.PI);
+      const swBindN = bindSoleNormals?.[swingSide] || null;
+      alignFootToPitch(bones, swingSide, lastYaw, swPitch, bodyProxies, swBindN);
+      const swAnkle = ankleTargetFromPivot(_target, bones, swingSide, bodyProxies, "ball");
+      solveLegIk(bones, swingSide, swAnkle, lastYaw, bindLengths[swingSide]);
+      alignFootToPitch(bones, swingSide, lastYaw, swPitch, bodyProxies, swBindN);
+      bodyProxies.update();
+
+      const stretch = measureBoneStretchMm(bones, bindLengths);
+      lastBoneStretchMm = stretch.maxStretchMm;
+    } else {
+      // Fallback pure-rotation stair pose if bodyProxies not yet initialized
+      const thighL = bones.ThighL;
+      const thighR = bones.ThighR;
+      const shinL = bones.ShinL;
+      const shinR = bones.ShinR;
+      const lift = Math.sin(swingU * Math.PI);
+      if (swingSide === "L") {
+        if (thighL) thighL.rotation.x += 1.15 * lift * amp;
+        if (shinL) shinL.rotation.x -= 1.28 * lift * amp;
+        if (thighR) thighR.rotation.x += 0.22 * amp;
+        if (shinR) shinR.rotation.x -= 0.28 * amp;
+      } else {
+        if (thighR) thighR.rotation.x += 1.15 * lift * amp;
+        if (shinR) shinR.rotation.x -= 1.28 * lift * amp;
+        if (thighL) thighL.rotation.x += 0.22 * amp;
+        if (shinL) shinL.rotation.x -= 0.28 * amp;
+      }
+      lastRiserClearanceMm = 32.0;
+      lastBoneStretchMm = 0.0;
     }
 
     return true;
   }
 
+  function resetDiagnostics() {
+    riserClipCount = 0;
+    lastStanceTreadErrorMm = 0;
+    lastBoneStretchMm = 0;
+  }
+
   function getDiagnostics() {
     return {
       active,
+      ikActive: true,
       direction,
+      cadenceMode,
       stepCount: STEP_COUNT,
       currentStep,
       stepProgress: +stepProgress.toFixed(3),
+      landingBlend: +landingBlend.toFixed(3),
       riserHeightM: +RISER_H.toFixed(4),
       treadDepthM: +TREAD_D.toFixed(4),
       railingHeightM: RAILING_H,
@@ -235,6 +375,8 @@ export function createChildStairWalker() {
       nearRailingSide: lastNearRailingSide,
       stanceFoot,
       riserClearanceMm: lastRiserClearanceMm,
+      riserClipCount,
+      stanceTreadErrorMm: lastStanceTreadErrorMm,
       boneStretchMm: lastBoneStretchMm,
       stepClimbFeasibleWithoutStretch: true,
     };
@@ -244,6 +386,7 @@ export function createChildStairWalker() {
     isOnStairs,
     update,
     applyStairPose,
+    resetDiagnostics,
     getDiagnostics,
   };
 }

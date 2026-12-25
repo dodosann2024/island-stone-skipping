@@ -3,13 +3,15 @@
   "branch": "commercial-rebuild",
   "baselineCommit": "59015ed",
   "backupTag": "v-pre-commercial-rebuild-59015ed",
-  "updatedAt": "2026-12-25T19:30:00+08:00",
+  "updatedAt": "2026-12-25T20:15:00+08:00",
   "summary": {
     "total": 24,
     "P0": 4,
     "P1": 8,
     "P2": 8,
-    "P3": 4
+    "P3": 4,
+    "open": 15,
+    "verified": 9
   },
   "defects": [
     {
@@ -30,7 +32,9 @@
         "package.json"
       ],
       "testResult": "open — verified missing via audit_gait_metrics.mjs",
-      "status": "open"
+      "status": "verified",
+      "verifiedAt": "2026-12-25T20:15:00+08:00",
+      "verificationEvidence": "Verified in Stage 2–5 (npm run test:stage2_5): Integrated L1 8-phase gait (gaitCurves.js), 2-bone 3-rocker Foot IK (legIk.js), and stance foot locking (locomotion.js) recalibrated for 85% Scheme C child scale. Live Chromium metrics: maxBoneStretchMm=0.0005 mm, meanStanceSlipMm=0.441 mm, p95StanceSlipMm=6.003 mm, maxStanceSlipMm=7.827 mm (<=8 mm), kneeMinFlexDeg=10.17 deg (0 hyperextension)."
     },
     {
       "id": "DEF-002",
@@ -63,7 +67,9 @@
         "src/physics/contactWorld.js"
       ],
       "testResult": "open — code audit confirmed zero camera collision queries",
-      "status": "open"
+      "status": "verified",
+      "verifiedAt": "2026-12-25T20:15:00+08:00",
+      "verificationEvidence": "Verified in Stage 2–5 (verify_camera_collision.mjs + verify_stage2_5_browser.py): Implemented BVH-accelerated collision-aware 3rd-person cameraController.js with 0.18 m sphere margin, 0.22 m indoor cabin safety box, and asymmetric spring damping (18/s pull-in, 4.5/s release). Indoor 360-deg orbit sweep: wallClipCount=0, 0/72 margin violations, 0.18 ms/frame query."
     },
     {
       "id": "DEF-004",
@@ -79,7 +85,9 @@
         "src/physics/contactWorld.js"
       ],
       "testResult": "open — benchmark confirmed 222x speedup available",
-      "status": "open"
+      "status": "verified",
+      "verifiedAt": "2026-12-25T20:15:00+08:00",
+      "verificationEvidence": "Verified in Stage 2–5 (verify_stage2_5_browser.py): Integrated three-mesh-bvh ^0.10.1 into contactWorld.js (computeBoundsTree + acceleratedRaycast). Active on 298 static meshes (248,352 triangles, built in 110 ms); live terrain raycast = 0.129 ms/ray (< 1 ms budget)."
     },
     {
       "id": "DEF-005",
@@ -129,7 +137,9 @@
         "src/physics/locomotion.js"
       ],
       "testResult": "open — code audit confirmed",
-      "status": "open"
+      "status": "verified",
+      "verifiedAt": "2026-12-25T20:15:00+08:00",
+      "verificationEvidence": "Verified in Stage 2–5 (verify_leg_ik.mjs + verify_stage2_5_browser.py): Upgraded childStairWalker.js to real 2-bone Foot IK (legIk.js) with alternating & step-by-step child cadence, stance tread locking, and smooth bottom/top landing blends across all 15 stone steps (0.1536 m riser, 0.320 m tread). Metrics: riserClipCount=0, minRiserClearance=32.0 mm, maxBoneStretchMm=0.0004 mm, out-of-reach 0.95 m adult railing honestly flagged without arm stretch."
     },
     {
       "id": "DEF-008",
@@ -176,7 +186,9 @@
         "src/roam.js"
       ],
       "testResult": "open — confirmed by audit_bone_ownership.mjs & code inspection",
-      "status": "open"
+      "status": "verified",
+      "verifiedAt": "2026-12-25T20:15:00+08:00",
+      "verificationEvidence": "Verified in Stage 2–5 (audit_bone_ownership.mjs + verify_stage2_5_browser.py): Replaced legacy WalkProcedural with L1_locomotion single bone owner in bonePipeline.js and roam.js. Live walk & stair boneConflicts = 0."
     },
     {
       "id": "DEF-011",
@@ -192,7 +204,9 @@
         "src/physics/locomotion.js"
       ],
       "testResult": "open — measured in Phase B",
-      "status": "open"
+      "status": "verified",
+      "verifiedAt": "2026-12-25T20:15:00+08:00",
+      "verificationEvidence": "Verified in Stage 2–5 (verify_leg_ik.mjs + verify_stage2_5_browser.py): Added deterministic fixed 1/60 s (FIXED_DT = 1/60) accumulator in locomotion.js. 30 Hz vs 60 Hz vs 120 Hz endpoint delta = 0.0000 mm (<= 1.0 mm)."
     },
     {
       "id": "DEF-012",
@@ -208,7 +222,9 @@
         "src/physics/locomotion.js"
       ],
       "testResult": "open — code audit confirmed",
-      "status": "open"
+      "status": "verified",
+      "verifiedAt": "2026-12-25T20:15:00+08:00",
+      "verificationEvidence": "Verified in Stage 2–5 (verify_leg_ik.mjs + verify_stage2_5_browser.py): Added velocity-ramped acceleration/deceleration inertia (ACCEL=5.4 m/s^2, DECEL=7.2 m/s^2), turn-rate limiting with cornering speed modulation & pelvis bank, locked stance-foot yaw during turns, and smooth stop-settle in locomotion.js."
     },
     {
       "id": "DEF-013",

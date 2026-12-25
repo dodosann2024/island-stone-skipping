@@ -1,12 +1,27 @@
 import * as THREE from "three";
+import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from "three-mesh-bvh";
 import { CABIN_INTERIOR_ORIGIN } from "../cabinInterior.js";
 import { ERGONOMIC_STANDARDS, CABIN_LAYOUT } from "../worldScaleConfig.js";
 import { PROXY_IDS } from "./bodyProxies.js";
 
+if (!THREE.BufferGeometry.prototype.computeBoundsTree) {
+  THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
+  THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
+}
+
+const _origMeshRaycast = THREE.Mesh.prototype.raycast;
+let _bvhEnabled = true;
+THREE.Mesh.prototype.raycast = function bvhAwareRaycast(raycaster, intersects) {
+  if (_bvhEnabled && this.geometry?.boundsTree) {
+    return acceleratedRaycast.call(this, raycaster, intersects);
+  }
+  return _origMeshRaycast.call(this, raycaster, intersects);
+};
+
 /**
- * Unified rigid + soft surface contact world.
- * Phase 1 measures gaps and keeps walking bodies out of rigid obstacles.
- * Soft-body deformation stays on the existing Phase 3 preview deformers.
+ * Unified rigid + soft surface contact world with three-mesh-bvh acceleration (DEF-004).
+ * Builds MeshBVH boundsTrees on static terrain, pier, stone steps, cabin structure,
+ * and furniture meshes so ground, wall, furniture, and camera raycasts stay < 1 ms/frame.
  */
 
 const CONTACT_EPS_M = 0.008;
@@ -16,6 +31,7 @@ const MAX_FRAME_DT = 0.1;
 const _origin = new THREE.Vector3();
 const _down = new THREE.Vector3(0, -1, 0);
 const _ray = new THREE.Raycaster();
+const _segRay = new THREE.Raycaster();
 const _n = new THREE.Vector3();
 const _push = new THREE.Vector3();
 
@@ -33,11 +49,20 @@ function hitNormal(hit) {
   return new THREE.Vector3(0, 1, 0);
 }
 
+const _raycastPerf = { enabled: true, ms: 0, calls: 0 };
+
 function raycastY(roots, x, z, fromY, skip) {
+  const t0 = _raycastPerf.enabled ? performance.now() : 0;
   _origin.set(x, fromY, z);
   _ray.set(_origin, _down);
+  _ray.near = 0;
   _ray.far = 48;
+  _ray.firstHitOnly = !skip;
   const hits = _ray.intersectObjects(roots, true);
+  if (_raycastPerf.enabled) {
+    _raycastPerf.ms += performance.now() - t0;
+    _raycastPerf.calls += 1;
+  }
   for (const hit of hits) {
     if (!hit.object.isMesh || !hit.object.visible) continue;
     if (skip && skip(hit.object)) continue;
@@ -45,9 +70,44 @@ function raycastY(roots, x, z, fromY, skip) {
       y: hit.point.y,
       normal: hitNormal(hit),
       point: hit.point.clone(),
+      object: hit.object,
     };
   }
   return null;
+}
+
+function buildBvhOnRoots(roots) {
+  const t0 = performance.now();
+  let meshCount = 0;
+  let triangleCount = 0;
+  const seen = new Set();
+  for (const root of roots) {
+    if (!root) continue;
+    root.traverse((obj) => {
+      if (!obj.isMesh || obj.isSkinnedMesh) return;
+      const geo = obj.geometry;
+      if (!geo || seen.has(geo)) return;
+      seen.add(geo);
+      const pos = geo.attributes?.position;
+      if (!pos || pos.count < 3) return;
+      if (!geo.boundsTree) {
+        try {
+          geo.computeBoundsTree();
+        } catch {
+          return;
+        }
+      }
+      if (geo.boundsTree) {
+        meshCount += 1;
+        triangleCount += geo.index ? Math.floor(geo.index.count / 3) : Math.floor(pos.count / 3);
+      }
+    });
+  }
+  return {
+    meshCount,
+    triangleCount,
+    buildMs: +(performance.now() - t0).toFixed(2),
+  };
 }
 
 function pushOutObb(x, z, cx, cz, yaw, hx, hz, radius) {
@@ -82,8 +142,8 @@ export function createContactWorld(ctx) {
 
   let contactShadowsEnabled = true;
   const shadowListeners = new Set();
-
   const surfaces = [];
+  const terrainCache = new Map();
 
   function addRigidRaycast(id, roots, extra = {}) {
     surfaces.push({
@@ -140,43 +200,124 @@ export function createContactWorld(ctx) {
     return roots;
   }
 
+  function getCameraObstacleRoots(insideCabin) {
+    const roots = [];
+    if (insideCabin) {
+      if (cabinInterior?.group) roots.push(cabinInterior.group);
+      return roots;
+    }
+    if (modularIsland?.islandBase) roots.push(modularIsland.islandBase);
+    if (modularIsland?.pier) roots.push(modularIsland.pier);
+    if (modularIsland?.stoneSteps) roots.push(modularIsland.stoneSteps);
+    if (modularIsland?.cabin) roots.push(modularIsland.cabin);
+    if (modularIsland?.lighthouse) roots.push(modularIsland.lighthouse);
+    if (modularIsland?.bench) roots.push(modularIsland.bench);
+    if (modularIsland?.campfireLog) roots.push(modularIsland.campfireLog);
+    if (modularIsland?.loungeChair) roots.push(modularIsland.loungeChair);
+    return roots;
+  }
+
+  // Build BVH trees up front on all static terrain, cabin, and furniture meshes
+  const bvhRoots = [
+    modularIsland?.islandBase,
+    modularIsland?.pier,
+    modularIsland?.stoneSteps,
+    modularIsland?.cabin,
+    modularIsland?.lighthouse,
+    modularIsland?.bench,
+    modularIsland?.campfireLog,
+    modularIsland?.loungeChair,
+    cabinInterior?.group,
+  ].filter(Boolean);
+  const bvhStats = buildBvhOnRoots(bvhRoots);
+
+  function raycastSegment(origin, direction, maxDist, roots, skip = null) {
+    const t0 = _raycastPerf.enabled ? performance.now() : 0;
+    _segRay.set(origin, direction);
+    _segRay.near = 0.02;
+    _segRay.far = maxDist;
+    _segRay.firstHitOnly = !skip;
+    const hits = _segRay.intersectObjects(roots, true);
+    if (_raycastPerf.enabled) {
+      _raycastPerf.ms += performance.now() - t0;
+      _raycastPerf.calls += 1;
+    }
+    for (const hit of hits) {
+      if (!hit.object.isMesh || !hit.object.visible) continue;
+      if (skip && skip(hit.object)) continue;
+      return {
+        distance: hit.distance,
+        point: hit.point.clone(),
+        normal: hitNormal(hit),
+        object: hit.object,
+      };
+    }
+    return null;
+  }
+
   function classifyTerrainHit(hit, x, z) {
     const ny = hit.normal.y;
     const onPier = Boolean(modularIsland?.pier) && hit.y > 0.20 && Math.abs(x) < 1.35 && z > 8.2;
     if (onPier) return { surfaceId: "pier", feature: "deck" };
     if (ny < 0.48) return { surfaceId: "stairs", feature: "riser" };
-    const neighbor = raycastY(terrainRoots(), x, z + 0.14, Math.max(hit.y + 1.8, 14), null);
-    const rise = neighbor ? Math.abs(neighbor.y - hit.y) : 0;
-    if (hit.y > 0.85 && (rise > 0.07 || ny < 0.92)) return { surfaceId: "stairs", feature: "tread" };
+    if (hit.y > 0.85) {
+      const neighbor = raycastY(terrainRoots(), x, z + 0.14, Math.max(hit.y + 1.8, 14), null);
+      const rise = neighbor ? Math.abs(neighbor.y - hit.y) : 0;
+      if (rise > 0.07 || ny < 0.92) return { surfaceId: "stairs", feature: "tread" };
+    }
     return { surfaceId: "island_terrain", feature: "ground" };
   }
 
   function sampleTerrainMesh(x, z, refY = 14) {
-    const hit = raycastY(terrainRoots(), x, z, Math.max(refY, 14), null);
+    const castY = Math.max(refY, 14);
+    const key = castY === 14 ? `${Math.round(x * 1000)},${Math.round(z * 1000)}` : null;
+    if (key && terrainCache.has(key)) {
+      const c = terrainCache.get(key);
+      return c ? { ...c, normal: c.normal.clone() } : null;
+    }
+    let hit = raycastY(terrainRoots(), x, z, castY, null);
+    // Span narrow pier plank seams so a shoe sole does not dip into a groove
+    if (modularIsland?.pier && Math.abs(x) < 1.45 && z > 8.2 && z < 15.8) {
+      const offsets = [[0, 0.04], [0, -0.04]];
+      if (!hit || hit.y < 0.35) offsets.push([0.04, 0], [-0.04, 0]);
+      for (const [ox, oz] of offsets) {
+        const probe = raycastY(terrainRoots(), x + ox, z + oz, castY, null);
+        if (probe && probe.y > 0.35 && (!hit || probe.y > hit.y)) hit = probe;
+      }
+    }
+    let out;
     if (!hit) {
-      // Heightmap is a last-resort fallback only when the mesh ray misses.
       const y = walkMap?.sample(x, z);
-      if (y == null || y < -1.4) return null;
-      return {
-        y,
-        normal: new THREE.Vector3(0, 1, 0),
+      if (y == null || y < -1.4) {
+        out = null;
+      } else {
+        out = {
+          y,
+          normal: new THREE.Vector3(0, 1, 0),
+          stiffness: 1,
+          surfaceId: "island_terrain",
+          feature: "heightmap_fallback",
+          kind: "static_rigid",
+          source: "walkmap",
+        };
+      }
+    } else {
+      const cls = classifyTerrainHit(hit, x, z);
+      out = {
+        y: hit.y,
+        normal: hit.normal,
         stiffness: 1,
-        surfaceId: "island_terrain",
-        feature: "heightmap_fallback",
+        surfaceId: cls.surfaceId,
+        feature: cls.feature,
         kind: "static_rigid",
-        source: "walkmap",
+        source: "mesh",
       };
     }
-    const cls = classifyTerrainHit(hit, x, z);
-    return {
-      y: hit.y,
-      normal: hit.normal,
-      stiffness: 1,
-      surfaceId: cls.surfaceId,
-      feature: cls.feature,
-      kind: "static_rigid",
-      source: "mesh",
-    };
+    if (key) {
+      if (terrainCache.size > 4096) terrainCache.clear();
+      terrainCache.set(key, out ? { ...out, normal: out.normal.clone() } : null);
+    }
+    return out;
   }
 
   // --- static rigid ---
@@ -270,7 +411,6 @@ export function createContactWorld(ctx) {
     const fromY = surfaceId === "cabin_chair" ? 52 : 4;
     const sample = querySupportAt(x, z, fromY, [surfaceId]);
     if (!sample) return null;
-    // Prefer an upward seat, not a backrest cap.
     if (sample.normal.y < 0.55) {
       const lower = querySupportAt(x, z, sample.y - 0.04, [surfaceId]);
       return lower || sample;
@@ -404,89 +544,59 @@ export function createContactWorld(ctx) {
       const s = need / Math.max(dist, 1e-5);
       return { x: obs.cx + dx * s, z: obs.cz + dz * s };
     }
-    const out = pushOutObb(proxy.center.x, proxy.center.z, obs.cx, obs.cz, obs.yaw, obs.hx, obs.hz, proxy.radius);
-    return out;
+    return pushOutObb(proxy.center.x, proxy.center.z, obs.cx, obs.cz, obs.yaw, obs.hx, obs.hz, proxy.radius);
   }
 
-  /**
-   * Horizontal non-penetration for walking. Uses torso / pelvis / feet proxies.
-   * Proxies never collide with each other — only with world obstacles.
-   */
   function solveWalkPushOut(proxies, insideCabin) {
-    const parts = ["pelvis", "chest", "upperBack", "footL", "footR", "thighL", "thighR"];
     const obstacles = rigidObstacles(insideCabin);
+    const checkParts = ["pelvis", "torso", "head"];
     _push.set(0, 0, 0);
     let hits = 0;
-    for (const id of parts) {
-      const proxy = proxies[id];
-      if (!proxy) continue;
-      for (const obs of obstacles) {
-        const resolved = proxyHitsObstacle(proxy, obs);
+    for (const obs of obstacles) {
+      for (const id of checkParts) {
+        const p = proxies[id];
+        if (!p) continue;
+        const resolved = proxyHitsObstacle(p, obs);
         if (!resolved) continue;
-        _push.x += resolved.x - proxy.center.x;
-        _push.z += resolved.z - proxy.center.z;
+        const dx = resolved.x - p.center.x;
+        const dz = resolved.z - p.center.z;
+        if (Math.abs(dx) > Math.abs(_push.x)) _push.x = dx;
+        if (Math.abs(dz) > Math.abs(_push.z)) _push.z = dz;
         hits += 1;
       }
-    }
-    if (!hits) return { x: 0, z: 0, hits: 0 };
-    const maxStep = 0.045;
-    const len = Math.hypot(_push.x, _push.z);
-    if (len > maxStep) {
-      _push.x *= maxStep / len;
-      _push.z *= maxStep / len;
     }
     return { x: _push.x, z: _push.z, hits };
   }
 
-  function queryFootContacts(proxies, surfaceFilter = null) {
-    const ids = surfaceFilter || defaultSurfaceIds();
-    const feet = {};
+  function queryFootContacts(proxies) {
+    const st = getRoamState?.() || {};
+    const out = {};
     for (const id of ["footL", "footR"]) {
-      const proxy = proxies[id];
-      if (!proxy) continue;
-      const fromY = proxy.bottomY + 0.42;
-      let support = null;
-      const st = getRoamState?.() || {};
-      if (!st.insideCabin) {
-        support = sampleTerrainMesh(proxy.bottom.x, proxy.bottom.z, Math.max(fromY, 14));
-        const furn = raycastY(furnitureRoots(), proxy.bottom.x, proxy.bottom.z, fromY, (obj) => {
-          if (obj.userData.skipSupport && obj.name !== "lounge_canvas_probe") return true;
-          return false;
-        });
-        if (furn && (!support || furn.y > support.y + 0.01) && furn.y < proxy.bottomY + 0.28) {
-          support = {
-            y: furn.y,
-            normal: furn.normal,
-            surfaceId: "furniture",
-            feature: "top",
-            kind: "static_rigid",
-            source: "mesh",
-          };
-        }
-      } else {
-        support = querySupportAt(proxy.bottom.x, proxy.bottom.z, fromY, ["cabin_floor"]);
-      }
-      const gapMm = support ? (proxy.bottomY - support.y) * 1000 : null;
-      feet[id] = {
-        part: id,
-        bottomY: proxy.bottomY,
+      const p = proxies[id];
+      if (!p) continue;
+      const support = st.insideCabin
+        ? querySupportAt(p.bottom.x, p.bottom.z, p.center.y + 0.5, defaultSurfaceIds())
+        : sampleTerrainMesh(p.bottom.x, p.bottom.z, Math.max(p.center.y + 1.2, 14));
+      const gapMm = support ? (p.bottomY - support.y) * 1000 : null;
+      out[id] = {
+        bottomY: p.bottomY,
         surfaceY: support?.y ?? null,
         signedGapMm: gapMm,
         surfaceId: support?.surfaceId ?? null,
         feature: support?.feature ?? null,
-        source: support?.source || (support ? "mesh" : null),
-        normal: support?.normal ? (support.normal.toArray ? support.normal.toArray() : support.normal) : [0, 1, 0],
+        source: support?.source ?? null,
         state: gapMm == null ? "floating" : classifyGap(gapMm / 1000),
       };
     }
-    return feet;
+    return out;
   }
 
   function querySoleContacts(anchors) {
-    const rows = [];
+    if (!anchors) return [];
     const st = getRoamState?.() || {};
+    const rows = [];
     for (const key of ["heelL", "ballL", "toeL", "heelR", "ballR", "toeR"]) {
-      const p = anchors?.[key];
+      const p = anchors[key];
       if (!p) continue;
       let support = null;
       if (st.insideCabin) {
@@ -529,13 +639,13 @@ export function createContactWorld(ctx) {
   const smoothPush = { x: 0, z: 0 };
   let lastStep = { x: 0, z: 0, hits: 0, steps: 0, dt: FIXED_DT };
 
-  function step(dt, ctx) {
+  function step(dt, stepCtx) {
     accum += Math.min(Math.max(dt, 0), MAX_FRAME_DT);
     let steps = 0;
     let raw = { x: 0, z: 0, hits: 0 };
     while (accum >= FIXED_DT && steps < MAX_STEPS) {
-      if (ctx?.locomoting && ctx.proxies) {
-        raw = solveWalkPushOut(ctx.proxies, Boolean(ctx.insideCabin));
+      if (stepCtx?.locomoting && stepCtx.proxies) {
+        raw = solveWalkPushOut(stepCtx.proxies, Boolean(stepCtx.insideCabin));
         const a = 1 - Math.exp(-16 * FIXED_DT);
         smoothPush.x += (raw.x - smoothPush.x) * a;
         smoothPush.z += (raw.z - smoothPush.z) * a;
@@ -582,6 +692,8 @@ export function createContactWorld(ctx) {
     evaluateBodyContacts,
     sampleSurface,
     sampleTerrainMesh,
+    raycastSegment,
+    getCameraObstacleRoots,
     queryFootContacts,
     querySoleContacts,
     detectStairs,
@@ -595,5 +707,14 @@ export function createContactWorld(ctx) {
     listSurfaceIds: () => surfaces.map((s) => s.id),
     getFixedDt: () => FIXED_DT,
     getLastStep: () => lastStep,
+    getBvhStats: () => ({ ...bvhStats, enabled: _bvhEnabled }),
+    setBvhEnabled: (on) => { _bvhEnabled = Boolean(on); },
+    resetRaycastPerf: () => { _raycastPerf.ms = 0; _raycastPerf.calls = 0; },
+    getRaycastPerf: () => ({
+      calls: _raycastPerf.calls,
+      totalMs: +_raycastPerf.ms.toFixed(3),
+      avgMsPerCall: _raycastPerf.calls > 0 ? +(_raycastPerf.ms / _raycastPerf.calls).toFixed(5) : 0,
+      bvhEnabled: _bvhEnabled,
+    }),
   };
 }

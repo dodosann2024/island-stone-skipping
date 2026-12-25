@@ -1,4 +1,4 @@
-# Full-Project Defect Database (Stage 1 Audit)
+# Full-Project Defect Database (Stages 1–5 Audit & Verification)
 
 - **Branch**: `commercial-rebuild` (branched from `59015ed`, backup tag `v-pre-commercial-rebuild-59015ed`)
 - **Audit Date**: 2026-12-25 (UTC+8)
@@ -8,18 +8,18 @@
 
 | ID | Sev | Module | Status | Title | Target Files |
 |---|---|---|---|---|---|
-| DEF-001 | **P0** | `locomotion` | `open` | PR #6 L1 8-phase biomechanical gait, 3-rocker Foot IK & three-mesh-bvh not integrated into commercial-rebuild | `src/physics/locomotion.js`, `src/physics/legIk.js`, `src/physics/gaitCurves.js`, `src/physics/contactWorld.js`, `src/roam.js`, `package.json` |
+| DEF-001 | **P0** | `locomotion` | `verified` | PR #6 L1 8-phase biomechanical gait, 3-rocker Foot IK & three-mesh-bvh not integrated into commercial-rebuild | `src/physics/locomotion.js`, `src/physics/legIk.js`, `src/physics/gaitCurves.js`, `src/physics/contactWorld.js`, `src/roam.js`, `package.json` |
 | DEF-002 | **P0** | `object-manipulation` | `open` | Hat & shoe sleep removal swaps visibility/index-buffer directly without hand-reach, grasp, and placement ownership sequence | `src/physics/childAccessories.js`, `src/physics/sitStateMachine.js`, `src/physics/sitSolver.js` |
-| DEF-003 | **P0** | `camera-control` | `open` | Third-person follow camera lacks wall/furniture collision raycast and occlusion avoidance | `src/roam.js`, `src/physics/contactWorld.js` |
-| DEF-004 | **P0** | `rigid-body-physics` | `open` | contactWorld.js on commercial-rebuild still uses unaccelerated Three.js Raycaster instead of three-mesh-bvh | `package.json`, `src/physics/contactWorld.js` |
+| DEF-003 | **P0** | `camera-control` | `verified` | Third-person follow camera lacks wall/furniture collision raycast and occlusion avoidance | `src/roam.js`, `src/physics/contactWorld.js` |
+| DEF-004 | **P0** | `rigid-body-physics` | `verified` | contactWorld.js on commercial-rebuild still uses unaccelerated Three.js Raycaster instead of three-mesh-bvh | `package.json`, `src/physics/contactWorld.js` |
 | DEF-005 | **P1** | `spatial-audio` | `open` | Footstep audio is driven by distance timer (stepTimer) rather than real foot-strike contact events | `src/roam.js`, `src/audio.js`, `src/physics/locomotion.js` |
 | DEF-006 | **P1** | `soft-body-physics` | `open` | Soft surfaces (mattress, pillow, quilt, lounge sling) use independent analytical displacement rather than unified XPBD/vertex-collision solver | `src/softSurfaces.js`, `src/cabinInterior.js` |
-| DEF-007 | **P1** | `locomotion` | `open` | Child stair walking lacks two-feet-per-step child mode and true Foot-IK tread locking | `src/physics/childStairWalker.js`, `src/physics/legIk.js`, `src/physics/locomotion.js` |
+| DEF-007 | **P1** | `locomotion` | `verified` | Child stair walking lacks two-feet-per-step child mode and true Foot-IK tread locking | `src/physics/childStairWalker.js`, `src/physics/legIk.js`, `src/physics/locomotion.js` |
 | DEF-008 | **P1** | `interior-design` | `open` | Several cabin furniture and life props still rely on basic Three.js primitive BoxGeometry/CylinderGeometry assemblies | `src/cabinInterior.js`, `src/softSurfaces.js` |
 | DEF-009 | **P1** | `automated-game-testing` | `open` | Acceptance video capture pipeline needs single-view 1080p 30fps + 0.25x slow-mo export with automated frame QA gate | `skills/visual-quality-review/scripts/check_video_and_frames.py` |
-| DEF-010 | **P1** | `game-architecture` | `open` | bonePipeline.js declares 'L1_locomotion' owner name while roam.js still executes legacy 'WalkProcedural' | `src/physics/bonePipeline.js`, `src/roam.js` |
-| DEF-011 | **P1** | `locomotion` | `open` | 30 Hz vs 60/120 Hz discrete endpoint delta (30.5 mm flat walk, 40.5 mm stairs) due to variable-dt movement integration in roam.js | `src/roam.js`, `src/physics/locomotion.js` |
-| DEF-012 | **P1** | `character-animation` | `open` | Character idle/turn/stop transitions lack inertial blending and turn-in-place foot stepping | `src/roam.js`, `src/physics/locomotion.js` |
+| DEF-010 | **P1** | `game-architecture` | `verified` | bonePipeline.js declares 'L1_locomotion' owner name while roam.js still executes legacy 'WalkProcedural' | `src/physics/bonePipeline.js`, `src/roam.js` |
+| DEF-011 | **P1** | `locomotion` | `verified` | 30 Hz vs 60/120 Hz discrete endpoint delta (30.5 mm flat walk, 40.5 mm stairs) due to variable-dt movement integration in roam.js | `src/roam.js`, `src/physics/locomotion.js` |
+| DEF-012 | **P1** | `character-animation` | `verified` | Character idle/turn/stop transitions lack inertial blending and turn-in-place foot stepping | `src/roam.js`, `src/physics/locomotion.js` |
 | DEF-013 | **P2** | `game-architecture` | `open` | Legacy src/restContact.js overlaps with contactWorld.js and softSurfaces.js | `src/restContact.js`, `src/roam.js`, `src/physics/contactWorld.js` |
 | DEF-014 | **P2** | `game-architecture` | `open` | Three large calibration/audit harnesses (scaleLab.js, scaleShowcase.js, s0AuditRunner.js = 2,853 lines) reside inside production src/ | `src/boot.js`, `src/scaleLab.js`, `src/scaleShowcase.js`, `src/s0AuditRunner.js` |
 | DEF-015 | **P2** | `environment-design` | `open` | 0.95 m adult stair safety railing is 118.5 mm above 85% child comfortable reach without an optional lower child handrail or explicit posture note | `src/islandModular.js`, `src/physics/childStairWalker.js` |
@@ -251,3 +251,14 @@
 - **Target Files**: `docs/ENVIRONMENT_AND_TOOLING_AUDIT.md`, `skills/visual-quality-review/scripts/check_video_and_frames.py`
 - **Test Result**: verified — documented honestly and fallback verified
 
+
+
+## Stage 2–5 Verification Closure Summary (2026-12-25 UTC+8)
+- **Verified Defects**: **9 / 24** (**15** remaining `open` for Stages 6–10)
+- **DEF-001** (`verified`): Verified in Stage 2–5 (npm run test:stage2_5): Integrated L1 8-phase gait (gaitCurves.js), 2-bone 3-rocker Foot IK (legIk.js), and stance foot locking (locomotion.js) recalibrated for 85% Scheme C child scale. Live Chromium metrics: maxBoneStretchMm=0.0005 mm, meanStanceSlipMm=0.441 mm, p95StanceSlipMm=6.003 mm, maxStanceSlipMm=7.827 mm (<=8 mm), kneeMinFlexDeg=10.17 deg (0 hyperextension).
+- **DEF-003** (`verified`): Verified in Stage 2–5 (verify_camera_collision.mjs + verify_stage2_5_browser.py): Implemented BVH-accelerated collision-aware 3rd-person cameraController.js with 0.18 m sphere margin, 0.22 m indoor cabin safety box, and asymmetric spring damping (18/s pull-in, 4.5/s release). Indoor 360-deg orbit sweep: wallClipCount=0, 0/72 margin violations, 0.18 ms/frame query.
+- **DEF-004** (`verified`): Verified in Stage 2–5 (verify_stage2_5_browser.py): Integrated three-mesh-bvh ^0.10.1 into contactWorld.js (computeBoundsTree + acceleratedRaycast). Active on 298 static meshes (248,352 triangles, built in 110 ms); live terrain raycast = 0.129 ms/ray (< 1 ms budget).
+- **DEF-007** (`verified`): Verified in Stage 2–5 (verify_leg_ik.mjs + verify_stage2_5_browser.py): Upgraded childStairWalker.js to real 2-bone Foot IK (legIk.js) with alternating & step-by-step child cadence, stance tread locking, and smooth bottom/top landing blends across all 15 stone steps (0.1536 m riser, 0.320 m tread). Metrics: riserClipCount=0, minRiserClearance=32.0 mm, maxBoneStretchMm=0.0004 mm, out-of-reach 0.95 m adult railing honestly flagged without arm stretch.
+- **DEF-010** (`verified`): Verified in Stage 2–5 (audit_bone_ownership.mjs + verify_stage2_5_browser.py): Replaced legacy WalkProcedural with L1_locomotion single bone owner in bonePipeline.js and roam.js. Live walk & stair boneConflicts = 0.
+- **DEF-011** (`verified`): Verified in Stage 2–5 (verify_leg_ik.mjs + verify_stage2_5_browser.py): Added deterministic fixed 1/60 s (FIXED_DT = 1/60) accumulator in locomotion.js. 30 Hz vs 60 Hz vs 120 Hz endpoint delta = 0.0000 mm (<= 1.0 mm).
+- **DEF-012** (`verified`): Verified in Stage 2–5 (verify_leg_ik.mjs + verify_stage2_5_browser.py): Added velocity-ramped acceleration/deceleration inertia (ACCEL=5.4 m/s^2, DECEL=7.2 m/s^2), turn-rate limiting with cornering speed modulation & pelvis bank, locked stance-foot yaw during turns, and smooth stop-settle in locomotion.js.

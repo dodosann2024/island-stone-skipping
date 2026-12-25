@@ -12,6 +12,8 @@ import { createBonePipeline } from "./physics/bonePipeline.js";
 import { buildUnifiedFurnitureDescriptor } from "./physics/furnitureInterface.js";
 import { createChildAccessories } from "./physics/childAccessories.js";
 import { createChildStairWalker } from "./physics/childStairWalker.js";
+import { createLocomotionController } from "./physics/locomotion.js";
+import { createCameraController } from "./physics/cameraController.js";
 
 const WALK_SPEED = +(2.15 * BOY_SCALE_FACTOR).toFixed(2); // 1.83 m/s natural 85% child walk
 const BOY_RADIUS = +(0.28 * BOY_SCALE_FACTOR).toFixed(3); // 0.238 m calibrated 85% child collision radius
@@ -52,6 +54,8 @@ export function createRoamSystem(ctx) {
     getActions,
     playClip,
     pierSpot,
+    getBodyProxies,
+    getContactWorld,
   } = ctx;
 
   const restQ = {};
@@ -91,6 +95,12 @@ export function createRoamSystem(ctx) {
   const bonePipeline = createBonePipeline();
   const childAccessories = createChildAccessories({ scene, getBoy, getBones });
   const stairWalker = createChildStairWalker();
+  const cameraController = createCameraController({
+    camera,
+    controls,
+    getContactWorld,
+  });
+  let locomotion = null;
   let lastStairInfo = { active: false };
   let sitStateMachine = null;
   let pendingMoveIntent = null;
@@ -249,29 +259,31 @@ export function createRoamSystem(ctx) {
     return bones[name] || null;
   }
 
-  function applyWalkPose(elapsed, speed01) {
-    // Reset to canonical rest pose before procedural walk offsets so 30/60/120Hz stepping never accumulates drift
-    sitSolver.captureRestPose?.();
-    sitSolver.resetToRest?.();
-    const swing = Math.sin(elapsed * 8.2) * 0.48 * speed01;
-    const swing2 = Math.sin(elapsed * 8.2 + Math.PI) * 0.48 * speed01;
-    const bob = Math.abs(Math.sin(elapsed * 8.2)) * 0.028 * speed01;
-    const pelvis = bone("Pelvis");
-    if (pelvis) pelvis.position.y += bob;
-    const thighL = bone("ThighL");
-    const thighR = bone("ThighR");
-    const shinL = bone("ShinL");
-    const shinR = bone("ShinR");
-    if (thighL) thighL.rotation.x += swing;
-    if (thighR) thighR.rotation.x += swing2;
-    if (shinL) shinL.rotation.x += Math.max(0.08, -swing) * 0.85;
-    if (shinR) shinR.rotation.x += Math.max(0.08, -swing2) * 0.85;
-    const armL = bone("UpperArmL");
-    const armR = bone("UpperArmR");
-    if (armL) armL.rotation.x += swing2 * 0.7;
-    if (armR) armR.rotation.x += swing * 0.7;
-    const spine = bone("Spine");
-    if (spine) spine.rotation.y += Math.sin(elapsed * 8.2) * 0.05 * speed01;
+  function ensureLocomotion() {
+    if (locomotion) return locomotion;
+    locomotion = createLocomotionController({
+      getBoy,
+      getBones,
+      getBodyProxies,
+      getGroundY: (x, z) => groundY(x, z),
+      tryMovePos: (nx, nz, stepDt) => {
+        tryMove(nx, nz, stepDt);
+        return boyPos;
+      },
+      bonePipeline,
+      onFootstep: (_side, pos) => {
+        lastSurface = insideCabin ? "wood" : walkMap.surfaceKind(pos.x, pos.z, pos.y);
+        audio.playFootstep(lastSurface);
+        if (!insideCabin && pos.y < 0.08 && pos.y > -0.14) audio.playWading();
+      },
+    });
+    locomotion.syncFromExternal(boyPos, yaw);
+    return locomotion;
+  }
+
+  function applyWalkPose(_elapsed, _speed01) {
+    const loco = ensureLocomotion();
+    loco.applyPose();
   }
 
   function restArmsOnLap(blend, elapsed, warm = false, cozyBench = false) {
@@ -1345,33 +1357,44 @@ export function createRoamSystem(ctx) {
       mz = 0;
     }
 
-    walkingNow = moving;
-    if (moving) {
-      pose = insideCabin ? "cabin" : "walk";
-      const len = Math.hypot(mx, mz) || 1;
-      const spd = WALK_SPEED * (insideCabin ? 0.72 : 1);
-      const nx = boyPos.x + (mx / len) * spd * dt;
-      const nz = boyPos.z + (mz / len) * spd * dt;
-      tryMove(nx, nz, dt);
-      if (!insideCabin) {
-        lastStairInfo = stairWalker.update(boyPos, yaw, dt, true);
-        if (lastStairInfo.active && typeof lastStairInfo.recommendedY === "number") {
-          boyPos.y = THREE.MathUtils.lerp(boyPos.y, lastStairInfo.recommendedY, Math.min(1, dt * 14));
+    const loco = ensureLocomotion();
+    const maxWalkSpd = WALK_SPEED * (insideCabin ? 0.72 : 1);
+    if (!resting) {
+      // Keep locomotion synced if external position diverged (e.g. cabin enter/exit or teleport)
+      const sp = loco.getSimPos();
+      if (Math.hypot(sp.x - boyPos.x, sp.z - boyPos.z) > 0.35 || Math.abs(sp.y - boyPos.y) > 1.5) {
+        loco.syncFromExternal(boyPos, yaw);
+      }
+      const locoState = loco.update(dt, {
+        wantMove: moving,
+        dirX: mx,
+        dirZ: mz,
+        maxSpeed: maxWalkSpd,
+      });
+      boyPos.copy(locoState.pos);
+      yaw = locoState.yaw;
+      walkingNow = locoState.active;
+      if (walkingNow) {
+        pose = insideCabin ? "cabin" : "walk";
+        if (!insideCabin) {
+          lastStairInfo = stairWalker.update(boyPos, yaw, dt, true, locoState.speed);
+          if (lastStairInfo.active && typeof lastStairInfo.recommendedY === "number") {
+            boyPos.y = THREE.MathUtils.lerp(boyPos.y, lastStairInfo.recommendedY, Math.min(1, dt * 14));
+            loco.getSimPos().y = boyPos.y;
+          }
+        } else {
+          lastStairInfo = { active: false };
         }
       } else {
-        lastStairInfo = { active: false };
+        pose = insideCabin ? "cabin" : "stand";
+        if (!insideCabin) {
+          lastStairInfo = stairWalker.update(boyPos, yaw, dt, false, 0);
+        } else {
+          lastStairInfo = { active: false };
+        }
       }
-      const targetYaw = Math.atan2(mx, mz);
-      yaw = angLerp(yaw, targetYaw, Math.min(1, dt * 10));
-      stepTimer += dt * spd;
-      if (stepTimer > CHILD_STRIDE_M) {
-        stepTimer = 0;
-        lastSurface = insideCabin ? "wood" : walkMap.surfaceKind(boyPos.x, boyPos.z, boyPos.y);
-        audio.playFootstep(lastSurface);
-        if (!insideCabin && boyPos.y < 0.08 && boyPos.y > -0.14) audio.playWading();
-      }
-    } else if (!resting) {
-      pose = insideCabin ? "cabin" : "stand";
+    } else {
+      walkingNow = false;
     }
 
     if (sitStateMachine?.isActive()) {
@@ -1405,41 +1428,16 @@ export function createRoamSystem(ctx) {
       boy.rotation.x = 0;
     }
 
-    // camera follow
-    if (followCam && !lookout) {
-      if (insideCabin) {
-        tgtGoal.set(CABIN_INTERIOR_ORIGIN.x - 0.10, CABIN_INTERIOR_ORIGIN.y + 0.78, CABIN_INTERIOR_ORIGIN.z - 0.45);
-        camGoal.set(CABIN_INTERIOR_ORIGIN.x + 1.25, CABIN_INTERIOR_ORIGIN.y + 1.55, CABIN_INTERIOR_ORIGIN.z + 1.72);
-        controls.target.lerp(tgtGoal, Math.min(1, dt * 3.2));
-        camera.position.lerp(camGoal, Math.min(1, dt * 2.4));
-      } else if (resting) {
-        tgtGoal.copy(boyPos).add(new THREE.Vector3(0, 0.85, 0));
-        const scenic = new THREE.Vector3(Math.sin(yaw + 0.7), 0, Math.cos(yaw + 0.7));
-        camGoal.copy(boyPos).addScaledVector(scenic, -3.6);
-        camGoal.y = boyPos.y + 1.85;
-        controls.target.lerp(tgtGoal, Math.min(1, dt * 2.6));
-        camera.position.lerp(camGoal, Math.min(1, dt * 2.1));
-      } else {
-        tgtGoal.copy(boyPos).add(new THREE.Vector3(0, +(BOY_ANTHROPOMETRICS.eyeHeightApproxM + 0.08).toFixed(3), 0));
-        const offset = camera.position.clone().sub(controls.target);
-        controls.target.lerp(tgtGoal, Math.min(1, dt * 4.2));
-        const desired = tgtGoal.clone().add(offset);
-        // keep a comfortable third-person distance
-        const flat = new THREE.Vector3(desired.x - tgtGoal.x, 0, desired.z - tgtGoal.z);
-        if (flat.length() < 2.6) flat.setLength(3.4);
-        if (flat.length() > 9.5) flat.setLength(7.2);
-        desired.x = tgtGoal.x + flat.x;
-        desired.z = tgtGoal.z + flat.z;
-        desired.y = Math.max(boyPos.y + 1.55, Math.min(desired.y, boyPos.y + 5.2));
-        camera.position.lerp(desired, Math.min(1, dt * 3.4));
-      }
-    }
-
-    if (lookout) {
-      tgtGoal.set(-1.2, 6.8, -10.5);
-      camGoal.set(-5.8, 8.6, -3.4);
-      controls.target.lerp(tgtGoal, Math.min(1, dt * 2.4));
-      camera.position.lerp(camGoal, Math.min(1, dt * 2.0));
+    // Collision-aware 3rd-person camera (BVH-accelerated, DEF-003)
+    if (followCam || lookout) {
+      cameraController.update({
+        boyPos,
+        yaw,
+        dt,
+        insideCabin,
+        resting,
+        lookout,
+      });
     }
 
     const near = nearestFacility();
@@ -1463,14 +1461,20 @@ export function createRoamSystem(ctx) {
       return true;
     }
     const mixer = getMixer();
-    if (pose === "walk") {
-      if (mixer) mixer.update(0); // keep mixer from fighting; we'll still call mixer in main
+    if (pose === "walk" || (pose === "cabin" && walkingNow)) {
       if (!insideCabin && lastStairInfo?.active) {
+        bonePipeline.recordWrite("root", "L1_locomotion");
+        bonePipeline.recordWrite("pelvis", "L1_locomotion");
+        bonePipeline.recordWrite("spine", "L1_locomotion");
+        bonePipeline.recordWrite("legs", "L1_locomotion");
+        bonePipeline.recordWrite("arms", "L1_locomotion");
         sitSolver.captureRestPose?.();
         sitSolver.resetToRest?.();
-        stairWalker.applyStairPose(getBones(), elapsed, true);
+        stairWalker.applyStairPose(getBones(), elapsed, true, getBodyProxies?.());
+        bonePipeline.endFrame();
       } else {
         applyWalkPose(elapsed, 1);
+        bonePipeline.endFrame();
       }
       return true;
     }
@@ -1543,6 +1547,7 @@ export function createRoamSystem(ctx) {
       const y = groundY(x, z);
       boyPos.set(x, y, z);
       yaw = faceYaw;
+      locomotion?.syncFromExternal(boyPos, yaw);
       const boy = getBoy();
       if (boy) {
         boy.position.copy(boyPos);
@@ -1573,8 +1578,8 @@ export function createRoamSystem(ctx) {
     beginBoneFrame: () => {
       if (sitStateMachine?.isActive()) {
         bonePipeline.beginFrame(sitStateMachine.getBoneStage());
-      } else if (pose === "walk") {
-        bonePipeline.beginFrame("walk");
+      } else if (pose === "walk" || (pose === "cabin" && walkingNow)) {
+        bonePipeline.beginFrame(!insideCabin && lastStairInfo?.active ? "stairs" : "walk");
       } else if (restBlend > 0.001 || restBlendTarget > 0) {
         bonePipeline.beginFrame("legacy_rest");
       } else {
@@ -1589,6 +1594,13 @@ export function createRoamSystem(ctx) {
     },
     getAccessoryState: () => childAccessories.getState(),
     getStairDiagnostics: () => stairWalker.getDiagnostics(),
+    getLocomotionDiagnostics: () => ensureLocomotion().getDiagnostics(),
+    getCameraDiagnostics: () => cameraController.getCameraDiagnostics(),
+    resetLocomotionDiagnostics: () => ensureLocomotion().resetDiagnostics(),
+    resetStairDiagnostics: () => stairWalker.resetDiagnostics(),
+    resetCameraDiagnostics: () => cameraController.resetDiagnostics(),
+    cameraController,
+    getLocomotion: () => ensureLocomotion(),
     debugStepStairs(z, dir = "ascending") {
       if (insideCabin) exitCabin();
       const info = stairWalker.update(new THREE.Vector3(0.32, groundY(0.32, z), z), dir === "ascending" ? Math.PI : 0, 0.016, true);
@@ -1603,7 +1615,7 @@ export function createRoamSystem(ctx) {
       }
       sitSolver.captureRestPose?.();
       sitSolver.resetToRest?.();
-      stairWalker.applyStairPose(getBones(), 0.5, true);
+      stairWalker.applyStairPose(getBones(), 0.5, true, getBodyProxies?.());
       boy?.updateMatrixWorld(true);
       return stairWalker.getDiagnostics();
     },

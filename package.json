@@ -7,10 +7,12 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test:stage1": "node skills/game-architecture/scripts/audit_bone_ownership.mjs && node skills/world-scale/scripts/audit_world_scale.mjs && node skills/character-anatomy/scripts/audit_character_rig.mjs && node skills/locomotion/scripts/audit_gait_metrics.mjs && node skills/rigid-body-physics/scripts/benchmark_physics_routes.mjs && node skills/furniture-interaction/scripts/audit_contact_classes.mjs && node skills/automated-game-testing/scripts/run_negative_fault_tests.mjs && python3 skills/visual-quality-review/scripts/check_video_and_frames.py --self-test"
+    "test:stage1": "node skills/game-architecture/scripts/audit_bone_ownership.mjs && node skills/world-scale/scripts/audit_world_scale.mjs && node skills/character-anatomy/scripts/audit_character_rig.mjs && node skills/locomotion/scripts/audit_gait_metrics.mjs && node skills/rigid-body-physics/scripts/benchmark_physics_routes.mjs && node skills/furniture-interaction/scripts/audit_contact_classes.mjs && node skills/automated-game-testing/scripts/run_negative_fault_tests.mjs && python3 skills/visual-quality-review/scripts/check_video_and_frames.py --self-test",
+    "test:stage2_5": "npm run test:stage1 && node skills/full-body-ik/scripts/verify_leg_ik.mjs && node skills/camera-control/scripts/verify_camera_collision.mjs && /workspace/.pwvenv/bin/python scripts/verify_stage2_5_browser.py"
   },
   "dependencies": {
     "three": "^0.188.0",
+    "three-mesh-bvh": "^0.10.1",
     "vite": "^8.4.4"
   }
 }

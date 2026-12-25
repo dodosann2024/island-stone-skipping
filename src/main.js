@@ -816,6 +816,8 @@ async function initAssets() {
       getBones: () => bones,
       getMixer: () => mixer,
       getActions: () => actions,
+      getBodyProxies: () => bodyProxies,
+      getContactWorld: () => contactWorld,
       playClip,
       fadeThen,
       onPrompt(info) {
@@ -1589,6 +1591,27 @@ function installPhysicsDebug() {
     },
     getBoneAudit() {
       return boneAudit;
+    },
+    getBvhStats() {
+      return contactWorld?.getBvhStats?.() || null;
+    },
+    getRaycastPerf() {
+      return contactWorld?.getRaycastPerf?.() || null;
+    },
+    getLocomotionDiagnostics() {
+      return roam?.getLocomotionDiagnostics?.() || null;
+    },
+    getCameraDiagnostics() {
+      return roam?.getCameraDiagnostics?.() || null;
+    },
+    getStairDiagnostics() {
+      return roam?.getStairDiagnostics?.() || null;
+    },
+    getBoneOwnership() {
+      return roam?.getBoneOwnership?.() || null;
+    },
+    getRoam() {
+      return roam || null;
     },
     getSoleAnchors() {
       return bodyProxies?.getSoleAnchors() || null;
