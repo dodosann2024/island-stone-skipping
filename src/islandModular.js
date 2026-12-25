@@ -16,7 +16,7 @@ const MODULAR_ASSETS = [
   { key: "coconut_palm", url: "./models/coconut_palm.glb", weight: 0.11 },
   { key: "lighthouse", url: "./models/lighthouse.glb", weight: 0.10 },
   { key: "wooden_cabin", url: "./models/wooden_cabin.glb", weight: 0.11 },
-  { key: "bench", url: "./models/bench_s0.glb", weight: 0.08 },
+  { key: "bench", url: "./models/bench.glb", weight: 0.08 },
   { key: "lounge_chair", url: "./models/lounge_chair_s0.glb", weight: 0.06 },
   { key: "campfire", url: "./models/campfire.glb", weight: 0.07 },
   { key: "campfire_log", url: "./models/campfire_log.glb", weight: 0.09 },
@@ -518,43 +518,70 @@ export async function loadModularIsland(scene, sunDir, maxAnisotropy, onProgress
   stylePiece(campfire, { sunDir, maxAnisotropy, castShadow: true });
   islandGroup.add(campfire);
 
-  // 6. Campfire Horizontal Log (S0 scaled to 0.62 X/Z, 0.48 Y -> ~1.45 m L, 0.27-0.29 m seat H)
+  // 6. Campfire Horizontal Log (Scheme C adult cylindrical timber log: ~1.75 m L, ~0.36 m round dia)
   const campfireLog = gltfs.campfire_log.scene;
   campfireLog.name = "campfire_log";
-  campfireLog.scale.set(CF.logScaleXZ, CF.logScaleY, CF.logScaleXZ);
+  campfireLog.scale.set(CF.logScaleX, CF.logScaleY, CF.logScaleZ);
   campfireLog.rotation.y = 0.58;
   groundByBBox(campfireLog, -6.1, 5.75, 0.01);
   stylePiece(campfireLog, { sunDir, maxAnisotropy, castShadow: true });
   islandGroup.add(campfireLog);
 
-  // 7. Vintage Beach Lounge Chair (re-proportioned original Tripo GLB: 0.67 W x 1.55 L x 0.74 H, hip 0.24 m)
+  // 7. Vintage Beach Lounge Chair (Scheme C adult coastal lounger: 0.72 W x 1.92 L x 1.02 H, seat ~0.36 m)
+  const LC = ERGONOMIC_STANDARDS.loungeChair;
   const loungeChair = gltfs.lounge_chair.scene;
   loungeChair.name = "lounge_chair";
   loungeChair.userData.isVintageGlbLounger = true;
+  loungeChair.scale.set(LC.glbScale[0], LC.glbScale[1], LC.glbScale[2]);
   loungeChair.rotation.y = -0.28;
-  groundByBBox(loungeChair, 5.4, 6.9, 0.006);
+  groundByBBox(loungeChair, 5.4, 6.9, 0.008);
   stylePiece(loungeChair, { sunDir, maxAnisotropy, castShadow: true });
   loungeChair.traverse((o) => {
     if (o.isMesh) o.userData.skipSupport = true; // raycasts use the smooth lounge_canvas_probe
   });
   islandGroup.add(loungeChair);
 
-  // 8. Vintage Mossy Wooden Bench (re-proportioned original Tripo GLB: 1.22 W x 0.49 D x 0.62 H, seat 0.228 m)
+  // 8. Vintage Mossy Wooden Bench (Scheme C adult bench: 1.65 W x 0.64 D x 0.87 H, seat ~0.44 m)
+  const BN = ERGONOMIC_STANDARDS.bench;
   const bench = gltfs.bench.scene;
   bench.name = "bench";
+  bench.scale.set(BN.glbScale[0], BN.glbScale[1], BN.glbScale[2]);
   bench.rotation.y = -0.18;
-  groundByBBox(bench, 2.75, 7.55, 0.005);
+  groundByBBox(bench, 2.75, 7.55, 0.006);
   stylePiece(bench, { sunDir, maxAnisotropy, castShadow: true });
+  // Measure live seat surface Y via vertical raycast on scaled bench mesh so seat probe & solver match to 0.0 mm
+  bench.updateMatrixWorld(true);
+  let measuredSeatWorldY = bench.position.y + BN.seatHeightM;
+  const seatSamples = [];
+  for (const lx of [-0.30, 0.0, 0.30]) {
+    for (const lz of [0.02, 0.08, 0.14]) {
+      const wp = new THREE.Vector3(lx, 1.5, lz).applyMatrix4(bench.matrixWorld);
+      _gRay.set(new THREE.Vector3(wp.x, bench.position.y + 1.2, wp.z), _gDown);
+      const hits = _gRay.intersectObject(bench, true);
+      for (const h of hits) {
+        const relY = h.point.y - bench.position.y;
+        if (h.object.isMesh && relY > 0.32 && relY < 0.56) {
+          seatSamples.push(h.point.y);
+          break;
+        }
+      }
+    }
+  }
+  if (seatSamples.length > 0) {
+    seatSamples.sort((a, b) => a - b);
+    measuredSeatWorldY = seatSamples[Math.floor(seatSamples.length * 0.5)];
+  }
+  bench.userData.measuredSeatHeightM = measuredSeatWorldY - bench.position.y;
   bench.traverse((o) => {
     if (o.isMesh) o.userData.skipSupport = true;
   });
   const benchSeatProbe = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.06, 0.24),
+    new THREE.PlaneGeometry(1.48 / BN.glbScale[0], 0.44 / BN.glbScale[2]),
     new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide })
   );
   benchSeatProbe.name = "bench_seat_probe";
   benchSeatProbe.rotation.x = -Math.PI / 2;
-  benchSeatProbe.position.set(0, 0.189, 0.045);
+  benchSeatProbe.position.set(0, bench.userData.measuredSeatHeightM / BN.glbScale[1], 0.06);
   benchSeatProbe.userData.skipSupport = false;
   bench.add(benchSeatProbe);
   islandGroup.add(bench);
@@ -588,7 +615,7 @@ export async function loadModularIsland(scene, sunDir, maxAnisotropy, onProgress
 
   // 10. Tasteful Watercolor Animations: Campfire FX, Lighthouse Glow/Beam, Cabin Warmth
   const campfireFX = createCampfireFX(campfire.position);
-  campfireFX.group.scale.setScalar(0.72);
+  campfireFX.group.scale.setScalar(0.82);
   const lighthouseFX = createLighthouseFX(lighthouse.position);
   const cabinFX = createCabinWarmthFX(cabin.position, cabin.rotation.y, cabinScale);
   islandGroup.add(campfireFX.group, lighthouseFX.group, cabinFX.group);

@@ -806,7 +806,7 @@ export function createBedSoftBodies() {
     })
   );
   quilt.name = "bed_quilt";
-  quilt.position.set(0, mattressTopY + 0.018, 0.20);
+  quilt.position.set(0, mattressTopY + 0.020, 0.24);
   quilt.castShadow = true;
   quilt.receiveShadow = true;
   quilt.userData.skipSupport = true;
@@ -816,7 +816,7 @@ export function createBedSoftBodies() {
     new THREE.MeshStandardMaterial({ map: linenTexture(), color: 0xfff8ee, roughness: 0.93, vertexColors: true })
   );
   pillow.name = "bed_pillow";
-  pillow.position.set(0.0, mattressTopY + B.pillowHeightM * 0.46, -B.mattressLengthM * 0.5 + B.pillowDepthM * 0.92);
+  pillow.position.set(0.0, mattressTopY + B.pillowHeightM * 0.46, -B.mattressLengthM * 0.5 + B.pillowDepthM * 0.68);
   pillow.castShadow = true;
   pillow.receiveShadow = true;
   pillow.userData.skipSupport = true;

@@ -465,12 +465,55 @@ export function createErgonomicStoneSteps() {
     }
   }
 
+  // Adult-scale coastal timber safety railings (handrail height = 0.95 m above step nosing)
+  const railH = ERGONOMIC_STANDARDS.railing?.handrailHeightM || 0.95;
+  const railWoodTex = makeWarmWoodTexture("#9e6f44", "#6e4826", "#be8e5e");
+  const railMat = new THREE.MeshStandardMaterial({ map: railWoodTex, roughness: 0.84, metalness: 0.04 });
+  const postOffsetX = width * 0.5 + curbW * 0.5;
+  const postSteps = [0, 4, 8, 12, stepCount - 1];
+  for (const sx of [-1, 1]) {
+    const px = sx * postOffsetX;
+    for (const idx of postSteps) {
+      const topY = S.startY + (idx + 1) * riser;
+      const zCenter = S.startZ - (idx + 0.5) * treadPitch;
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, railH + 0.06, 10), railMat);
+      post.name = `stone_step_rail_post_${sx < 0 ? "L" : "R"}_${idx}`;
+      post.position.set(px, topY + railH * 0.5, zCenter);
+      post.castShadow = true;
+      post.receiveShadow = true;
+      post.userData.skipSupport = true;
+      group.add(post);
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.044, 10, 8), railMat);
+      cap.position.set(px, topY + railH + 0.03, zCenter);
+      cap.userData.skipSupport = true;
+      group.add(cap);
+    }
+    // Sloped continuous handrail & mid-rail connecting bottom post to top post
+    const z0 = S.startZ - 0.5 * treadPitch;
+    const z1 = S.startZ - (stepCount - 0.5) * treadPitch;
+    const y0 = S.startY + riser;
+    const y1 = S.startY + stepCount * riser;
+    const railLen = Math.hypot(z1 - z0, y1 - y0) + 0.14;
+    const slopeAngle = Math.atan2(y1 - y0, z0 - z1);
+    for (const [hFrac, rad, tag] of [[1.0, 0.028, "top"], [0.54, 0.018, "mid"]]) {
+      const rail = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, railLen, 10), railMat);
+      rail.name = `stone_step_handrail_${tag}_${sx < 0 ? "L" : "R"}`;
+      rail.position.set(px, (y0 + y1) * 0.5 + railH * hFrac, (z0 + z1) * 0.5);
+      rail.rotation.x = Math.PI * 0.5 + slopeAngle;
+      rail.castShadow = true;
+      rail.receiveShadow = true;
+      rail.userData.skipSupport = true;
+      group.add(rail);
+    }
+  }
+
   group.userData.ergonomics = {
     stepCount,
     riserM: riser,
     treadDepthM: treadDepth,
     treadPitchM: treadPitch,
     widthM: width,
+    railingHeightM: railH,
     startZ: S.startZ,
     endZ: S.endZ,
     startY: S.startY,

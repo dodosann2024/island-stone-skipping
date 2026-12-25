@@ -20,10 +20,11 @@ import { createBodyProxies } from "./physics/bodyProxies.js";
 import { createContactWorld } from "./physics/contactWorld.js";
 import { auditBoyArmature } from "./physics/boneAudit.js";
 import { createJointHarness } from "./physics/jointHarness.js";
+import { BOY_SCALE } from "./worldScaleConfig.js";
 
 // --- Exact Pier Standing Coordinates on the 26m Modular Island Pier ---
 const PIER_SPOT = MODULAR_PIER_SPOT.clone();
-const BOY_SCALE = 1.35;
+// BOY_SCALE imported from worldScaleConfig.js (Scheme C: 85% = 1.1475)
 const AIM_YAW_LIMIT = 0.66; // ~38 deg
 const SWEET_MIN = 0.68;
 const SWEET_MAX = 0.86;

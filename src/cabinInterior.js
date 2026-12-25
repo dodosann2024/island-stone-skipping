@@ -357,9 +357,9 @@ export function createCabinInterior(scene, schemeOverride = null) {
   group.position.copy(CABIN_INTERIOR_ORIGIN);
   group.visible = false;
 
-  const floorTex = floorboardTexture(roomW, roomD, 0.12);
-  const wallTexN = wallClapboardTexture(roomW, roomH, 0.125);
-  const wallTexSide = wallClapboardTexture(roomD, roomH, 0.125);
+  const floorTex = floorboardTexture(roomW, roomD, C.floorPlankWidthM || 0.14);
+  const wallTexN = wallClapboardTexture(roomW, roomH, C.wallPlankWidthM || 0.15);
+  const wallTexSide = wallClapboardTexture(roomD, roomH, C.wallPlankWidthM || 0.15);
   const wainTexN = beadboardTexture(roomW);
   const wainTexSide = beadboardTexture(roomD);
 
@@ -398,8 +398,8 @@ export function createCabinInterior(scene, schemeOverride = null) {
   const transomH = Math.max(0.12, roomH - doorH);
   addBox(new THREE.BoxGeometry(doorW + 0.08, transomH, wallT), wallMatN, [0, floorTop + doorH + transomH * 0.5, southZ], "cabin_wall_south_top");
 
-  // Beadboard wainscotting (0.68 m H) + Chair Rail + Baseboards + Corner Posts
-  const wainH = 0.68;
+  // Beadboard wainscotting (0.95 m adult chair-rail H) + Chair Rail + Baseboards + Corner Posts
+  const wainH = C.wainscotHeightM || 0.95;
   const wainT = 0.024;
   const wainMatN = new THREE.MeshStandardMaterial({ map: wainTexN, roughness: 0.82 });
   const wainMatSide = new THREE.MeshStandardMaterial({ map: wainTexSide, roughness: 0.82 });
@@ -465,8 +465,8 @@ export function createCabinInterior(scene, schemeOverride = null) {
   const threshold = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.08, 0.022, 0.12), darkWoodMat);
   threshold.position.set(0, floorTop + 0.011, southZ - 0.02);
   doorGroup.add(threshold);
-  for (const py of [0.42, 1.18]) {
-    const panel = new THREE.Mesh(new THREE.BoxGeometry(doorW - 0.24, 0.52, 0.016), trimMat);
+  for (const py of [doorH * 0.26, doorH * 0.70]) {
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(doorW - 0.24, doorH * 0.30, 0.016), trimMat);
     panel.position.set(0, floorTop + py, southZ - 0.044);
     doorGroup.add(panel);
   }
@@ -478,7 +478,7 @@ export function createCabinInterior(scene, schemeOverride = null) {
   knob.position.set(doorW * 0.34, handleY, southZ - 0.072);
   doorGroup.add(knob);
   const hook = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.008, 6, 12, Math.PI), brassMat);
-  hook.position.set(-(doorW * 0.5 + 0.26), floorTop + 1.08, innerHalfD - 0.035);
+  hook.position.set(-(doorW * 0.5 + 0.28), floorTop + 1.45, innerHalfD - 0.035);
   hook.rotation.z = Math.PI;
   doorGroup.add(hook);
   group.add(doorGroup);
@@ -551,10 +551,10 @@ export function createCabinInterior(scene, schemeOverride = null) {
   bed.name = "cabin_bed";
   const bw = B.frameWidthM;
   const bl = B.frameLengthM;
-  const railBottomY = floorTop + 0.075;
-  const railH = 0.068;
+  const railBottomY = floorTop + (B.underBedClearanceM || 0.16);
+  const railH = Math.max(0.08, B.frameHeightM - (B.underBedClearanceM || 0.16));
   const railCenterY = railBottomY + railH * 0.5;
-  const postW = 0.052;
+  const postW = 0.064;
   const headH = B.headboardHeightM;
   const footH = B.footboardHeightM;
   for (const sx of [-1, 1]) {
@@ -590,20 +590,23 @@ export function createCabinInterior(scene, schemeOverride = null) {
   hbTopRail.name = "cabin_bed_headboard";
   hbTopRail.position.set(0, floorTop + headH - 0.038, hbZ);
   hbTopRail.castShadow = true; bed.add(hbTopRail);
-  const hbMidRail = new THREE.Mesh(new THREE.BoxGeometry(bw - postW * 2, 0.036, 0.030), medWoodMat);
-  hbMidRail.position.set(0, floorTop + 0.28, hbZ); bed.add(hbMidRail);
+  const hbMidRail = new THREE.Mesh(new THREE.BoxGeometry(bw - postW * 2, 0.042, 0.034), medWoodMat);
+  hbMidRail.position.set(0, floorTop + B.mattressTopHeightM + 0.02, hbZ); bed.add(hbMidRail);
+  const hbSlatH = Math.max(0.24, headH - (B.mattressTopHeightM + 0.08));
   for (let i = -2; i <= 2; i++) {
-    const slat = new THREE.Mesh(new THREE.BoxGeometry(0.068, headH - 0.34, 0.022), warmWoodMat);
-    slat.position.set(i * 0.145, floorTop + 0.28 + (headH - 0.34) * 0.5, hbZ);
+    const slat = new THREE.Mesh(new THREE.BoxGeometry(0.076, hbSlatH, 0.024), warmWoodMat);
+    slat.position.set(i * (bw * 0.165), floorTop + B.mattressTopHeightM + 0.04 + hbSlatH * 0.5, hbZ);
     slat.castShadow = true; bed.add(slat);
   }
   const fbZ = bl * 0.5 - postW * 0.5;
   const fbTopRail = new THREE.Mesh(new THREE.BoxGeometry(bw - 0.02, 0.042, 0.040), trimMat);
   fbTopRail.position.set(0, floorTop + footH - 0.028, fbZ);
   fbTopRail.castShadow = true; bed.add(fbTopRail);
+  const fSlatBase = B.underBedClearanceM || 0.16;
+  const fSlatH = Math.max(0.18, footH - fSlatBase - 0.05);
   for (let i = -2; i <= 2; i++) {
-    const fSlat = new THREE.Mesh(new THREE.BoxGeometry(0.058, footH - 0.14, 0.020), warmWoodMat);
-    fSlat.position.set(i * 0.145, floorTop + 0.11 + (footH - 0.14) * 0.5, fbZ);
+    const fSlat = new THREE.Mesh(new THREE.BoxGeometry(0.068, fSlatH, 0.022), warmWoodMat);
+    fSlat.position.set(i * (bw * 0.165), floorTop + fSlatBase + fSlatH * 0.5, fbZ);
     bed.add(fSlat);
   }
   const bedding = createBedSoftBodies();
@@ -644,32 +647,34 @@ export function createCabinInterior(scene, schemeOverride = null) {
   const cupX = L.tableCenter.x - 0.22;
   const cupZ = L.tableCenter.z + 0.06;
   const mugMat = new THREE.MeshStandardMaterial({ color: 0xf4ece0, roughness: 0.32 });
-  const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.030, 0.075, 14), mugMat);
-  mug.position.set(cupX, tableTopY + 0.0375, cupZ); mug.castShadow = true; group.add(mug);
-  const mugRim = new THREE.Mesh(new THREE.TorusGeometry(0.034, 0.004, 8, 16), new THREE.MeshStandardMaterial({ color: 0x3f8480, roughness: 0.35 }));
-  mugRim.rotation.x = Math.PI / 2; mugRim.position.set(cupX, tableTopY + 0.073, cupZ); group.add(mugRim);
-  const mugHandle = new THREE.Mesh(new THREE.TorusGeometry(0.018, 0.005, 8, 12, Math.PI), mugMat);
-  mugHandle.rotation.z = -Math.PI / 2; mugHandle.position.set(cupX + 0.033, tableTopY + 0.038, cupZ); group.add(mugHandle);
+  const mugH = ERGONOMIC_STANDARDS.props.mugHeightM || 0.095;
+  const mugR = ERGONOMIC_STANDARDS.props.mugRadiusM || 0.040;
+  const mug = new THREE.Mesh(new THREE.CylinderGeometry(mugR, mugR * 0.88, mugH, 14), mugMat);
+  mug.position.set(cupX, tableTopY + mugH * 0.5, cupZ); mug.castShadow = true; group.add(mug);
+  const mugRim = new THREE.Mesh(new THREE.TorusGeometry(mugR - 0.002, 0.0045, 8, 16), new THREE.MeshStandardMaterial({ color: 0x3f8480, roughness: 0.35 }));
+  mugRim.rotation.x = Math.PI / 2; mugRim.position.set(cupX, tableTopY + mugH - 0.002, cupZ); group.add(mugRim);
+  const mugHandle = new THREE.Mesh(new THREE.TorusGeometry(mugH * 0.24, 0.006, 8, 12, Math.PI), mugMat);
+  mugHandle.rotation.z = -Math.PI / 2; mugHandle.position.set(cupX + mugR - 0.002, tableTopY + mugH * 0.5, cupZ); group.add(mugHandle);
   const steamBits = [];
   for (let i = 0; i < 3; i++) {
     const wisp = new THREE.Mesh(new THREE.SphereGeometry(0.018, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.26, depthWrite: false }));
     wisp.position.set(cupX, tableTopY + 0.10 + i * 0.04, cupZ);
     group.add(wisp); steamBits.push(wisp);
   }
-  const journalCover = new THREE.Mesh(new THREE.BoxGeometry(0.168, 0.008, 0.126), new THREE.MeshStandardMaterial({ color: 0x7c462b, roughness: 0.85 }));
-  journalCover.position.set(L.tableCenter.x + 0.02, tableTopY + 0.004, L.tableCenter.z + 0.11); journalCover.rotation.y = 0.18; group.add(journalCover);
-  const journalPages = new THREE.Mesh(new THREE.BoxGeometry(0.158, 0.010, 0.118), new THREE.MeshStandardMaterial({ map: openJournalTexture(), roughness: 0.88 }));
-  journalPages.position.set(L.tableCenter.x + 0.02, tableTopY + 0.010, L.tableCenter.z + 0.11); journalPages.rotation.y = 0.18; group.add(journalPages);
-  const lanternX = L.tableCenter.x + 0.30;
-  const lanternZ = L.tableCenter.z - 0.11;
-  const lantern = new THREE.PointLight(0xffc078, 1.8, 5.2, 1.6);
-  lantern.position.set(lanternX, tableTopY + 0.24, lanternZ); group.add(lantern);
-  const lanternBase = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.058, 0.024, 12), brassMat);
-  lanternBase.position.set(lanternX, tableTopY + 0.012, lanternZ); group.add(lanternBase);
-  const lanternGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.040, 0.044, 0.095, 12), new THREE.MeshStandardMaterial({ color: 0xffe4aa, emissive: 0xffb252, emissiveIntensity: 0.95, roughness: 0.22, transparent: true, opacity: 0.86 }));
-  lanternGlass.position.set(lanternX, tableTopY + 0.072, lanternZ); group.add(lanternGlass);
-  const lanternCap = new THREE.Mesh(new THREE.ConeGeometry(0.056, 0.042, 12), brassMat);
-  lanternCap.position.set(lanternX, tableTopY + 0.138, lanternZ); group.add(lanternCap);
+  const journalCover = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.010, 0.18), new THREE.MeshStandardMaterial({ color: 0x7c462b, roughness: 0.85 }));
+  journalCover.position.set(L.tableCenter.x + 0.04, tableTopY + 0.005, L.tableCenter.z + 0.14); journalCover.rotation.y = 0.18; group.add(journalCover);
+  const journalPages = new THREE.Mesh(new THREE.BoxGeometry(0.236, 0.012, 0.168), new THREE.MeshStandardMaterial({ map: openJournalTexture(), roughness: 0.88 }));
+  journalPages.position.set(L.tableCenter.x + 0.04, tableTopY + 0.012, L.tableCenter.z + 0.14); journalPages.rotation.y = 0.18; group.add(journalPages);
+  const lanternX = L.tableCenter.x + 0.42;
+  const lanternZ = L.tableCenter.z - 0.16;
+  const lantern = new THREE.PointLight(0xffc078, 1.9, 6.2, 1.5);
+  lantern.position.set(lanternX, tableTopY + 0.34, lanternZ); group.add(lantern);
+  const lanternBase = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.076, 0.036, 12), brassMat);
+  lanternBase.position.set(lanternX, tableTopY + 0.018, lanternZ); group.add(lanternBase);
+  const lanternGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.058, 0.155, 12), new THREE.MeshStandardMaterial({ color: 0xffe4aa, emissive: 0xffb252, emissiveIntensity: 0.95, roughness: 0.22, transparent: true, opacity: 0.86 }));
+  lanternGlass.position.set(lanternX, tableTopY + 0.112, lanternZ); group.add(lanternGlass);
+  const lanternCap = new THREE.Mesh(new THREE.ConeGeometry(0.074, 0.068, 12), brassMat);
+  lanternCap.position.set(lanternX, tableTopY + 0.224, lanternZ); group.add(lanternCap);
 
   // Spindle-Back Chair
   const chair = new THREE.Group();
@@ -680,6 +685,15 @@ export function createCabinInterior(scene, schemeOverride = null) {
   const seatTopY = floorTop + CH.seatHeightM;
   const seat = new THREE.Mesh(new THREE.BoxGeometry(CH.seatWidthM, seatThick * 0.68, CH.seatDepthM), vintageChairMat);
   seat.name = "cabin_chair_seat"; seat.position.y = seatTopY - seatThick * 0.34; seat.castShadow = true; seat.receiveShadow = true; chair.add(seat);
+  // Subtle woven linen booster cushion (0.06 m) resting on the 0.44 m adult wooden chair seat
+  if (CH.cushionThicknessM && CH.cushionThicknessM > 0.005) {
+    const cushionMat = new THREE.MeshStandardMaterial({ map: fabricTexture("#c97e53", "#dfb08b"), roughness: 0.92 });
+    const cushion = new THREE.Mesh(new THREE.BoxGeometry(CH.seatWidthM - 0.05, CH.cushionThicknessM, CH.seatDepthM - 0.05), cushionMat);
+    cushion.name = "cabin_chair_cushion";
+    cushion.position.set(0, seatTopY + CH.cushionThicknessM * 0.5, 0.01);
+    cushion.castShadow = true; cushion.receiveShadow = true;
+    chair.add(cushion);
+  }
   const seatUnder = new THREE.Mesh(new THREE.BoxGeometry(CH.seatWidthM - 0.024, seatThick * 0.42, CH.seatDepthM - 0.024), vintageDarkMat);
   seatUnder.position.y = seatTopY - seatThick * 0.82; seatUnder.userData.skipSupport = true; chair.add(seatUnder);
   const chairLegH = CH.seatHeightM - seatThick;
@@ -737,8 +751,8 @@ export function createCabinInterior(scene, schemeOverride = null) {
   const sootMat = new THREE.MeshStandardMaterial({ color: 0x1e1714, roughness: 0.96 });
   const hearthPad = new THREE.Mesh(new THREE.BoxGeometry(padW, padH, padD), stonePadMat);
   hearthPad.position.set(0, floorTop + padH * 0.5, (padD - fpD) * 0.5); hearthPad.receiveShadow = true; hearthPad.castShadow = true; fpGroup.add(hearthPad);
-  const openW = 0.52;
-  const openH = 0.44;
+  const openW = C.fireboxWidthM || 0.72;
+  const openH = C.fireboxHeightM || 0.62;
   const pierW = (fpW - openW) * 0.5;
   const bodyH = mantelH - 0.065 - padH;
   for (const sx of [-1, 1]) {
@@ -801,26 +815,26 @@ export function createCabinInterior(scene, schemeOverride = null) {
   }
   const topCap = new THREE.Mesh(new THREE.BoxGeometry(cabW + 0.04, 0.032, cabD + 0.04), trimMat);
   topCap.position.set(0, floorTop + cabH - 0.016, 0.01); topCap.castShadow = true; cabGroup.add(topCap);
-  const lowerTopY = floorTop + 0.50;
+  const lowerTopY = floorTop + cabH * 0.44;
   const midShelf = new THREE.Mesh(new THREE.BoxGeometry(cabW - boardT * 2, boardT, cabD - 0.02), warmWoodMat);
   midShelf.position.set(0, lowerTopY, 0); cabGroup.add(midShelf);
   const doorPanelW = (cabW - boardT * 2 - 0.018) * 0.5;
-  const doorPanelH = 0.42;
+  const doorPanelH = cabH * 0.44 - 0.08;
   for (const sx of [-1, 1]) {
     const cDoor = new THREE.Mesh(new THREE.BoxGeometry(doorPanelW, doorPanelH, 0.020), warmWoodMat);
     cDoor.position.set(sx * (doorPanelW * 0.5 + 0.005), floorTop + 0.06 + doorPanelH * 0.5, cabD * 0.5 - 0.012); cDoor.castShadow = true; cabGroup.add(cDoor);
     const cKnob = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 8), brassMat);
-    cKnob.position.set(sx * 0.042, floorTop + 0.34, cabD * 0.5 + 0.012); cabGroup.add(cKnob);
+    cKnob.position.set(sx * 0.048, floorTop + cabH * 0.30, cabD * 0.5 + 0.014); cabGroup.add(cKnob);
   }
-  const upperShelfY = floorTop + 0.83;
+  const upperShelfY = floorTop + cabH * 0.72;
   const upperShelf = new THREE.Mesh(new THREE.BoxGeometry(cabW - boardT * 2, boardT, cabD - 0.02), warmWoodMat);
   upperShelf.position.set(0, upperShelfY, 0); cabGroup.add(upperShelf);
   const bookSpecs = [
-    { x: -0.28, w: 0.036, h: 0.17, d: 0.13, c: 0xc25846, tilt: 0 },
-    { x: -0.238, w: 0.032, h: 0.155, d: 0.125, c: 0x3f7f86, tilt: 0 },
-    { x: -0.198, w: 0.038, h: 0.18, d: 0.13, c: 0xd4a24a, tilt: 0 },
-    { x: -0.154, w: 0.030, h: 0.145, d: 0.12, c: 0x5c8550, tilt: 0 },
-    { x: -0.095, w: 0.034, h: 0.165, d: 0.125, c: 0x865978, tilt: -0.22 },
+    { x: -0.34, w: 0.042, h: 0.25, d: 0.18, c: 0xc25846, tilt: 0 },
+    { x: -0.292, w: 0.038, h: 0.23, d: 0.175, c: 0x3f7f86, tilt: 0 },
+    { x: -0.246, w: 0.044, h: 0.26, d: 0.18, c: 0xd4a24a, tilt: 0 },
+    { x: -0.196, w: 0.036, h: 0.22, d: 0.17, c: 0x5c8550, tilt: 0 },
+    { x: -0.132, w: 0.040, h: 0.24, d: 0.175, c: 0x865978, tilt: -0.20 },
   ];
   for (const bk of bookSpecs) {
     const bm = new THREE.Mesh(new THREE.BoxGeometry(bk.w, bk.h, bk.d), new THREE.MeshStandardMaterial({ color: bk.c, roughness: 0.78 }));
@@ -840,25 +854,25 @@ export function createCabinInterior(scene, schemeOverride = null) {
   const plantGroup = new THREE.Group();
   plantGroup.name = "cabin_potted_plant";
   const potMat = new THREE.MeshStandardMaterial({ color: 0xb9643d, roughness: 0.80 });
-  const potBody = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.064, 0.16, 14), potMat);
-  potBody.position.y = floorTop + 0.08; potBody.castShadow = true; plantGroup.add(potBody);
-  const potRim = new THREE.Mesh(new THREE.CylinderGeometry(0.098, 0.092, 0.026, 14), potMat);
-  potRim.position.y = floorTop + 0.168; plantGroup.add(potRim);
-  const soil = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.082, 0.014, 12), new THREE.MeshStandardMaterial({ color: 0x3f2b1d, roughness: 0.96 }));
-  soil.position.y = floorTop + 0.162; plantGroup.add(soil);
+  const potBody = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.105, 0.26, 14), potMat);
+  potBody.position.y = floorTop + 0.13; potBody.castShadow = true; plantGroup.add(potBody);
+  const potRim = new THREE.Mesh(new THREE.CylinderGeometry(0.162, 0.152, 0.038, 14), potMat);
+  potRim.position.y = floorTop + 0.272; plantGroup.add(potRim);
+  const soil = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.135, 0.018, 12), new THREE.MeshStandardMaterial({ color: 0x3f2b1d, roughness: 0.96 }));
+  soil.position.y = floorTop + 0.264; plantGroup.add(soil);
   const leafCols = [0x3d8442, 0x4b994c, 0x326f39, 0x5aa653];
-  for (let i = 0; i < 11; i++) {
-    const ang = (i / 11) * Math.PI * 2 + (i % 2) * 0.25;
-    const tier = i < 5 ? 0 : 1;
-    const leafLen = tier === 0 ? 0.17 : 0.14;
-    const leafW = tier === 0 ? 0.056 : 0.044;
+  for (let i = 0; i < 13; i++) {
+    const ang = (i / 13) * Math.PI * 2 + (i % 2) * 0.25;
+    const tier = i < 6 ? 0 : 1;
+    const leafLen = tier === 0 ? 0.30 : 0.26;
+    const leafW = tier === 0 ? 0.095 : 0.078;
     const leafMat = new THREE.MeshStandardMaterial({ color: leafCols[i % leafCols.length], roughness: 0.78, side: THREE.DoubleSide });
     const frond = new THREE.Group();
-    frond.position.set(0, floorTop + 0.165, 0); frond.rotation.y = ang;
+    frond.position.set(0, floorTop + 0.268, 0); frond.rotation.y = ang;
     const blade = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), leafMat);
-    blade.scale.set(leafW * 0.5, 0.008, leafLen * 0.5);
-    blade.position.set(0, tier === 0 ? 0.07 : 0.125, leafLen * 0.42);
-    blade.rotation.x = tier === 0 ? 0.46 : 0.22; blade.castShadow = true;
+    blade.scale.set(leafW * 0.5, 0.012, leafLen * 0.5);
+    blade.position.set(0, tier === 0 ? 0.14 : 0.26, leafLen * 0.44);
+    blade.rotation.x = tier === 0 ? 0.42 : 0.18; blade.castShadow = true;
     frond.add(blade); plantGroup.add(frond);
   }
   plantGroup.position.set(L.plantCenter.x, 0, L.plantCenter.z);

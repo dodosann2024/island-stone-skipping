@@ -212,6 +212,19 @@ export function createSitStateMachine({ sitSolver, getBoy, applyWalkPose, bonePi
     const anchors = sitSolver.computeCanonicalTarget(desc);
     const fx = Math.sin(desc.seatYaw);
     const fz = Math.cos(desc.seatYaw);
+    const lxX = Math.cos(desc.seatYaw);
+    const lxZ = -Math.sin(desc.seatYaw);
+    const useClimbUp = Boolean(desc.requiresClimbUp);
+    const braceEdgeZ = desc.seatFrontZ - 0.03;
+    const braceCenter = new THREE.Vector3(
+      desc.seatCenter.x + fx * braceEdgeZ,
+      desc.seatTopY + 0.017,
+      desc.seatCenter.z + fz * braceEdgeZ
+    );
+    const handBraceTargets = {
+      L: braceCenter.clone().add(new THREE.Vector3(lxX * 0.145, 0, lxZ * 0.145)),
+      R: braceCenter.clone().add(new THREE.Vector3(-lxX * 0.145, 0, -lxZ * 0.145)),
+    };
 
     // ---- SEATED (State 10 of sit-down / State 1 of stand-up) ----
     if (state === "seated") {
@@ -313,6 +326,88 @@ export function createSitStateMachine({ sitSolver, getBoy, applyWalkPose, bonePi
         contactManager.syncErrors(diag?.contacts);
         markSitOwnership();
         return { state, phase: phaseName, progress: p, pos: boy.position.clone(), yaw: curYaw };
+      }
+
+      // Scheme C: Natural Child Climb-Up for high adult furniture (0.36-0.50 m seats)
+      if (useClimbUp) {
+        // 3. HandBrace (0.32 - 0.46): Slight knee dip & both hands reach onto seat front edge to brace
+        if (p < 0.46) {
+          const t = smoothstep(clamp((p - 0.32) / 0.14, 0, 1));
+          const dipPel = anchors.pelvisStanding.clone();
+          dipPel.y -= 0.035 * Math.sin(t * Math.PI * 0.65);
+          dipPel.x -= fx * 0.03 * t;
+          dipPel.z -= fz * 0.03 * t;
+          const diag = sitSolver.solve(desc, {
+            pelvisWorldPos: dipPel,
+            torsoLeanRad: lerp(0.04, 0.20, t),
+            footTargetL: anchors.stanceFootL,
+            footTargetR: anchors.stanceFootR,
+            handBraceTargets,
+            handBlend: t,
+            allowDangle: false,
+          });
+          contactManager.syncErrors(diag?.contacts);
+          markSitOwnership();
+          return { state, phase: "HandBrace", progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
+        }
+
+        // 4. ClimbLift (0.46 - 0.70): Push off with braced hands & legs; pelvis arcs smoothly up onto seat edge
+        if (p < 0.70) {
+          const t = smoothstep(clamp((p - 0.46) / 0.24, 0, 1));
+          const startLift = anchors.pelvisStanding.clone();
+          startLift.y -= 0.03;
+          startLift.x -= fx * 0.03;
+          startLift.z -= fz * 0.03;
+          const edgePel = new THREE.Vector3(
+            lerp(startLift.x, anchors.pelvisSeated.x, t),
+            lerp(startLift.y, anchors.pelvisSeated.y, t) + Math.sin(t * Math.PI) * 0.055,
+            lerp(startLift.z, anchors.pelvisSeated.z, t)
+          );
+          const diag = sitSolver.solve(desc, {
+            pelvisWorldPos: edgePel,
+            torsoLeanRad: lerp(0.20, 0.28, Math.sin(t * Math.PI * 0.7)),
+            footTargetL: t < 0.28 ? anchors.stanceFootL : undefined,
+            footTargetR: t < 0.28 ? anchors.stanceFootR : undefined,
+            forceDangle: t >= 0.28,
+            allowDangle: true,
+            handBraceTargets,
+            handBlend: 1.0,
+          });
+          contactManager.syncErrors(diag?.contacts);
+          markSitOwnership();
+          return { state, phase: "ClimbLift", progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
+        }
+
+        // 5. SeatContact (0.70 - 0.86): Buttocks settle solidly on seat surface; shins hang naturally
+        if (p < 0.86) {
+          const t = smoothstep(clamp((p - 0.70) / 0.16, 0, 1));
+          const pel = anchors.pelvisSeated.clone();
+          pel.y += (1 - t) * 0.012;
+          const diag = sitSolver.solve(desc, {
+            pelvisWorldPos: pel,
+            torsoLeanRad: lerp(0.22, anchors.targetTorsoLeanRad, t * 0.65),
+            forceDangle: true,
+            allowDangle: true,
+            handBraceTargets: t < 0.55 ? handBraceTargets : undefined,
+            handBlend: t < 0.55 ? 1.0 : lerp(0.35, 0.75, (t - 0.55) / 0.45),
+          });
+          contactManager.syncErrors(diag?.contacts);
+          markSitOwnership();
+          return { state, phase: "SeatContact", progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
+        }
+
+        // 6. Settle (0.86 - 1.00): Relax torso & settle hands onto thighs/desk, feet dangling naturally
+        const t = smoothstep(clamp((p - 0.86) / 0.14, 0, 1));
+        const diag = sitSolver.solve(desc, {
+          pelvisWorldPos: anchors.pelvisSeated,
+          torsoLeanRad: t > 0.96 ? undefined : lerp(lerp(0.22, anchors.targetTorsoLeanRad, 0.65), anchors.targetTorsoLeanRad, t),
+          forceDangle: true,
+          allowDangle: true,
+          handBlend: lerp(0.75, 1.0, t),
+        });
+        contactManager.syncErrors(diag?.contacts);
+        markSitOwnership();
+        return { state, phase: "Settle", progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
       }
 
       // 3. FootPlacement (0.32 - 0.40): Plant both feet stably in seated stance width
@@ -464,6 +559,101 @@ export function createSitStateMachine({ sitSolver, getBoy, applyWalkPose, bonePi
         bonePipeline.recordWrite("legs", "SitSolver_2BoneLegIK");
         bonePipeline.recordWrite("arms", "SitSolver_2BoneArmIK");
       };
+
+      // Scheme C: Natural Child Slide-Off / Hop-Down from high adult furniture (0.36-0.50 m seats)
+      if (useClimbUp) {
+        const startLean = anchors.targetTorsoLeanRad;
+        // 1. Prepare (0.00 - 0.18): Lean slightly forward & place both hands on seat front edge
+        if (p < 0.18) {
+          const t = smoothstep(clamp(p / 0.18, 0, 1));
+          const diag = sitSolver.solve(desc, {
+            pelvisWorldPos: anchors.pelvisSeated,
+            torsoLeanRad: lerp(startLean, 0.22, t),
+            forceDangle: true,
+            allowDangle: true,
+            handBraceTargets: t > 0.35 ? handBraceTargets : undefined,
+            handBlend: t > 0.35 ? smoothstep((t - 0.35) / 0.65) : lerp(1.0, 0.35, t / 0.35),
+          });
+          contactManager.syncErrors(diag?.contacts);
+          markStandOwnership();
+          return { state, phase: "Prepare", progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
+        }
+
+        // 2. SlideForward (0.18 - 0.44): Scoot buttocks forward to seat front lip while hands brace on edge
+        const lipPel = new THREE.Vector3(
+          desc.seatCenter.x + fx * (desc.seatFrontZ + 0.02),
+          anchors.pelvisSeated.y - 0.015,
+          desc.seatCenter.z + fz * (desc.seatFrontZ + 0.02)
+        );
+        if (p < 0.44) {
+          const t = smoothstep(clamp((p - 0.18) / 0.26, 0, 1));
+          const pel = new THREE.Vector3().lerpVectors(anchors.pelvisSeated, lipPel, t);
+          const diag = sitSolver.solve(desc, {
+            pelvisWorldPos: pel,
+            torsoLeanRad: lerp(0.22, 0.30, t),
+            forceDangle: true,
+            allowDangle: true,
+            handBraceTargets,
+            handBlend: 1.0,
+          });
+          contactManager.syncErrors(diag?.contacts);
+          markStandOwnership();
+          return { state, phase: "SlideForward", progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
+        }
+
+        // 3. ControlledDrop (0.44 - 0.72): Slide/hop smoothly off seat lip down to standing feet with soft knee cushion
+        const crouchPel = anchors.pelvisStanding.clone();
+        crouchPel.y -= 0.045;
+        if (p < 0.72) {
+          const t = smoothstep(clamp((p - 0.44) / 0.28, 0, 1));
+          const pel = new THREE.Vector3().lerpVectors(lipPel, crouchPel, t);
+          pel.y += Math.sin(t * Math.PI) * 0.018;
+          const touchedDown = t > 0.52;
+          const diag = sitSolver.solve(desc, {
+            pelvisWorldPos: pel,
+            torsoLeanRad: lerp(0.30, 0.14, t),
+            footTargetL: touchedDown ? anchors.stanceFootL : undefined,
+            footTargetR: touchedDown ? anchors.stanceFootR : undefined,
+            forceDangle: !touchedDown,
+            allowDangle: !touchedDown,
+            handBraceTargets: t < 0.55 ? handBraceTargets : undefined,
+            handBlend: t < 0.55 ? lerp(1.0, 0.2, t / 0.55) : 0.0,
+          });
+          contactManager.syncErrors(diag?.contacts);
+          markStandOwnership();
+          return { state, phase: "ControlledDrop", progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
+        }
+
+        // 4. Stabilize (0.72 - 0.88): Extend knees smoothly from soft landing crouch to upright stance
+        if (p < 0.88) {
+          const t = smoothstep(clamp((p - 0.72) / 0.16, 0, 1));
+          const pel = new THREE.Vector3().lerpVectors(crouchPel, anchors.pelvisStanding, t);
+          const diag = sitSolver.solve(desc, {
+            pelvisWorldPos: pel,
+            torsoLeanRad: lerp(0.14, 0.01, t),
+            footTargetL: anchors.stanceFootL,
+            footTargetR: anchors.stanceFootR,
+            handBlend: 0.0,
+            allowDangle: false,
+          });
+          contactManager.syncErrors(diag?.contacts);
+          markStandOwnership();
+          return { state, phase: "Stabilize", progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
+        }
+
+        // 5. Standing / Locomotion (0.88 - 1.00): Upright ready posture -> L1 handoff
+        const diag = sitSolver.solve(desc, {
+          pelvisWorldPos: anchors.pelvisStanding,
+          torsoLeanRad: 0.0,
+          footTargetL: anchors.stanceFootL,
+          footTargetR: anchors.stanceFootR,
+          handBlend: 0.0,
+          allowDangle: false,
+        });
+        contactManager.syncErrors(diag?.contacts);
+        markStandOwnership();
+        return { state, phase: p < 0.96 ? "Standing" : "Locomotion", progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
+      }
 
       // Tuck feet slightly back (~3.5 cm) under knees for real biomechanical push-off leverage
       const pushFootL = anchors.footL.clone().add(new THREE.Vector3(-fx * 0.035, 0, -fz * 0.035));

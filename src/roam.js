@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { CABIN_INTERIOR_ORIGIN } from "./cabinInterior.js";
-import { ERGONOMIC_STANDARDS, CABIN_LAYOUT } from "./worldScaleConfig.js";
+import { ERGONOMIC_STANDARDS, CABIN_LAYOUT, BOY_SCALE_FACTOR } from "./worldScaleConfig.js";
 import {
   createContactShadow,
   createLoungeDeformer,
@@ -129,8 +129,8 @@ export function createRoamSystem(ctx) {
       id: "lounge",
       label: "躺上躺椅",
       hint: "躺着看海",
-      pos: new THREE.Vector3(5.4 + Math.sin(-0.28) * 0.09, loungeGndY + 0.02, 6.9 + Math.cos(-0.28) * 0.09),
-      approach: new THREE.Vector3(6.02, loungeGndY, 7.22),
+      pos: new THREE.Vector3(5.4 + Math.sin(-0.28) * 0.02, loungeGndY + 0.02, 6.9 + Math.cos(-0.28) * 0.02),
+      approach: new THREE.Vector3(6.18, loungeGndY, 7.28),
       radius: 1.85,
       yaw: -0.28,
       kind: "lounge",
@@ -139,8 +139,8 @@ export function createRoamSystem(ctx) {
       id: "bench",
       label: "坐上木长椅",
       hint: "望向栈桥与潟湖",
-      pos: new THREE.Vector3(2.75 + Math.sin(-0.18) * 0.085, benchGndY, 7.55 + Math.cos(-0.18) * 0.085),
-      approach: new THREE.Vector3(2.65, benchGndY, 8.15),
+      pos: new THREE.Vector3(2.75 + Math.sin(-0.18) * 0.12, benchGndY, 7.55 + Math.cos(-0.18) * 0.12),
+      approach: new THREE.Vector3(2.64, benchGndY, 8.26),
       radius: 1.85,
       yaw: -0.18,
       kind: "sit",
@@ -149,8 +149,8 @@ export function createRoamSystem(ctx) {
       id: "cabin",
       label: "走进小木屋",
       hint: "推门进屋歇一歇",
-      pos: new THREE.Vector3(5.20, cabinPorchGndY, 2.99),
-      approach: new THREE.Vector3(5.20, cabinPorchGndY, 2.99),
+      pos: new THREE.Vector3(4.95, cabinPorchGndY, 3.45),
+      approach: new THREE.Vector3(4.95, cabinPorchGndY, 3.45),
       radius: 2.05,
       yaw: -0.38,
       kind: "cabin",
@@ -682,9 +682,9 @@ export function createRoamSystem(ctx) {
 
     // Bone-to-skin offsets measured on this rig: the seat contact sits just
     // below the pelvis/thigh line, not at the dangling feet.
-    let contactY = pelvis.y - 0.052;
-    if (pose === "lounge") contactY = Math.min(pelvis.y - 0.048, chest.y - 0.056);
-    if (pose === "lie") contactY = Math.min(pelvis.y - 0.048, chest.y - 0.042);
+    let contactY = pelvis.y - 0.052 * BOY_SCALE_FACTOR;
+    if (pose === "lounge") contactY = Math.min(pelvis.y - 0.048 * BOY_SCALE_FACTOR, chest.y - 0.056 * BOY_SCALE_FACTOR);
+    if (pose === "lie") contactY = Math.min(pelvis.y - 0.048 * BOY_SCALE_FACTOR, chest.y - 0.042 * BOY_SCALE_FACTOR);
 
     const surfaceY = (pose === "lie" && insideCabin) ? (CABIN_INTERIOR_ORIGIN.y + CABIN_LAYOUT.floorTopY + S.bed.mattressTopHeightM + 0.055) : sampleSupportY(support.root, pelvis.x, pelvis.z, support.fromY);
     if (surfaceY == null) return;
@@ -913,6 +913,8 @@ export function createRoamSystem(ctx) {
   }
 
   function enterCabin() {
+    sitStateMachine?.cancel();
+    restBlend = 0; restBlendTarget = 0; exitingPose = false;
     insideCabin = true;
     cabinInterior.group.visible = true;
     pose = "cabin";
@@ -923,14 +925,14 @@ export function createRoamSystem(ctx) {
     boy.position.copy(boyPos);
     boy.rotation.y = yaw;
     camera.position.set(
-      CABIN_INTERIOR_ORIGIN.x + CABIN_LAYOUT.halfW - 0.45,
-      CABIN_INTERIOR_ORIGIN.y + 1.52,
-      CABIN_INTERIOR_ORIGIN.z + CABIN_LAYOUT.halfD - 0.28
+      CABIN_INTERIOR_ORIGIN.x + CABIN_LAYOUT.halfW - 0.55,
+      CABIN_INTERIOR_ORIGIN.y + 1.72,
+      CABIN_INTERIOR_ORIGIN.z + CABIN_LAYOUT.halfD - 0.38
     );
     controls.target.set(
-      CABIN_INTERIOR_ORIGIN.x - 0.16,
-      CABIN_INTERIOR_ORIGIN.y + 0.72,
-      CABIN_INTERIOR_ORIGIN.z - 0.32
+      CABIN_INTERIOR_ORIGIN.x - 0.20,
+      CABIN_INTERIOR_ORIGIN.y + 0.85,
+      CABIN_INTERIOR_ORIGIN.z - 0.35
     );
     controls.update();
     audio.playUiChime();
@@ -939,6 +941,8 @@ export function createRoamSystem(ctx) {
   }
 
   function exitCabin() {
+    sitStateMachine?.cancel();
+    restBlend = 0; restBlendTarget = 0; exitingPose = false;
     insideCabin = false;
     cabinInterior.group.visible = false;
     pose = "stand";
@@ -1031,10 +1035,30 @@ export function createRoamSystem(ctx) {
         ctx.onPoseChange && ctx.onPoseChange(pose, f);
         return true;
       } else {
-        sitStateMachine.cancel();
         restTo.copy(cabinInterior.spots.bedLie);
         restTo.y = CABIN_INTERIOR_ORIGIN.y + CABIN_LAYOUT.floorTopY + S.bed.mattressTopHeightM;
         targetYaw = 0;
+        if (!opts.instant && !opts.skipSitTransition && !sitStateMachine.isSeated()) {
+          // Scheme C: Child climbs onto 0.45 m adult bed edge first, then reclines onto 1.95 m mattress!
+          const desc = buildFurnitureDescriptor("bed_sit");
+          restBlend = 0;
+          restBlendTarget = 0;
+          exitingPose = false;
+          sitStateMachine.startSit(desc, boyPos, yaw, {
+            duration: opts.duration || 1.8,
+            onSeatedComplete: () => {
+              sitStateMachine.cancel();
+              sitSolver.resetToRest?.();
+              beginRestTransition(restTo, targetYaw, "lie");
+              cabinInterior.setBedLoad?.(true);
+            },
+          });
+          boy.rotation.x = 0;
+          audio.playUiChime();
+          ctx.onPoseChange && ctx.onPoseChange(pose, f);
+          return true;
+        }
+        sitStateMachine.cancel();
       }
     } else if (f.kind === "lounge") {
       pose = "lounge";
