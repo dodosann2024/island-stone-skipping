@@ -472,14 +472,22 @@ export function createSitSolver({ scene, getBoy, getBones }) {
     const footR = toWorld(footXR, 0, pelvisLocalZ + footAdvanceR);
     footR.y = desc.groundYFn(footR.x, footR.z);
 
-    // Standing approach point right in front of seat front edge
+    // Standing approach point: for chairs tucked in front of a desk (desc.tableSurface),
+    // stand at the open side approachPoint so the boy NEVER stands inside the desk!
     const standLocalZ = desc.seatFrontZ + 0.24;
-    const standXZ = toWorld(0, 0, standLocalZ);
+    const useSideApproach = Boolean(desc.tableSurface && desc.approachPoint);
+    const standXZ = useSideApproach
+      ? desc.approachPoint.clone()
+      : toWorld(0, 0, standLocalZ);
     standXZ.y = desc.groundYFn(standXZ.x, standXZ.z);
 
-    const stanceFootL = toWorld(footXL, 0, standLocalZ + 0.01);
+    const stanceFootL = useSideApproach
+      ? new THREE.Vector3(standXZ.x + lxX * footXL + fx * 0.01, 0, standXZ.z + lxZ * footXL + fz * 0.01)
+      : toWorld(footXL, 0, standLocalZ + 0.01);
     stanceFootL.y = desc.groundYFn(stanceFootL.x, stanceFootL.z);
-    const stanceFootR = toWorld(footXR, 0, standLocalZ - 0.01);
+    const stanceFootR = useSideApproach
+      ? new THREE.Vector3(standXZ.x + lxX * footXR - fx * 0.01, 0, standXZ.z + lxZ * footXR - fz * 0.01)
+      : toWorld(footXR, 0, standLocalZ - 0.01);
     stanceFootR.y = desc.groundYFn(stanceFootR.x, stanceFootR.z);
 
     const standingPelvisHeight = BOY_ANTHROPOMETRICS.standingPelvisHeightM; // 0.3383 m at 85%
@@ -921,24 +929,25 @@ export function createSitSolver({ scene, getBoy, getBones }) {
       palmTargetR.y = surfYR + SKIN_OFFSETS.palmThicknessM;
       handSurfaceR = { y: surfYR, label: "thighR" };
     } else if (style === "chair_table" && desc.tableSurface) {
-      // Writing table: forearms & palms rest naturally ON TOP of the tabletop near the mug & open journal
+      // Writing table: forearms & palms rest cleanly ON TOP of the tabletop (palm + forearm radius clearance)
       const tTop = desc.tableSurface.topY;
       const tEdgeZ = desc.tableSurface.nearEdgeZ;
+      const DESK_CLEARANCE_M = 0.034;
       const shL = new THREE.Vector3();
       const shR = new THREE.Vector3();
       bones.UpperArmL.getWorldPosition(shL);
       bones.UpperArmR.getWorldPosition(shR);
-      // Left palm rests on tabletop toward the ceramic mug / left side of journal
+      // Left palm rests cleanly on tabletop toward the ceramic mug / left side of journal
       palmTargetL = new THREE.Vector3(
         shL.x - lxX * 0.01 + fx * fid.handShiftL,
-        tTop + SKIN_OFFSETS.palmThicknessM,
+        tTop + SKIN_OFFSETS.palmThicknessM + DESK_CLEARANCE_M,
         tEdgeZ + fz * 0.085 + fz * fid.handShiftL
       );
       handSurfaceL = { y: tTop, label: "tabletop" };
-      // Right palm rests on tabletop near the open journal
+      // Right palm rests cleanly on tabletop near the open journal
       palmTargetR = new THREE.Vector3(
         shR.x + lxX * 0.02 + fx * fid.handShiftR,
-        tTop + SKIN_OFFSETS.palmThicknessM,
+        tTop + SKIN_OFFSETS.palmThicknessM + DESK_CLEARANCE_M,
         tEdgeZ + fz * 0.105 + fz * fid.handShiftR
       );
       handSurfaceR = { y: tTop, label: "tabletop" };
@@ -998,7 +1007,7 @@ export function createSitSolver({ scene, getBoy, getBones }) {
     const relaxWristR = shoulderR.clone().add(new THREE.Vector3(-lxX * 0.09 * F + fx * 0.04 * F, -0.23 * F, -lxZ * 0.09 * F + fz * 0.04 * F));
 
     const isTableHands = style === "chair_table" && Boolean(desc.tableSurface) && !phaseState?.handBraceTargets;
-    const wristLiftY = (isTableHands ? 0.004 : 0.010) * F;
+    const wristLiftY = (isTableHands ? 0.020 : 0.010) * F;
     const wristBack = (isTableHands ? 0.048 : 0.044) * F;
     const wristSeatedL = palmTargetL.clone().add(new THREE.Vector3(lxX * 0.010 * F - fx * wristBack, wristLiftY, lxZ * 0.010 * F - fz * wristBack));
     const wristSeatedR = palmTargetR.clone().add(new THREE.Vector3(-lxX * 0.010 * F - fx * wristBack, wristLiftY, -lxZ * 0.010 * F - fz * wristBack));
@@ -1018,8 +1027,30 @@ export function createSitSolver({ scene, getBoy, getBones }) {
     const wristTargetL = new THREE.Vector3().lerpVectors(relaxWristL, wristSeatedL, smoothstep(handBlend));
     const wristTargetR = new THREE.Vector3().lerpVectors(relaxWristR, wristSeatedR, smoothstep(handBlend));
 
+    // Desk-slab clearance guard: never sweep wrists/forearms vertically through the wooden tabletop during enter/exit transitions
+    if (desc.tableSurface) {
+      const tTop = desc.tableSurface.topY;
+      const tBot = tTop - 0.095;
+      const safeTop = tTop + 0.052;
+      const nearEdge = desc.tableSurface.nearEdgeZ;
+      for (const wt of [wristTargetL, wristTargetR]) {
+        const overDeskDepth = (wt.z - nearEdge) * fz + (wt.x - desc.seatCenter.x) * fx;
+        if (wt.y < safeTop && wt.y > tBot - 0.06) {
+          if (handBlend >= 0.30 && !phaseState?.handBraceTargets) {
+            wt.y = safeTop;
+          } else if (overDeskDepth > -0.10) {
+            wt.x -= fx * (overDeskDepth + 0.12);
+            wt.z -= fz * (overDeskDepth + 0.12);
+            if (wt.y > tBot - 0.04) wt.y = tBot - 0.05;
+          }
+        }
+      }
+      clampReach(shoulderL, wristTargetL);
+      clampReach(shoulderR, wristTargetR);
+    }
+
     // Natural outward + slightly backward + downward elbow poles (raised slightly for tabletop rest)
-    const elbowDropY = isTableHands ? -0.14 : -0.35;
+    const elbowDropY = isTableHands ? 0.04 : -0.35;
     const elbowBack = 0.32;
     const elbowPoleL = new THREE.Vector3(lxX * 0.85 - fx * elbowBack, elbowDropY, lxZ * 0.85 - fz * elbowBack).normalize();
     const elbowPoleR = new THREE.Vector3(-lxX * 0.85 - fx * elbowBack, elbowDropY, -lxZ * 0.85 - fz * elbowBack).normalize();

@@ -356,32 +356,36 @@ export function createSitStateMachine({ sitSolver, getBoy, applyWalkPose, bonePi
           return { state, phase: "HandBrace", progress: p, pos: boy.position.clone(), yaw: curYaw };
         }
 
-        // 4. LegLiftAndPush (0.44 - 0.60): Torso leans over hands, right leg lifts up toward seat while left leg & arms push CoM up
+        // Clearance-first vertical climb-up height: pelvis ALWAYS clears seatTopY + buttock offset + 55 mm BEFORE moving horizontally over seat
+        const climbClearY = Math.max(anchors.pelvisSeated.y + 0.062, desc.seatTopY + 0.145);
+
+        // 4. LegLiftAndPush (0.44 - 0.60): Lift pelvis vertically ABOVE seat pan FIRST, then begin translating horizontally over seat
         if (p < 0.60) {
           const t = smoothstep(clamp((p - 0.44) / 0.16, 0, 1));
+          const yT = smoothstep(clamp(t / 0.50, 0, 1));
+          const xzT = smoothstep(clamp((t - 0.40) / 0.60, 0, 1)) * 0.55;
           const curYaw = desc.seatYaw + pivotYawOffset * (1 - t * 0.25);
           const startLift = anchors.pelvisStanding.clone();
           startLift.y -= 0.030;
           startLift.x -= fx * 0.032;
           startLift.z -= fz * 0.032;
           const midPel = new THREE.Vector3(
-            lerp(startLift.x, anchors.pelvisSeated.x, t * 0.62),
-            lerp(startLift.y, anchors.pelvisSeated.y, t * 0.72) + Math.sin(t * Math.PI) * 0.042,
-            lerp(startLift.z, anchors.pelvisSeated.z, t * 0.62)
+            lerp(startLift.x, anchors.pelvisSeated.x, xzT),
+            lerp(startLift.y, climbClearY, yT),
+            lerp(startLift.z, anchors.pelvisSeated.z, xzT)
           );
-          // Lift right foot upward/back toward seat height while left foot pushes off floor
           const liftFootR = anchors.stanceFootR.clone();
-          liftFootR.y += Math.sin(t * Math.PI * 0.85) * 0.155;
-          liftFootR.x -= fx * 0.06 * t;
-          liftFootR.z -= fz * 0.06 * t;
+          liftFootR.y += Math.sin(t * Math.PI * 0.85) * 0.165;
+          liftFootR.x -= fx * 0.04 * xzT;
+          liftFootR.z -= fz * 0.04 * xzT;
           const pushFootL = anchors.stanceFootL.clone();
-          pushFootL.y += Math.max(0, t - 0.55) * 0.08;
+          pushFootL.y += Math.max(0, t - 0.48) * 0.10;
           const diag = sitSolver.solve(desc, {
             pelvisWorldPos: midPel,
-            torsoLeanRad: lerp(0.24, 0.30, Math.sin(t * Math.PI * 0.75)),
-            footTargetL: t < 0.72 ? pushFootL : undefined,
-            footTargetR: liftFootR,
-            forceDangle: false,
+            torsoLeanRad: lerp(0.24, 0.28, Math.sin(t * Math.PI * 0.75)),
+            footTargetL: t < 0.55 ? pushFootL : undefined,
+            footTargetR: t < 0.55 ? liftFootR : undefined,
+            forceDangle: t >= 0.55,
             allowDangle: true,
             handBraceTargets,
             handBlend: 1.0,
@@ -392,17 +396,19 @@ export function createSitStateMachine({ sitSolver, getBoy, applyWalkPose, bonePi
           return { state, phase: "ClimbLegLift", progress: p, pos: boy.position.clone(), yaw: curYaw };
         }
 
-        // 5. PivotAndSettle (0.60 - 0.78): Rotate pelvis cleanly into seated yaw; buttocks settle onto load-bearing zone; legs clear front edge
+        // 5. PivotAndSettle (0.60 - 0.78): Finish horizontal translation ABOVE seat pan FIRST, then lower buttocks gently onto seat
         if (p < 0.78) {
           const t = smoothstep(clamp((p - 0.60) / 0.18, 0, 1));
+          const xzT = smoothstep(clamp(t / 0.60, 0, 1));
+          const yT = smoothstep(clamp((t - 0.42) / 0.58, 0, 1));
           const curYaw = desc.seatYaw + pivotYawOffset * 0.75 * (1 - t);
-          const startPel = new THREE.Vector3(
-            lerp(anchors.pelvisStanding.x - fx * 0.032, anchors.pelvisSeated.x, 0.62),
-            lerp(anchors.pelvisStanding.y - 0.030, anchors.pelvisSeated.y, 0.72),
-            lerp(anchors.pelvisStanding.z - fz * 0.032, anchors.pelvisSeated.z, 0.62)
+          const startPelX = lerp(anchors.pelvisStanding.x - fx * 0.032, anchors.pelvisSeated.x, 0.55);
+          const startPelZ = lerp(anchors.pelvisStanding.z - fz * 0.032, anchors.pelvisSeated.z, 0.55);
+          const pel = new THREE.Vector3(
+            lerp(startPelX, anchors.pelvisSeated.x, xzT),
+            lerp(climbClearY, anchors.pelvisSeated.y, yT),
+            lerp(startPelZ, anchors.pelvisSeated.z, xzT)
           );
-          const pel = new THREE.Vector3().lerpVectors(startPel, anchors.pelvisSeated, t);
-          pel.y += Math.sin(t * Math.PI) * 0.022;
           const diag = sitSolver.solve(desc, {
             pelvisWorldPos: pel,
             torsoLeanRad: lerp(0.26, 0.14, t),
@@ -601,15 +607,17 @@ export function createSitStateMachine({ sitSolver, getBoy, applyWalkPose, bonePi
           return { state, phase: "Prepare", progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
         }
 
-        // 2. SlideForward (0.18 - 0.44): Scoot buttocks forward to seat front lip while hands brace on edge
+        // 2. SlideForward (0.18 - 0.44): Scoot buttocks forward ABOVE seat pan past the front lip while hands brace
+        const slideClearY = Math.max(anchors.pelvisSeated.y + 0.028, desc.seatTopY + 0.115);
         const lipPel = new THREE.Vector3(
-          desc.seatCenter.x + fx * (desc.seatFrontZ + 0.02),
-          anchors.pelvisSeated.y - 0.015,
-          desc.seatCenter.z + fz * (desc.seatFrontZ + 0.02)
+          desc.seatCenter.x + fx * (desc.seatFrontZ + 0.085),
+          slideClearY,
+          desc.seatCenter.z + fz * (desc.seatFrontZ + 0.085)
         );
         if (p < 0.44) {
           const t = smoothstep(clamp((p - 0.18) / 0.26, 0, 1));
           const pel = new THREE.Vector3().lerpVectors(anchors.pelvisSeated, lipPel, t);
+          pel.y = Math.max(pel.y, slideClearY);
           const diag = sitSolver.solve(desc, {
             pelvisWorldPos: pel,
             torsoLeanRad: lerp(0.22, 0.30, t),
@@ -623,13 +631,18 @@ export function createSitStateMachine({ sitSolver, getBoy, applyWalkPose, bonePi
           return { state, phase: "SlideForward", progress: p, pos: boy.position.clone(), yaw: desc.seatYaw };
         }
 
-        // 3. ControlledDrop (0.44 - 0.72): Slide/hop smoothly off seat lip down to standing feet with soft knee cushion
+        // 3. ControlledDrop (0.44 - 0.72): Clear front lip horizontally FIRST, then drop smoothly onto standing feet
         const crouchPel = anchors.pelvisStanding.clone();
         crouchPel.y -= 0.045;
         if (p < 0.72) {
           const t = smoothstep(clamp((p - 0.44) / 0.28, 0, 1));
-          const pel = new THREE.Vector3().lerpVectors(lipPel, crouchPel, t);
-          pel.y += Math.sin(t * Math.PI) * 0.018;
+          const xzT = smoothstep(clamp(t / 0.50, 0, 1));
+          const yT = smoothstep(clamp((t - 0.28) / 0.72, 0, 1));
+          const pel = new THREE.Vector3(
+            lerp(lipPel.x, crouchPel.x, xzT),
+            lerp(lipPel.y, crouchPel.y, yT),
+            lerp(lipPel.z, crouchPel.z, xzT)
+          );
           const touchedDown = t > 0.52;
           const diag = sitSolver.solve(desc, {
             pelvisWorldPos: pel,
