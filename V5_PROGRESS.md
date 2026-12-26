@@ -7,15 +7,17 @@
 - Task 1 checkpoint (visual FAIL): `48daa5b`
 - Task 2: `8c2f0ad`
 - Task 3 checkpoint (visual FAIL): `a8dae02`
-- Task 4 checkpoint (visual FAIL): pending this commit
+- Task 4 checkpoint (visual FAIL): `235c664`
+- Task 5: pending this commit
 - Do not merge `main`, do not deploy live, do not touch `l1-review` / PR #6.
 
 ## Current task number
-- Task 4 visual acceptance: **FAIL**. Next: Task 5.
+- Task 5 visual acceptance: **PASS**. Next: Task 6.
 
 ## Passed tasks
 - Task 0: audit/checkpoint only.
 - Task 2: beach lounger recline. Body lies lengthwise on the striped canvas. Head rests on the backrest. Hips and thighs sit in the canvas. Feet hang at the foot end. No wood-rail clip in the acceptance views.
+- Task 5: bench, campfire-log, and cabin desk-chair sit contact. All three seats show a settled child sit. Thighs rest on the seat. Calves clear the front edge. Feet dangle, which is allowed on adult-height seats. Skinned penetration audit reported `anyRealPenetration === false` for bench, campfire, and chair.
 
 ## Failed tasks
 - Task 1: Fix character feet and shoes. Numeric checks passed. In-game bare feet and floor sandals did not.
@@ -23,7 +25,6 @@
 - Task 4: Fix quilt and sleep. Hat and shoes leave the body. Sleep visuals still fail.
 
 ## Pending tasks
-- Task 5: Bench, campfire-log, and cabin desk-chair sit contact (inferred; no separate V5 spec was found)
 - Task 6: Walking and stairs (inferred)
 - Task 7: Continuous island life-scene visual regression (inferred)
 
@@ -65,6 +66,24 @@ Sleep visuals fail:
 - Bare feet poke up through the quilt at the foot end. The quilt does not cover the feet.
 - Quilt covers the torso and legs, but the drape over the feet is incomplete.
 
+## Task 5 visual result
+Bench sit passes:
+- The child sits on the weathered bench seat with hands on the thighs.
+- Side and front views show the seat under the hips and thighs.
+- Sandals hang above the sand. Calves clear the front seat edge.
+- Contact close-up shows intact worn sandals and no bench clip.
+
+Campfire-log sit passes:
+- The child sits on the mossy log with hands on the thighs.
+- Side view shows the log supporting the seat.
+- Feet hang in front of the log. No log penetration is visible.
+
+Cabin desk-chair sit passes:
+- Indoor Stage 11 camera shows the child seated on the striped chair at the desk, facing the open book, with sandals hanging above the floor.
+- Contact close-up shows the thighs on the striped cushion and the calves/sandals clear of the seat and the wooden footrest.
+- The 3/4, side, and front desk cameras crop the legs behind the tabletop. Those shots still show a seated torso and arms at the desk. Full-body confirmation is `/opt/cursor/artifacts/task5_chair_stage11.png`.
+- First chair capture used outdoor camera offsets and photographed the cabin wall. That was a camera placement error. Indoor recapture is the acceptance set.
+
 ## Failed methods
 - Calf-cut / seam patches and cream sock stand-ins.
 - Procedural SDF / Surface Nets feet welded to leftover artist toes.
@@ -75,6 +94,7 @@ Sleep visuals fail:
 - Task 3 lie attempt A: pitch neck/head backward and lower the pillow keep-out height. The hat brim cut through the head, and the head still did not rest on the pillow. Reverted.
 - Task 3 lie attempt B: keep the original head pitch and only lower the pillow keep-out height. Recaptured lie views still showed the same head/pillow gap. Reverted. No further Task 3 parameter tuning.
 - Task 4 attempt A: add `footL` / `footR` quilt colliders so the drape would rise over the feet. Recaptured sleep views still showed bare feet poking through the quilt. No further Task 4 collider-depth tuning.
+- Task 5 first chair capture: outdoor boy-relative camera offsets placed the camera inside the cabin wall. Recapture used indoor cameras. No pose code change was required.
 
 ## Current concrete errors
 1. Task 1 bare feet are incomplete as authored cartoon feet.
@@ -84,7 +104,7 @@ Sleep visuals fail:
 5. Barefoot bed shots still inherit Task 1 feet.
 
 ## Next concrete action
-- Capture Task 5 bench, campfire-log, and cabin desk-chair sit contacts. Make one bounded fix if those visuals fail, then continue.
+- Capture Task 6 walking and stairs. Make one bounded fix if those visuals fail, then continue to Task 7.
 
 ## Test commands
 - `npm run build` — passed
@@ -92,6 +112,7 @@ Sleep visuals fail:
 - `node skills/character-anatomy/scripts/audit_character_rig.mjs` — passed
 - `node skills/object-manipulation/scripts/verify_prop_ownership.mjs` — passed
 - `node skills/blender-modeling/scripts/verify_glb_pipeline.mjs` — passed
+- `node skills/locomotion/scripts/audit_gait_metrics.mjs` — pending Task 6 rerun
 
 ## Paths to acceptance screenshots/videos
 - `/opt/cursor/artifacts/task1_01_shod_front.png`
@@ -129,3 +150,16 @@ Sleep visuals fail:
 - `/opt/cursor/artifacts/task4b_05_sleep_top.png`
 - `/opt/cursor/artifacts/task4b_06_hat_nightstand.png`
 - `/opt/cursor/artifacts/task4b_07_shoes_floor.png`
+- `/opt/cursor/artifacts/task5_bench_34.png`
+- `/opt/cursor/artifacts/task5_bench_side.png`
+- `/opt/cursor/artifacts/task5_bench_front.png`
+- `/opt/cursor/artifacts/task5_bench_contact.png`
+- `/opt/cursor/artifacts/task5_campfire_34.png`
+- `/opt/cursor/artifacts/task5_campfire_side.png`
+- `/opt/cursor/artifacts/task5_campfire_front.png`
+- `/opt/cursor/artifacts/task5_campfire_contact.png`
+- `/opt/cursor/artifacts/task5_chair_34.png`
+- `/opt/cursor/artifacts/task5_chair_side.png`
+- `/opt/cursor/artifacts/task5_chair_front.png`
+- `/opt/cursor/artifacts/task5_chair_contact.png`
+- `/opt/cursor/artifacts/task5_chair_stage11.png`
