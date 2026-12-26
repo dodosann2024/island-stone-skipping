@@ -1,65 +1,67 @@
 # V5.0 Progress
 
 ## Current Git commit
-- Branch: `cursor/v5-task0-task1-feet-c061`
+- Branch: `cursor/v5-remodel-feet-sandals-c061`
 - Starting checkpoint: `commercial-rebuild` `fd679ab1ecc18fc65b89781d91efc492c9e21425`
+- Task 0 baseline: `2347920`
 - Do not merge `main`, do not deploy live, do not touch `l1-review` / PR #6.
 
 ## Current task number
-- Task 0 complete after this baseline commit. Next: Task 1.
+- Task 1 visual acceptance: **FAIL**. Checkpoint saved. Next: Task 2.
 
 ## Passed tasks
-- None yet. Task 0 is an audit/checkpoint, not a visual gameplay fix.
+- Task 0: audit/checkpoint only.
+
+## Failed tasks
+- Task 1: Fix character feet and shoes. Numeric checks passed. In-game bare feet and floor sandals did not.
 
 ## Pending tasks
-- Task 1: Fix character feet and shoes
 - Task 2: Fix beach lounger pose
 - Task 3: Fix bed poses
 - Task 4: Fix quilt and sleep
+- Task 5: Bench, campfire-log, and cabin desk-chair sit contact (inferred; no separate V5 spec was found)
+- Task 6: Walking and stairs (inferred)
+- Task 7: Continuous island life-scene visual regression (inferred)
+
+## Task 1 visual result
+Shod views keep the original worn sandals and look intact.
+
+Barefoot views still fail:
+- Feet read as faceted tubes with blob toes, not the authored cartoon toes.
+- A hard cylindrical cuff remains at the calf join.
+- Side view is a sausage/clog silhouette with weak heel and instep.
+- Close-up still shows the calf seam and missing artist toe shape.
+
+Floor sandals are independent closed objects, but they are crude block shells with ribbon straps and cube buckles. They do not match the worn artist sandals.
+
+## Failed methods
+- Calf-cut / seam patches and cream sock stand-ins.
+- Procedural SDF / Surface Nets feet welded to leftover artist toes.
+- Blender metaball / voxel remesh: boxy joins, swollen toes, thick generic sandals.
+- Blender loft + voxel remesh with attached cartoon toes: current in-game checkpoint. Complete volumes, wrong anatomy and seam.
+- Albedo extraction of original skin faces, then hole fill: artist toes survived, strap channels stayed open and jagged.
+- Recolor the full original foot and deflate straps: melted blob feet, lost toes, sandals still holed.
 
 ## Current concrete errors
-1. Beach lounger: body reads as a stiff floating plank; hips/back contact is not visually trustworthy. Deferred to Task 2.
-2. Bed sit: feet look incomplete after shoes come off. Task 1.
-3. Bed lie: head/pillow/body/mattress/quilt relationship is wrong. Deferred to Tasks 3–4.
-4. Shoes appear on the cabin floor, but the character does not keep complete bare feet. Task 1.
-5. Later edits left cream capsule “sleep socks” as a stand-in for missing feet.
-
-## Task 0 git findings
-History was inspected; the project was not rolled back.
-
-| Feature | Last known stronger implementation | Notes vs current `fd679ab` |
-|---|---|---|
-| Lounger pose | `d0a27de` / `54cacac` visual polish; `6767de0` clearance | Current screenshot still shows floating/stiff lie. Numeric LKG is not visual proof. |
-| Bed pose | `cb33405` pillow/mattress clearance; `3717c1c` cabin lie | Current sit/lie screenshots fail visual contact and feet. |
-| Bench sit | `5c7f191` / `8fe155d` | Keep; do not regress in Task 1. |
-| Campfire log sit | `8fe155d` | Keep. |
-| Cabin desk-chair sit | `5aec0c3` | Keep. |
-| Walking | `169734b` gait + `8fe155d` sole clamp | Keep. |
-| Stairs | `eec7fa4` / `70b1563` | Keep. |
-| Stone skipping | `db48242` / original `d3a8002` | Keep. |
-| Shoe/hat sleep props | `39558fb` introduced runtime shoe split + cream socks; `f71e116` hand-owned transfer | Socks were a hole-cover, not real feet. |
-
-Tags seen: `v-p1-sit-static-582bd6b`, `v-p2-outdoor-sit-d0a27de`, `v-phase1-stable`, `v-world-scale-scheme-c-a02d60c`, `v-stage10-baseline-09cd2bf`, `v-pre-regression-governance`, `v-cabin-miniature-3717c1c`, `v-pre-commercial-rebuild-59015ed`.
-
-## Asset inspection for Task 1
-- `public/models/straw_hat_boy_rigged.glb`: 1 watertight skinned mesh, 27,276 verts, 47,194 tris, 18 bones, 1 material.
-- Shoes/sandals are the foot mesh. There is no separate inner bare-foot mesh.
-- Runtime `src/physics/childAccessories.js` classifies `y < 0.072` as shoes, hides those triangles, and shows cream capsules (`0xf0e4cf`).
-- After hiding shoe triangles, the left lower body remainder is a shin/ankle stump (`y ≈ 0.066–0.133`), not a complete foot.
-- Reproduced in-game: shod sandals look intact; barefoot legs end in pale incomplete stubs while extracted sandals sit on the floor.
-
-## Failed attempts
-- None yet.
+1. Task 1 bare feet are incomplete as authored cartoon feet.
+2. Task 1 floor sandals are independent but not intact artist sandals.
+3. Beach lounger: body reads as a stiff floating plank; hips/back contact is not visually trustworthy.
+4. Bed sit/lie: head/pillow/body/mattress/quilt relationship is wrong. Barefoot bed shots still inherit Task 1 feet.
 
 ## Next concrete action
-- Task 1: build complete skin-colored skinned bare feet, keep left/right shoes as independent props, preserve worn sandal appearance, then capture the 6 acceptance screenshots.
+- Continue Task 2. Do not reopen Task 1 unless a later pass is requested.
 
 ## Test commands
-- `npm run build`
-- `node skills/character-anatomy/scripts/audit_character_rig.mjs`
-- `node skills/object-manipulation/scripts/verify_prop_ownership.mjs`
-- `npm run test:stage1`
+- `npm run build` — passed
+- `npm run test:stage1` — passed
+- `node skills/character-anatomy/scripts/audit_character_rig.mjs` — passed
+- `node skills/object-manipulation/scripts/verify_prop_ownership.mjs` — passed
+- `node skills/blender-modeling/scripts/verify_glb_pipeline.mjs` — passed
 
 ## Paths to acceptance screenshots/videos
-- Reproduction (pre-fix): `/tmp/v5_repro/repro_shod_front.png`, `/tmp/v5_repro/repro_barefoot_cabin.png`, `/tmp/v5_repro/repro_barefoot_feet.png`
-- Task 1 acceptance shots: pending
+- `/opt/cursor/artifacts/task1_01_shod_front.png`
+- `/opt/cursor/artifacts/task1_02_shod_side.png`
+- `/opt/cursor/artifacts/task1_03_barefoot_front.png`
+- `/opt/cursor/artifacts/task1_04_barefoot_side.png`
+- `/opt/cursor/artifacts/task1_05_barefoot_closeup.png`
+- `/opt/cursor/artifacts/task1_06_shoes_floor_closeup.png`
