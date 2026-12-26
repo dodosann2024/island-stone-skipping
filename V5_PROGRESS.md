@@ -9,11 +9,12 @@
 - Task 3 checkpoint (visual FAIL): `a8dae02`
 - Task 4 checkpoint (visual FAIL): `235c664`
 - Task 5: `4088796`
-- Task 6: pending this commit
+- Task 6: `53e6dd6`
+- Task 7 checkpoint (visual FAIL): this commit
 - Do not merge `main`, do not deploy live, do not touch `l1-review` / PR #6.
 
 ## Current task number
-- Task 6 visual acceptance: **PASS**. Next: Task 7.
+- Task 7 visual acceptance: **FAIL**. V5.0 pipeline checkpointed. No further looping.
 
 ## Passed tasks
 - Task 0: audit/checkpoint only.
@@ -25,9 +26,10 @@
 - Task 1: Fix character feet and shoes. Numeric checks passed. In-game bare feet and floor sandals did not.
 - Task 3: Fix bed poses. Bed-edge sit is visually seated. Bed lie still fails head/pillow contact.
 - Task 4: Fix quilt and sleep. Hat and shoes leave the body. Sleep visuals still fail.
+- Task 7: Continuous island life-scene. Navigation, sits, stairs, stone skipping, and prop ownership completed. Sleep visuals still fail from inherited Task 3 / Task 4 defects.
 
 ## Pending tasks
-- Task 7: Continuous island life-scene visual regression
+- None. Tasks 0 through 7 have a recorded visual result.
 
 ## Task 1 visual result
 Shod views keep the original worn sandals and look intact.
@@ -104,6 +106,25 @@ Capture notes:
 - First ascent-side, descent-3/4, and descent-feet cameras were blocked by foreground leaves or a mossy rock. Those were camera placement errors. Recapture from the open beach-side of the stairs is the acceptance set. No locomotion code change was required.
 - Mid-stair diagnostic `stanceTreadErrorMm` can read high during swing. Acceptance used the rendered foot contact, `riserClipCount = 0`, and stance slip `0.271 mm`.
 
+## Task 7 visual result
+Continuous 9-segment life-scene navigation completed with 0 console errors, 0 page errors, 0 bone-ownership violations, and `teleportCount = 0`.
+
+These segments read correctly in the keyframes:
+- Pier stone skipping reached 6 skips and score 165. The child stands on the pier in worn hat and sandals.
+- Bench sit, campfire-log sit, and beach lounger recline match the Task 2 / Task 5 poses.
+- Stair ascent shows the child on the stone treads between the railings.
+- Cabin desk-chair sit shows the child seated at the desk.
+- Wake stand shows the child upright beside the bed with hat and both sandals worn again.
+- Stair descent and return-to-beach show the child back on the island in worn clothes.
+
+Task 7 still fails visual acceptance:
+- Bed sleep inherits Task 3 / Task 4. Eyes stay open. The head stays lifted toward the camera with a gap above the pillow. Bare feet poke up through the quilt. Floor sandals remain the crude Task 1 shells.
+- Segment 1 keyframe was taken at walk target `(0.0, 9.2)`, which is the pier boards, so `/opt/cursor/artifacts/task7_01_beach_walk.png` shows pier planks rather than open sand. The later return shot `/opt/cursor/artifacts/task7_09b_return_beach.png` is on sand.
+- Porch keyframe `/opt/cursor/artifacts/task7_06b_cabin_porch.png` has a foreground bush covering the lower body and feet.
+- Original numeric report marked segment 8 `ok: false` because wake pose read `stand` after `roamStand()`. Recapture later observed wake pose `cabin` with hat and sandals worn and `teleportCount = 0`. Sleep visuals remain the acceptance failure.
+
+No Task 7 pose or quilt code change was attempted. The remaining sleep defects are the same Task 3 / Task 4 failures already checkpointed after bounded attempts.
+
 ## Failed methods
 - Calf-cut / seam patches and cream sock stand-ins.
 - Procedural SDF / Surface Nets feet welded to leftover artist toes.
@@ -116,16 +137,17 @@ Capture notes:
 - Task 4 attempt A: add `footL` / `footR` quilt colliders so the drape would rise over the feet. Recaptured sleep views still showed bare feet poking through the quilt. No further Task 4 collider-depth tuning.
 - Task 5 first chair capture: outdoor boy-relative camera offsets placed the camera inside the cabin wall. Recapture used indoor cameras. No pose code change was required.
 - Task 6 first stair cameras: foreground foliage and a mossy rock blocked three stair views. Recapture used open-side cameras. No locomotion code change was required.
+- Task 7 first cabin sleep/wake cameras: boy-relative offsets clipped through exterior cabin walls. Indoor recapture is the acceptance set. No sleep-pose code change was required.
 
 ## Current concrete errors
 1. Task 1 bare feet are incomplete as authored cartoon feet.
 2. Task 1 floor sandals are independent but not intact artist sandals.
-3. Task 3 / Task 4 bed lie: head does not rest on the pillow; the face stays lifted toward the camera with eyes open.
-4. Task 4 quilt does not cover the bare feet.
+3. Task 3 / Task 4 / Task 7 bed lie: head does not rest on the pillow; the face stays lifted toward the camera with eyes open.
+4. Task 4 / Task 7 quilt does not cover the bare feet.
 5. Barefoot bed shots still inherit Task 1 feet.
 
 ## Next concrete action
-- Run Task 7 continuous 9-segment island life-scene, capture keyframe overviews, and judge them visually. Do not mark Task 7 passed if inherited Task 1 / 3 / 4 defects remain visible.
+- Stop. V5.0 is checkpointed with Tasks 2, 5, and 6 visually passing and Tasks 1, 3, 4, and 7 visually failing. Do not merge `main` or deploy live.
 
 ## Test commands
 - `npm run build` — passed
@@ -134,6 +156,7 @@ Capture notes:
 - `node skills/object-manipulation/scripts/verify_prop_ownership.mjs` — passed
 - `node skills/blender-modeling/scripts/verify_glb_pipeline.mjs` — passed
 - `node skills/locomotion/scripts/audit_gait_metrics.mjs` — passed
+- Task 7 keyframes: `check_video_and_frames.py` reported 0 blue flashes, 0 black frames, 0 frozen runs
 
 ## Paths to acceptance screenshots/videos
 - `/opt/cursor/artifacts/task1_01_shod_front.png`
@@ -196,3 +219,18 @@ Capture notes:
 - `/opt/cursor/artifacts/task6_stairs_descent_feet.png`
 - `/opt/cursor/artifacts/task6_stairs_bottom.png`
 - `/opt/cursor/artifacts/task6_report.json`
+- `/opt/cursor/artifacts/task7_01_beach_walk.png`
+- `/opt/cursor/artifacts/task7_02_pier_skip.png`
+- `/opt/cursor/artifacts/task7_03_bench_sit.png`
+- `/opt/cursor/artifacts/task7_04_campfire_sit.png`
+- `/opt/cursor/artifacts/task7_05_lounger.png`
+- `/opt/cursor/artifacts/task7_06_stairs_ascent.png`
+- `/opt/cursor/artifacts/task7_06b_cabin_porch.png`
+- `/opt/cursor/artifacts/task7_07_cabin_chair.png`
+- `/opt/cursor/artifacts/task7_08_bed_sleep.png`
+- `/opt/cursor/artifacts/task7_08b_sleep_head.png`
+- `/opt/cursor/artifacts/task7_08c_wake_stand.png`
+- `/opt/cursor/artifacts/task7_09_stairs_descent.png`
+- `/opt/cursor/artifacts/task7_09b_return_beach.png`
+- `/opt/cursor/artifacts/task7_report.json`
+- `/opt/cursor/artifacts/task7_recapture.json`
