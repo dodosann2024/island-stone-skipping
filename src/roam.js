@@ -795,7 +795,30 @@ export function createRoamSystem(ctx) {
     const gap = contactY - surfaceY;
     if (!restSettled || pose === "lounge") {
       // Lift a buried body onto the support, or close a hover gap, then keep a small contact sink.
-      if (pose === "lie" && insideCabin) {
+      if (pose === "lounge") {
+        // Seat the hips and thighs on the canvas. Do not lift the whole body
+        // to clear a dangling foot; that recreates the floating-plank gap.
+        const px = getBodyProxies?.();
+        const sb = px?.measureSkinnedBottoms?.();
+        let seatDelta = 0;
+        let samples = 0;
+        if (sb) {
+          for (const key of ["pelvis", "thighL", "thighR"]) {
+            const b = sb[key];
+            if (!b || b.n <= 0 || b.y > 1e8) continue;
+            const sy = sampleSupportY(support.root, b.x, b.z, support.fromY);
+            if (sy == null) continue;
+            seatDelta += (sy - support.sink) - b.y;
+            samples += 1;
+          }
+        }
+        if (samples > 0) {
+          const delta = seatDelta / samples;
+          if (Math.abs(delta) > 0.003) boyPos.y += delta;
+        } else if (Math.abs(gap) > 0.003) {
+          boyPos.y -= gap - support.sink;
+        }
+      } else if (pose === "lie" && insideCabin) {
         const pY = sampleSoftSurfaceHeight("bed_pillow", head.x, head.z);
         let deltaY = -(gap - support.sink);
         if (pY != null) {
@@ -825,6 +848,8 @@ export function createRoamSystem(ctx) {
       head: head.lengthSq() ? head : chest,
       calfL: shinL.lengthSq() ? shinL : footL,
       calfR: shinR.lengthSq() ? shinR : footR,
+      footL,
+      footR,
     };
     if (pose === "lounge" && loungeDeformer) {
       loungeDeformer.setBody(body);

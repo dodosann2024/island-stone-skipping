@@ -334,6 +334,55 @@ function shadeByDepth(geo, rest, depth, maxDepth, ao = 0.42) {
   col.needsUpdate = true;
 }
 
+function fitVintageProbeToVisibleCanvas(loungeRoot, probe, rest) {
+  loungeRoot.updateMatrixWorld(true);
+  probe.updateMatrixWorld(true);
+  const vis = [];
+  const tmp = new THREE.Vector3();
+  loungeRoot.traverse((obj) => {
+    if (!obj.isMesh || obj === probe || !obj.geometry?.attributes?.position) return;
+    const attr = obj.geometry.attributes.position;
+    for (let i = 0; i < attr.count; i++) {
+      tmp.fromBufferAttribute(attr, i).applyMatrix4(obj.matrixWorld);
+      vis.push(tmp.x, tmp.y, tmp.z);
+    }
+  });
+  if (!vis.length) return;
+  const pos = probe.geometry.attributes.position;
+  const world = new THREE.Vector3();
+  const local = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    world.fromBufferAttribute(pos, i).applyMatrix4(probe.matrixWorld);
+    let bestD = Infinity;
+    let bestY = null;
+    let fallbackD = Infinity;
+    let fallbackY = world.y;
+    for (let k = 0; k < vis.length; k += 3) {
+      const dx = vis[k] - world.x;
+      const dz = vis[k + 2] - world.z;
+      const d = dx * dx + dz * dz;
+      if (d < fallbackD) {
+        fallbackD = d;
+        fallbackY = vis[k + 1];
+      }
+      // Prefer the canvas under the old over-high probe, not the side rails.
+      if (vis[k + 1] <= world.y + 0.01 && d < bestD) {
+        bestD = d;
+        bestY = vis[k + 1];
+      }
+    }
+    const hitY = bestY != null && bestD < 0.012 ? bestY : (fallbackD < 0.012 ? fallbackY : null);
+    if (hitY == null) continue;
+    world.y = hitY;
+    local.copy(world);
+    probe.worldToLocal(local);
+    pos.setY(i, local.y);
+    rest[i * 3 + 1] = local.y;
+  }
+  pos.needsUpdate = true;
+  probe.geometry.computeVertexNormals();
+}
+
 export function createLoungeSling(loungeRoot) {
   if (loungeRoot?.userData?.isVintageGlbLounger) {
     // Preserve the 100% authentic vintage Tripo lounge_chair_s0.glb visual mesh,
@@ -378,6 +427,9 @@ export function createLoungeSling(loungeRoot) {
     probe.userData.skipSupport = false;
     probe.userData.softSling = true;
     loungeRoot.add(probe);
+    // yKnots were authored in unscaled GLB space. The live chair is scaled, so
+    // snap the support probe onto the rendered canvas instead of floating above it.
+    fitVintageProbeToVisibleCanvas(loungeRoot, probe, rest);
 
     let target = 0;
     let load = 0;
@@ -917,6 +969,8 @@ export function createBedSoftBodies() {
     pelvis: new THREE.Vector3(),
     calfL: new THREE.Vector3(),
     calfR: new THREE.Vector3(),
+    footL: new THREE.Vector3(),
+    footR: new THREE.Vector3(),
     ready: false,
   };
   const invMat = new THREE.Matrix4();
@@ -925,6 +979,8 @@ export function createBedSoftBodies() {
   const localPelvis = new THREE.Vector3();
   const localCalfL = new THREE.Vector3();
   const localCalfR = new THREE.Vector3();
+  const localFootL = new THREE.Vector3();
+  const localFootR = new THREE.Vector3();
 
   function syncProbe(srcMesh, probeMesh) {
     const sPos = srcMesh.geometry.attributes.position.array;
@@ -991,11 +1047,15 @@ export function createBedSoftBodies() {
         localChest.copy(body.chest).applyMatrix4(invMat);
         localCalfL.copy(body.calfL).applyMatrix4(invMat);
         localCalfR.copy(body.calfR).applyMatrix4(invMat);
+        localFootL.copy(body.footL).applyMatrix4(invMat);
+        localFootR.copy(body.footR).applyMatrix4(invMat);
       } else {
         localPelvis.set(0, 0, -0.10);
         localChest.set(0, 0, -0.35);
         localCalfL.set(-0.09, 0, 0.26);
         localCalfR.set(0.09, 0, 0.26);
+        localFootL.set(-0.09, 0, 0.46);
+        localFootR.set(0.09, 0, 0.46);
       }
       quiltGrid.setColliders(
         [
@@ -1003,6 +1063,8 @@ export function createBedSoftBodies() {
           { x: localChest.x, y: 0, z: localChest.z, rx: 0.24, rz: 0.25, depth: 0.082 + breath * 1.5 },
           { x: localCalfL.x, y: 0, z: localCalfL.z, rx: 0.16, rz: 0.22, depth: 0.058 },
           { x: localCalfR.x, y: 0, z: localCalfR.z, rx: 0.16, rz: 0.22, depth: 0.058 },
+          { x: localFootL.x, y: 0, z: localFootL.z, rx: 0.12, rz: 0.16, depth: 0.072 },
+          { x: localFootR.x, y: 0, z: localFootR.z, rx: 0.12, rz: 0.16, depth: 0.072 },
         ],
         load
       );
@@ -1033,6 +1095,10 @@ export function createBedSoftBodies() {
       body.pelvis.copy(points.pelvis);
       body.calfL.copy(points.calfL);
       body.calfR.copy(points.calfR);
+      if (points.footL) body.footL.copy(points.footL);
+      else body.footL.copy(points.calfL);
+      if (points.footR) body.footR.copy(points.footR);
+      else body.footR.copy(points.calfR);
       body.ready = true;
     },
     getLoad: () => load,
