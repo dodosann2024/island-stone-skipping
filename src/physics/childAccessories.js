@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { BOY_SCALE } from "../worldScaleConfig.js";
 import { enhanceGhibliMaterial } from "../world.js";
-import { attachRemodeledSandalShell, createRemodeledBareFeet } from "./remodelFeet.js";
+import { alignFootJoinToCalf, attachRemodeledSandalShell, createRemodeledBareFeet, HERO_FOOT } from "./remodelFeet.js";
 
 /**
  * Hand-Owned Straw Hat & Shoes Prop Manipulation System (Stage 6 — Closes DEF-002).
@@ -317,12 +317,47 @@ function collectIndexBoundary(indexAttr) {
   return boundary;
 }
 
+function collectWeldedBoundary(geom) {
+  // UV seams duplicate vertices, so index-only edges look open. Weld by position
+  // before deciding which calf verts belong to the sandal-cut hem.
+  const pos = geom?.attributes?.position;
+  const idx = geom?.index?.array;
+  if (!pos || !idx) return new Set();
+  const weld = new Int32Array(pos.count);
+  const map = new Map();
+  let next = 0;
+  for (let i = 0; i < pos.count; i++) {
+    const key = `${Math.round(pos.getX(i) * 1e5)},${Math.round(pos.getY(i) * 1e5)},${Math.round(pos.getZ(i) * 1e5)}`;
+    if (!map.has(key)) map.set(key, next++);
+    weld[i] = map.get(key);
+  }
+  const counts = new Map();
+  const edgeKey = (a, b) => (a < b ? `${a},${b}` : `${b},${a}`);
+  for (let t = 0; t < idx.length; t += 3) {
+    const a = weld[idx[t]], b = weld[idx[t + 1]], c = weld[idx[t + 2]];
+    for (const [u, v] of [[a, b], [b, c], [c, a]]) {
+      const k = edgeKey(u, v);
+      counts.set(k, (counts.get(k) || 0) + 1);
+    }
+  }
+  const welded = new Set();
+  counts.forEach((n, k) => {
+    if (n === 1) k.split(",").forEach((s) => welded.add(+s));
+  });
+  const boundary = new Set();
+  for (let i = 0; i < pos.count; i++) {
+    if (welded.has(weld[i])) boundary.add(i);
+  }
+  return boundary;
+}
+
 function calfSideMatch(side, x) {
   return side === "L" ? x > 0.018 : x < -0.018;
 }
 
 function calfCenter(side) {
-  return side === "L" ? [0.0662, -0.0240] : [-0.0662, -0.0240];
+  const ankle = side === "L" ? HERO_FOOT.leftAnkle : HERO_FOOT.rightAnkle;
+  return [ankle.x, ankle.z];
 }
 
 function medianRadius(values, fallback) {
@@ -331,46 +366,12 @@ function medianRadius(values, fallback) {
   return sorted[(sorted.length * 0.5) | 0];
 }
 
-function recomputeLocalNormals(geom, vertIds) {
-  const pos = geom.attributes.position;
-  const nrm = geom.attributes.normal;
-  const idx = geom.index?.array;
-  if (!pos || !nrm || !idx || !vertIds.size) return;
-  const acc = new Map();
-  vertIds.forEach((vi) => acc.set(vi, [0, 0, 0]));
-  for (let t = 0; t < idx.length; t += 3) {
-    const ia = idx[t], ib = idx[t + 1], ic = idx[t + 2];
-    if (!acc.has(ia) && !acc.has(ib) && !acc.has(ic)) continue;
-    const ax = pos.getX(ia), ay = pos.getY(ia), az = pos.getZ(ia);
-    const bx = pos.getX(ib), by = pos.getY(ib), bz = pos.getZ(ib);
-    const cx = pos.getX(ic), cy = pos.getY(ic), cz = pos.getZ(ic);
-    const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
-    const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
-    const fx = e1y * e2z - e1z * e2y;
-    const fy = e1z * e2x - e1x * e2z;
-    const fz = e1x * e2y - e1y * e2x;
-    for (const vi of [ia, ib, ic]) {
-      const bag = acc.get(vi);
-      if (!bag) continue;
-      bag[0] += fx;
-      bag[1] += fy;
-      bag[2] += fz;
-    }
-  }
-  acc.forEach((n, vi) => {
-    const len = Math.hypot(n[0], n[1], n[2]) || 1;
-    nrm.setXYZ(vi, n[0] / len, n[1] / len, n[2] / len);
-  });
-  nrm.needsUpdate = true;
-}
-
-function smoothBarefootCalfHem(geom, side) {
-  // The sandal cut leaves a sawtooth calf hem. Snap that open ring onto a
-  // clean stylized ankle cylinder so the procedural foot can join without a cuff.
+function flattenBarefootCalfCut(geom, side) {
+  // After the min-Y calf cut, snap the open rim onto one plane and radius so
+  // the remodeled ankle can overlap a clean cylinder instead of a sawtooth.
   const pos = geom?.attributes?.position;
-  const idx = geom?.index;
-  if (!pos || !idx) return;
-  const boundary = collectIndexBoundary(idx);
+  if (!pos || !geom.index) return;
+  const boundary = collectWeldedBoundary(geom);
   const [cx, cz] = calfCenter(side);
   const ring = [];
   const highR = [];
@@ -380,108 +381,42 @@ function smoothBarefootCalfHem(geom, side) {
     const z = pos.getZ(i);
     if (!calfSideMatch(side, x)) continue;
     const r = Math.hypot(x - cx, z - cz);
-    if (r < 0.018 || r > 0.056) continue;
-    if (y >= 0.148 && y <= 0.168) highR.push(r);
+    if (r < 0.012 || r > 0.062) continue;
+    if (y >= 0.132 && y <= 0.162) highR.push(r);
     if (!boundary.has(i)) continue;
-    if (y < 0.108 || y > 0.182) continue;
+    // The min-Y cut leaves a sawtooth whose high verts sit well above the plane.
+    // Snap the whole opening, not only the verts already near the cut.
+    if (y < HERO_FOOT.joinY - 0.012 || y > HERO_FOOT.joinY + 0.022) continue;
     ring.push(i);
   }
   if (ring.length < 8) return;
-  const targetR = medianRadius(highR, 0.0366);
-  const targetY = 0.130;
+  const targetR = HERO_FOOT.hemRadius || medianRadius(highR, 0.0336);
+  const targetY = HERO_FOOT.joinY;
   const nrm = geom.attributes.normal;
   const savedNrm = nrm
     ? ring.map((vi) => [nrm.getX(vi), nrm.getY(vi), nrm.getZ(vi)])
     : null;
-  const moved = new Set(ring);
-  const adj = new Map();
-  const idxArr = idx.array;
-  for (let t = 0; t < idxArr.length; t += 3) {
-    const tri = [idxArr[t], idxArr[t + 1], idxArr[t + 2]];
-    for (let k = 0; k < 3; k++) {
-      const a = tri[k];
-      const b = tri[(k + 1) % 3];
-      if (!moved.has(a) && !moved.has(b)) continue;
-      if (!adj.has(a)) adj.set(a, []);
-      if (!adj.has(b)) adj.set(b, []);
-      adj.get(a).push(b);
-      adj.get(b).push(a);
-    }
-  }
-  ring.forEach((i) => {
-    const nbrs = adj.get(i) || [];
-    for (let n = 0; n < nbrs.length; n++) {
-      const j = nbrs[n];
-      const y = pos.getY(j);
-      if (y > 0.118 && y < 0.176 && calfSideMatch(side, pos.getX(j))) moved.add(j);
-    }
-  });
   for (let i = 0; i < ring.length; i++) {
     const vi = ring[i];
-    const x = pos.getX(vi);
-    const z = pos.getZ(vi);
-    const dx = x - cx;
-    const dz = z - cz;
+    const dx = pos.getX(vi) - cx;
+    const dz = pos.getZ(vi) - cz;
     const r = Math.hypot(dx, dz) || 1;
-    const nextR = targetR;
-    pos.setXYZ(vi, cx + dx / r * nextR, targetY, cz + dz / r * nextR);
-  }
-  for (let iter = 0; iter < 3; iter++) {
-    const next = [];
-    moved.forEach((vi) => {
-      if (ring.includes(vi)) return;
-      const nbrs = adj.get(vi) || [];
-      if (nbrs.length < 2) return;
-      let sx = 0, sy = 0, sz = 0;
-      for (let n = 0; n < nbrs.length; n++) {
-        const j = nbrs[n];
-        sx += pos.getX(j);
-        sy += pos.getY(j);
-        sz += pos.getZ(j);
-      }
-      const inv = 1 / nbrs.length;
-      const y = pos.getY(vi);
-      const w = y < 0.142 ? 0.38 : 0.18;
-      next.push([
-        vi,
-        pos.getX(vi) * (1 - w) + sx * inv * w,
-        y * (1 - w) + sy * inv * w,
-        pos.getZ(vi) * (1 - w) + sz * inv * w,
-      ]);
-    });
-    for (let i = 0; i < next.length; i++) pos.setXYZ(next[i][0], next[i][1], next[i][2], next[i][3]);
+    pos.setXYZ(vi, cx + (dx / r) * targetR, targetY, cz + (dz / r) * targetR);
   }
   pos.needsUpdate = true;
-  recomputeLocalNormals(geom, moved);
-  // Keep the original calf lighting on the hem. Recomputed open-boundary
-  // normals point upward and print a pale sock-cuff ring at the join.
   if (nrm && savedNrm) {
-    for (let i = 0; i < ring.length; i++) {
-      const vi = ring[i];
-      const [ox, oy, oz] = savedNrm[i];
-      const nx = nrm.getX(vi);
-      const ny = nrm.getY(vi);
-      const nz = nrm.getZ(vi);
-      let bx = ox * 0.72 + nx * 0.28;
-      let by = oy * 0.72 + ny * 0.28;
-      let bz = oz * 0.72 + nz * 0.28;
-      const len = Math.hypot(bx, by, bz) || 1;
-      nrm.setXYZ(vi, bx / len, by / len, bz / len);
-    }
-    nrm.needsUpdate = true;
-  }
-  // Keep the hem lit like the calf cylinder. Residual upward normals print a cuff.
-  if (nrm) {
     for (let i = 0; i < ring.length; i++) {
       const vi = ring[i];
       const dx = pos.getX(vi) - cx;
       const dz = pos.getZ(vi) - cz;
       const r = Math.hypot(dx, dz) || 1;
-      let nx = dx / r;
-      let ny = -0.036;
-      let nz = dz / r;
-      const len = Math.hypot(nx, ny, nz) || 1;
-      nrm.setXYZ(vi, nx / len, ny / len, nz / len);
+      const [ox, oy, oz] = savedNrm[i];
+      // Keep most of the authored calf lighting. A fully horizontal hem prints a cuff.
+      let bx = ox * 0.62 + (dx / r) * 0.38;
+      let by = oy * 0.62;
+      let bz = oz * 0.62 + (dz / r) * 0.38;
+      const len = Math.hypot(bx, by, bz) || 1;
+      nrm.setXYZ(vi, bx / len, by / len, bz / len);
     }
     nrm.needsUpdate = true;
   }
@@ -1200,6 +1135,16 @@ export function createChildAccessories({ scene, getBoy, getBones }) {
         skinnedMesh.geometry.setIndex(attr);
       }
       restoreBindPose(skinnedMesh.geometry, bindPose);
+      if (!shoeLWorn) flattenBarefootCalfCut(skinnedMesh.geometry, "L");
+      if (!shoeRWorn) flattenBarefootCalfCut(skinnedMesh.geometry, "R");
+      if (!shoeLWorn && bareFeet?.left && !bareFeet.left.userData.hemAligned) {
+        alignFootJoinToCalf(bareFeet.left.geometry, skinnedMesh, "L");
+        bareFeet.left.userData.hemAligned = true;
+      }
+      if (!shoeRWorn && bareFeet?.right && !bareFeet.right.userData.hemAligned) {
+        alignFootJoinToCalf(bareFeet.right.geometry, skinnedMesh, "R");
+        bareFeet.right.userData.hemAligned = true;
+      }
     }
     if (hairCap) hairCap.visible = !hatWorn;
 
@@ -1208,6 +1153,8 @@ export function createChildAccessories({ scene, getBoy, getBones }) {
     if (shoeRProp) shoeRProp.mesh.visible = !shoeRWorn;
     if (bareFeet?.left) bareFeet.left.visible = !shoeLWorn;
     if (bareFeet?.right) bareFeet.right.visible = !shoeRWorn;
+    if (bareFeet?.collarLeft) bareFeet.collarLeft.visible = false;
+    if (bareFeet?.collarRight) bareFeet.collarRight.visible = false;
   }
 
   function ensureInit() {
@@ -1360,7 +1307,7 @@ export function createChildAccessories({ scene, getBoy, getBones }) {
             posAttr.getY(idxArr[t + 1]),
             posAttr.getY(idxArr[t + 2])
           );
-          if (yMin < 0.118 || triCY[ti] < 0.124) triKind[ti] = triCX[ti] > 0.005 ? 4 : 5;
+          if (yMin < HERO_FOOT.joinY || triCY[ti] < HERO_FOOT.joinY + 0.006) triKind[ti] = triCX[ti] > 0.005 ? 4 : 5;
         }
         // 1-hop warm anti-aliased seam border cleanup right along the straw/hair boundary
         for (let a = 0; a < floodAdded.length; a++) {
@@ -1399,7 +1346,7 @@ export function createChildAccessories({ scene, getBoy, getBones }) {
             );
             // Keep the original calf and clean ankle. Torn collar, toe caps, and
             // lining stay visible only while the sandal is worn.
-            if (yMin >= 0.118 && cy >= 0.124) triKind[ti] = 0;
+            if (yMin >= HERO_FOOT.joinY && cy >= HERO_FOOT.joinY + 0.006) triKind[ti] = 0;
             else triKind[ti] = cx > 0.005 ? 4 : 5;
           } else {
             triKind[ti] = cx > 0.005 ? 2 : 3;
@@ -1502,9 +1449,11 @@ export function createChildAccessories({ scene, getBoy, getBones }) {
           for (let i = 0; i < combined.length; i += 3) {
             const i0 = combined[i], i1 = combined[i + 1], i2 = combined[i + 2];
             const cx = (posAttr.getX(i0) + posAttr.getX(i1) + posAttr.getX(i2)) / 3;
-            const cy = (posAttr.getY(i0) + posAttr.getY(i1) + posAttr.getY(i2)) / 3;
-            const hideL = !(mask & 2) && cx > 0.012 && cy < 0.122;
-            const hideR = !(mask & 1) && cx < -0.012 && cy < 0.122;
+            const yMin = Math.min(posAttr.getY(i0), posAttr.getY(i1), posAttr.getY(i2));
+            // Cut on a clean calf plane. Centroid tests left sawtooth spikes
+            // whose tips still reached the old ankle line.
+            const hideL = !(mask & 2) && cx > 0.012 && yMin < HERO_FOOT.joinY;
+            const hideR = !(mask & 1) && cx < -0.012 && yMin < HERO_FOOT.joinY;
             if (hideL || hideR) continue;
             kept.push(i0, i1, i2);
           }

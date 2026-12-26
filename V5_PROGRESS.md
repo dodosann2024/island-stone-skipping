@@ -4,17 +4,18 @@
 - Branch: `cursor/v5-remodel-feet-sandals-c061`
 - Starting checkpoint: `commercial-rebuild` `fd679ab1ecc18fc65b89781d91efc492c9e21425`
 - Task 0 baseline: `2347920`
-- Task 1 checkpoint (visual FAIL): `48daa5b`
+- Task 1 first checkpoint (visual FAIL): `48daa5b`
 - Task 2: `8c2f0ad`
 - Task 3 checkpoint (visual FAIL): `a8dae02`
 - Task 4 checkpoint (visual FAIL): `235c664`
 - Task 5: `4088796`
 - Task 6: `53e6dd6`
-- Task 7 checkpoint (visual FAIL): this commit
+- Task 7 checkpoint (visual FAIL): `915f4ad`
+- Task 1 Tripo follow-up checkpoint (visual FAIL): this commit
 - Do not merge `main`, do not deploy live, do not touch `l1-review` / PR #6.
 
 ## Current task number
-- Task 7 visual acceptance: **FAIL**. V5.0 pipeline checkpointed. No further looping.
+- Task 1 Tripo follow-up visual acceptance: **FAIL**. Ankle join still reads as a seam in close-up.
 
 ## Passed tasks
 - Task 0: audit/checkpoint only.
@@ -23,7 +24,7 @@
 - Task 6: walking and stairs. Beach walk shows a natural stride with grounded worn sandals. Stair ascent and descent plant the stance sandal on the tread and lift the swing sandal clear of the riser. Live diagnostics: `maxStanceSlipMm = 0.271`, `riserClipCount = 0`, `boneStretchMm ≈ 0.0004`, `riserClearanceMm = 48` during climb. `audit_gait_metrics.mjs` and `npm run test:stage1` passed.
 
 ## Failed tasks
-- Task 1: Fix character feet and shoes. Numeric checks passed. In-game bare feet and floor sandals did not.
+- Task 1: Fix character feet and shoes. Numeric checks passed. Tripo bare feet and floor sandals are integrated. Close-up ankle join still fails.
 - Task 3: Fix bed poses. Bed-edge sit is visually seated. Bed lie still fails head/pillow contact.
 - Task 4: Fix quilt and sleep. Hat and shoes leave the body. Sleep visuals still fail.
 - Task 7: Continuous island life-scene. Navigation, sits, stairs, stone skipping, and prop ownership completed. Sleep visuals still fail from inherited Task 3 / Task 4 defects.
@@ -32,15 +33,20 @@
 - None. Tasks 0 through 7 have a recorded visual result.
 
 ## Task 1 visual result
+The Tripo/Blender store at `/cursor/stores/store-8ee03582-9e58-483f-98e3-64a21b5dadbd/tripo-v5/` was readable. The six optimized GLBs were copied into `public/remodel/` and match the store hashes.
+
 Shod views keep the original worn sandals and look intact.
 
-Barefoot views still fail:
-- Feet read as faceted tubes with blob toes, not the authored cartoon toes.
-- A hard cylindrical cuff remains at the calf join.
-- Side view is a sausage/clog silhouette with weak heel and instep.
-- Close-up still shows the calf seam and missing artist toe shape.
+Barefoot views now use the Tripo feet:
+- Front and side views show cartoon toes, a heel, and an instep. The old faceted-tube / blob-toe feet are gone.
+- Feet sit on the cabin floor with no visible float.
+- Close-up still shows a horizontal seam where the Tripo ankle meets the cut calf. Color is closer to the calf than the first Tripo pass, but the join is not seamless.
 
-Floor sandals are independent closed objects, but they are crude block shells with ribbon straps and cube buckles. They do not match the worn artist sandals.
+Floor sandals are the independent Tripo leather sandals, placed beside the bed. They are closed, buckled, and seated on the floor. Worn sandals remain the original artist pair, so shod and floor sandals are similar beach sandals rather than the same mesh.
+
+Bed-sleep and lounger regression shots still run. Sleep keeps the inherited Task 3 / Task 4 defects. Lounger recline stays intact.
+
+Task 1 remains a visual FAIL because the required barefoot close-up still shows the ankle seam.
 
 ## Task 2 visual result
 The character reclines lengthwise on the vintage lounger canvas. Head and upper back rest on the backrest. Hips and thighs sit on the seat canvas. The pose is a simple recline with hands on the belly; it is no longer a stiff floating plank.
@@ -61,7 +67,7 @@ Bed lie fails:
 Sleep sequence handoff:
 - Straw hat is off the head and sits on the bedside nightstand.
 - Both sandals are off the feet and sit on the cabin floor beside the bed.
-- Floor sandals still show the Task 1 crude shell quality.
+- Floor sandals are now the Tripo leather pair from the Task 1 follow-up.
 
 Sleep visuals fail:
 - Eyes stay open and the face looks toward the camera.
@@ -118,7 +124,7 @@ These segments read correctly in the keyframes:
 - Stair descent and return-to-beach show the child back on the island in worn clothes.
 
 Task 7 still fails visual acceptance:
-- Bed sleep inherits Task 3 / Task 4. Eyes stay open. The head stays lifted toward the camera with a gap above the pillow. Bare feet poke up through the quilt. Floor sandals remain the crude Task 1 shells.
+- Bed sleep inherits Task 3 / Task 4. Eyes stay open. The head stays lifted toward the camera with a gap above the pillow. Bare feet poke up through the quilt. Floor sandals are the Tripo pair, but the barefoot ankle seam remains.
 - Segment 1 keyframe was taken at walk target `(0.0, 9.2)`, which is the pier boards, so `/opt/cursor/artifacts/task7_01_beach_walk.png` shows pier planks rather than open sand. The later return shot `/opt/cursor/artifacts/task7_09b_return_beach.png` is on sand.
 - Porch keyframe `/opt/cursor/artifacts/task7_06b_cabin_porch.png` has a foreground bush covering the lower body and feet.
 - Original numeric report marked segment 8 `ok: false` because wake pose read `stand` after `roamStand()`. Recapture later observed wake pose `cabin` with hat and sandals worn and `teleportCount = 0`. Sleep visuals remain the acceptance failure.
@@ -132,6 +138,8 @@ No Task 7 pose or quilt code change was attempted. The remaining sleep defects a
 - Blender loft + voxel remesh with attached cartoon toes: current in-game checkpoint. Complete volumes, wrong anatomy and seam.
 - Albedo extraction of original skin faces, then hole fill: artist toes survived, strap channels stayed open and jagged.
 - Recolor the full original foot and deflate straps: melted blob feet, lost toes, sandals still holed.
+- Tripo ankle collar with per-angle calf UVs: vertical atlas stripes on the join. Reverted to a hidden collar.
+- Overlay collar with a single calf UV: printed a visible cuff ring. Left hidden.
 - Task 3 lie attempt A: pitch neck/head backward and lower the pillow keep-out height. The hat brim cut through the head, and the head still did not rest on the pillow. Reverted.
 - Task 3 lie attempt B: keep the original head pitch and only lower the pillow keep-out height. Recaptured lie views still showed the same head/pillow gap. Reverted. No further Task 3 parameter tuning.
 - Task 4 attempt A: add `footL` / `footR` quilt colliders so the drape would rise over the feet. Recaptured sleep views still showed bare feet poking through the quilt. No further Task 4 collider-depth tuning.
@@ -140,14 +148,13 @@ No Task 7 pose or quilt code change was attempted. The remaining sleep defects a
 - Task 7 first cabin sleep/wake cameras: boy-relative offsets clipped through exterior cabin walls. Indoor recapture is the acceptance set. No sleep-pose code change was required.
 
 ## Current concrete errors
-1. Task 1 bare feet are incomplete as authored cartoon feet.
-2. Task 1 floor sandals are independent but not intact artist sandals.
-3. Task 3 / Task 4 / Task 7 bed lie: head does not rest on the pillow; the face stays lifted toward the camera with eyes open.
-4. Task 4 / Task 7 quilt does not cover the bare feet.
-5. Barefoot bed shots still inherit Task 1 feet.
+1. Task 1 barefoot close-up still shows a calf/ankle seam.
+2. Task 3 / Task 4 / Task 7 bed lie: head does not rest on the pillow; the face stays lifted toward the camera with eyes open.
+3. Task 4 / Task 7 quilt does not cover the bare feet.
+4. Barefoot bed shots still inherit the Task 1 ankle seam.
 
 ## Next concrete action
-- Stop. V5.0 is checkpointed with Tasks 2, 5, and 6 visually passing and Tasks 1, 3, 4, and 7 visually failing. Do not merge `main` or deploy live.
+- Stop. Task 1 Tripo assets are integrated and checkpointed without a visual pass. Do not merge `main` or deploy live.
 
 ## Test commands
 - `npm run build` — passed
@@ -157,14 +164,17 @@ No Task 7 pose or quilt code change was attempted. The remaining sleep defects a
 - `node skills/blender-modeling/scripts/verify_glb_pipeline.mjs` — passed
 - `node skills/locomotion/scripts/audit_gait_metrics.mjs` — passed
 - Task 7 keyframes: `check_video_and_frames.py` reported 0 blue flashes, 0 black frames, 0 frozen runs
+- Task 1 Tripo follow-up screenshots: `check_video_and_frames.py` reported 0 blue flashes, 0 black frames, 0 frozen runs
 
 ## Paths to acceptance screenshots/videos
-- `/opt/cursor/artifacts/task1_01_shod_front.png`
-- `/opt/cursor/artifacts/task1_02_shod_side.png`
-- `/opt/cursor/artifacts/task1_03_barefoot_front.png`
-- `/opt/cursor/artifacts/task1_04_barefoot_side.png`
-- `/opt/cursor/artifacts/task1_05_barefoot_closeup.png`
-- `/opt/cursor/artifacts/task1_06_shoes_floor_closeup.png`
+- `/opt/cursor/artifacts/task1_01_shod_front_tripo.png`
+- `/opt/cursor/artifacts/task1_02_shod_side_tripo.png`
+- `/opt/cursor/artifacts/task1_03_barefoot_front_tripo.png`
+- `/opt/cursor/artifacts/task1_04_barefoot_side_tripo.png`
+- `/opt/cursor/artifacts/task1_05_barefoot_closeup_tripo.png`
+- `/opt/cursor/artifacts/task1_06_shoes_floor_closeup_tripo.png`
+- `/opt/cursor/artifacts/task1_reg_bed_sleep_tripo.png`
+- `/opt/cursor/artifacts/task1_reg_lounger_tripo.png`
 - `/opt/cursor/artifacts/task2_01_lounger_34.png`
 - `/opt/cursor/artifacts/task2_02_lounger_side.png`
 - `/opt/cursor/artifacts/task2_03_lounger_front.png`
