@@ -4,19 +4,21 @@
 - Branch: `cursor/v5-remodel-feet-sandals-c061`
 - Starting checkpoint: `commercial-rebuild` `fd679ab1ecc18fc65b89781d91efc492c9e21425`
 - Task 0 baseline: `2347920`
+- Task 1 checkpoint (visual FAIL): `48daa5b`
+- Task 2: pending this commit
 - Do not merge `main`, do not deploy live, do not touch `l1-review` / PR #6.
 
 ## Current task number
-- Task 1 visual acceptance: **FAIL**. Checkpoint saved. Next: Task 2.
+- Task 2 visual acceptance: **PASS**. Next: Task 3.
 
 ## Passed tasks
 - Task 0: audit/checkpoint only.
+- Task 2: beach lounger recline. Body lies lengthwise on the striped canvas. Head rests on the backrest. Hips and thighs sit in the canvas. Feet hang at the foot end. No wood-rail clip in the acceptance views.
 
 ## Failed tasks
 - Task 1: Fix character feet and shoes. Numeric checks passed. In-game bare feet and floor sandals did not.
 
 ## Pending tasks
-- Task 2: Fix beach lounger pose
 - Task 3: Fix bed poses
 - Task 4: Fix quilt and sleep
 - Task 5: Bench, campfire-log, and cabin desk-chair sit contact (inferred; no separate V5 spec was found)
@@ -34,6 +36,9 @@ Barefoot views still fail:
 
 Floor sandals are independent closed objects, but they are crude block shells with ribbon straps and cube buckles. They do not match the worn artist sandals.
 
+## Task 2 visual result
+The character reclines lengthwise on the vintage lounger canvas. Head and upper back rest on the backrest. Hips and thighs sit on the seat canvas. The pose is a simple recline with hands on the belly; it is no longer a stiff floating plank.
+
 ## Failed methods
 - Calf-cut / seam patches and cream sock stand-ins.
 - Procedural SDF / Surface Nets feet welded to leftover artist toes.
@@ -45,11 +50,10 @@ Floor sandals are independent closed objects, but they are crude block shells wi
 ## Current concrete errors
 1. Task 1 bare feet are incomplete as authored cartoon feet.
 2. Task 1 floor sandals are independent but not intact artist sandals.
-3. Beach lounger: body reads as a stiff floating plank; hips/back contact is not visually trustworthy.
-4. Bed sit/lie: head/pillow/body/mattress/quilt relationship is wrong. Barefoot bed shots still inherit Task 1 feet.
+3. Bed sit/lie: head/pillow/body/mattress/quilt relationship is wrong. Barefoot bed shots still inherit Task 1 feet.
 
 ## Next concrete action
-- Continue Task 2. Do not reopen Task 1 unless a later pass is requested.
+- Capture Task 3 bed sit and bed lie views, then make one bounded contact fix if the visuals fail.
 
 ## Test commands
 - `npm run build` — passed
@@ -65,3 +69,9 @@ Floor sandals are independent closed objects, but they are crude block shells wi
 - `/opt/cursor/artifacts/task1_04_barefoot_side.png`
 - `/opt/cursor/artifacts/task1_05_barefoot_closeup.png`
 - `/opt/cursor/artifacts/task1_06_shoes_floor_closeup.png`
+- `/opt/cursor/artifacts/task2_01_lounger_34.png`
+- `/opt/cursor/artifacts/task2_02_lounger_side.png`
+- `/opt/cursor/artifacts/task2_03_lounger_front.png`
+- `/opt/cursor/artifacts/task2_04_lounger_head.png`
+- `/opt/cursor/artifacts/task2_05_lounger_hip_contact.png`
+- `/opt/cursor/artifacts/task2_06_lounger_back_gap.png`
