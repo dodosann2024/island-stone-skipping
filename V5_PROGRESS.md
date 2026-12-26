@@ -5,11 +5,12 @@
 - Starting checkpoint: `commercial-rebuild` `fd679ab1ecc18fc65b89781d91efc492c9e21425`
 - Task 0 baseline: `2347920`
 - Task 1 checkpoint (visual FAIL): `48daa5b`
-- Task 2: pending this commit
+- Task 2: `8c2f0ad`
+- Task 3 checkpoint (visual FAIL): pending this commit
 - Do not merge `main`, do not deploy live, do not touch `l1-review` / PR #6.
 
 ## Current task number
-- Task 2 visual acceptance: **PASS**. Next: Task 3.
+- Task 3 visual acceptance: **FAIL**. Next: Task 4.
 
 ## Passed tasks
 - Task 0: audit/checkpoint only.
@@ -17,9 +18,9 @@
 
 ## Failed tasks
 - Task 1: Fix character feet and shoes. Numeric checks passed. In-game bare feet and floor sandals did not.
+- Task 3: Fix bed poses. Bed-edge sit is visually seated. Bed lie still fails head/pillow contact.
 
 ## Pending tasks
-- Task 3: Fix bed poses
 - Task 4: Fix quilt and sleep
 - Task 5: Bench, campfire-log, and cabin desk-chair sit contact (inferred; no separate V5 spec was found)
 - Task 6: Walking and stairs (inferred)
@@ -39,6 +40,18 @@ Floor sandals are independent closed objects, but they are crude block shells wi
 ## Task 2 visual result
 The character reclines lengthwise on the vintage lounger canvas. Head and upper back rest on the backrest. Hips and thighs sit on the seat canvas. The pose is a simple recline with hands on the belly; it is no longer a stiff floating plank.
 
+## Task 3 visual result
+Bed-edge sit passes the acceptance views:
+- The child sits on the mattress edge facing into the room.
+- Thighs rest on the mattress. Calves and sandals hang over the wood side frame.
+- No visible mattress or frame penetration in the sit views.
+
+Bed lie fails:
+- The head stays lifted and looks toward the camera. It does not rest on the pillow.
+- A clear gap remains between the back of the head/hat and the pillow in the head close-up and side view.
+- The body is under the quilt with the feet poking out. Quilt drape and hat/shoe removal belong to Task 4, but the lie pose itself is not a resting sleep pose.
+- Instant `debugInteract('bed')` skips the hat/shoe removal sequence, so the straw hat is still worn during these Task 3 lie shots.
+
 ## Failed methods
 - Calf-cut / seam patches and cream sock stand-ins.
 - Procedural SDF / Surface Nets feet welded to leftover artist toes.
@@ -46,14 +59,17 @@ The character reclines lengthwise on the vintage lounger canvas. Head and upper 
 - Blender loft + voxel remesh with attached cartoon toes: current in-game checkpoint. Complete volumes, wrong anatomy and seam.
 - Albedo extraction of original skin faces, then hole fill: artist toes survived, strap channels stayed open and jagged.
 - Recolor the full original foot and deflate straps: melted blob feet, lost toes, sandals still holed.
+- Task 3 lie attempt A: pitch neck/head backward and lower the pillow keep-out height. The hat brim cut through the head, and the head still did not rest on the pillow. Reverted.
+- Task 3 lie attempt B: keep the original head pitch and only lower the pillow keep-out height. Recaptured lie views still showed the same head/pillow gap. Reverted. No further Task 3 parameter tuning.
 
 ## Current concrete errors
 1. Task 1 bare feet are incomplete as authored cartoon feet.
 2. Task 1 floor sandals are independent but not intact artist sandals.
-3. Bed sit/lie: head/pillow/body/mattress/quilt relationship is wrong. Barefoot bed shots still inherit Task 1 feet.
+3. Task 3 bed lie: head does not rest on the pillow; the face stays lifted toward the camera.
+4. Barefoot bed shots still inherit Task 1 feet.
 
 ## Next concrete action
-- Capture Task 3 bed sit and bed lie views, then make one bounded contact fix if the visuals fail.
+- Capture Task 4 quilt drape and the full sleep sequence (hat to nightstand, shoes to floor, then lie). Make one bounded fix if those visuals fail, then continue.
 
 ## Test commands
 - `npm run build` — passed
@@ -75,3 +91,12 @@ The character reclines lengthwise on the vintage lounger canvas. Head and upper 
 - `/opt/cursor/artifacts/task2_04_lounger_head.png`
 - `/opt/cursor/artifacts/task2_05_lounger_hip_contact.png`
 - `/opt/cursor/artifacts/task2_06_lounger_back_gap.png`
+- `/opt/cursor/artifacts/task3_01_bed_sit_34.png`
+- `/opt/cursor/artifacts/task3_02_bed_sit_side.png`
+- `/opt/cursor/artifacts/task3_03_bed_sit_front.png`
+- `/opt/cursor/artifacts/task3_04_bed_sit_contact.png`
+- `/opt/cursor/artifacts/task3_05_bed_lie_34.png`
+- `/opt/cursor/artifacts/task3_06_bed_lie_side.png`
+- `/opt/cursor/artifacts/task3_07_bed_lie_head.png`
+- `/opt/cursor/artifacts/task3_08_bed_lie_hip.png`
+- `/opt/cursor/artifacts/task3_09_bed_lie_top.png`
