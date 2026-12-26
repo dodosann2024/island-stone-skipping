@@ -622,8 +622,8 @@ export function createRoamSystem(ctx) {
     const pelvis = bone("Pelvis");
     if (pelvis) {
       pelvis.position.y -= 0.014 * sit;
-      // Natural pillow-propped supine angle (~13 deg torso elevation so head rests ON pillow while pelvis rests ON mattress)
-      pelvis.rotation.x -= 0.18 * sit + 1.14 * recline;
+      // Natural pillow-propped supine angle so the occiput meets the pillow and the face still looks up.
+      pelvis.rotation.x -= 0.18 * sit + 1.22 * recline;
     }
     const spine = bone("Spine");
     const chest = bone("Chest");
@@ -633,21 +633,22 @@ export function createRoamSystem(ctx) {
     const thighR = bone("ThighR");
     const shinL = bone("ShinL");
     const shinR = bone("ShinR");
-    const thighFlex = 1.28 * sit + 0.28 * kneeTuck - 1.16 * legExtend;
-    const shinFlex = -1.24 * sit - 0.30 * kneeTuck + 1.26 * legExtend;
+    const thighFlex = 1.28 * sit + 0.28 * kneeTuck - 1.28 * legExtend;
+    const shinFlex = -1.24 * sit - 0.30 * kneeTuck + 1.24 * legExtend;
     if (thighL) thighL.rotation.x -= thighFlex;
     if (thighR) thighR.rotation.x -= thighFlex;
     if (shinL) shinL.rotation.x += shinFlex;
     if (shinR) shinR.rotation.x += shinFlex;
     const footL = bone("FootL");
     const footR = bone("FootR");
+    // Plantarflex the sleeping feet so the toes stay under the quilt instead of poking up.
     if (footL) {
-      footL.rotation.x += 0.48 * recline;
-      footL.rotation.z += 0.18 * recline;
+      footL.rotation.x -= 0.62 * recline;
+      footL.rotation.z += 0.04 * recline;
     }
     if (footR) {
-      footR.rotation.x += 0.48 * recline;
-      footR.rotation.z -= 0.18 * recline;
+      footR.rotation.x -= 0.62 * recline;
+      footR.rotation.z -= 0.04 * recline;
     }
     const armL = bone("UpperArmL");
     const armR = bone("UpperArmR");
@@ -676,11 +677,11 @@ export function createRoamSystem(ctx) {
     if (handR) handR.rotation.x += 0.14 * recline;
     const neck = bone("Neck");
     const head = bone("Head");
-    // Prop the hatless head gently onto the live XPBD pillow bowl with zero occiput penetration
-    if (neck) neck.rotation.x += 0.20 * recline;
+    // Drop the occiput onto the pillow without pitching the face into the mattress or headboard.
+    if (neck) neck.rotation.x -= 0.16 * recline;
     if (head) {
-      head.rotation.x += 0.16 * recline;
-      head.rotation.y += Math.sin(elapsed * 0.5) * 0.025 * recline;
+      head.rotation.x -= 0.10 * recline;
+      head.rotation.y = 0;
     }
     const breath = Math.sin(elapsed * 1.28) * 0.025;
     if (chest) chest.rotation.x += breath * recline;
@@ -706,7 +707,7 @@ export function createRoamSystem(ctx) {
         lift = Math.max(lift, minPelvisY - pw.y, minChestY - cw.y);
       }
       if (pY != null && blend > 0.30) {
-        const minHeadY = pY + 0.118 * BOY_SCALE_FACTOR - 0.008;
+        const minHeadY = pY + 0.052 * BOY_SCALE_FACTOR;
         lift = Math.max(lift, minHeadY - hw.y);
       }
       // Full-body skinned-bottom mattress clearance (thighL/R, calfL/R, footL/R, pelvis, head) across entire transition
@@ -756,7 +757,7 @@ export function createRoamSystem(ctx) {
         root: cabinInterior.group,
         fromY: CABIN_INTERIOR_ORIGIN.y + 1.4,
         soft: pose === "lie" || facility?.id === "bed",
-        sink: pose === "lie" ? 0.012 : 0.005,
+        sink: pose === "lie" ? 0.020 : 0.005,
       };
     }
     return null;
@@ -793,7 +794,7 @@ export function createRoamSystem(ctx) {
     const surfaceY = (pose === "lie" && insideCabin) ? (liveBedY ?? (CABIN_INTERIOR_ORIGIN.y + CABIN_LAYOUT.floorTopY + S.bed.mattressTopHeightM - 0.008)) : sampleSupportY(support.root, pelvis.x, pelvis.z, support.fromY);
     if (surfaceY == null) return;
     const gap = contactY - surfaceY;
-    if (!restSettled || pose === "lounge") {
+    if (!restSettled || pose === "lounge" || (pose === "lie" && insideCabin)) {
       // Lift a buried body onto the support, or close a hover gap, then keep a small contact sink.
       if (pose === "lounge") {
         // Seat the hips and thighs on the canvas. Do not lift the whole body
@@ -822,7 +823,7 @@ export function createRoamSystem(ctx) {
         const pY = sampleSoftSurfaceHeight("bed_pillow", head.x, head.z);
         let deltaY = -(gap - support.sink);
         if (pY != null) {
-          const minHeadY = pY + 0.118 * BOY_SCALE_FACTOR - 0.008;
+          const minHeadY = pY + 0.052 * BOY_SCALE_FACTOR;
           const headAfter = head.y + deltaY;
           if (headAfter < minHeadY) deltaY += (minHeadY - headAfter);
         }
@@ -1891,6 +1892,92 @@ export function createRoamSystem(ctx) {
         }
         interact(f, effectiveOpts);
       }
+    },
+    async debugInstantPose(name) {
+      if (!enabled) setEnabled(true);
+      childAccessories.ensureInit();
+      const started = (typeof performance !== "undefined" ? performance.now() : Date.now());
+      while (!childAccessories.isBarefootWeldedReady?.() && ((typeof performance !== "undefined" ? performance.now() : Date.now()) - started) < 8000) {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      }
+      followCam = false;
+      cabinInterior.setQuiltVisible?.(true);
+      const poseName = String(name || "");
+      if (poseName === "lounger") {
+        if (insideCabin) exitCabin();
+        const lounge = facilities.find((x) => x.id === "lounge");
+        if (lounge) {
+          boyPos.copy(lounge.approach);
+          boyPos.y = groundY(boyPos.x, boyPos.z);
+          interact(lounge, { instant: true });
+        }
+        restBlend = 1;
+        restBlendTarget = 1;
+        return { name: poseName, pose, bedPhase, welded: childAccessories.isBarefootWeldedReady?.() };
+      }
+
+      if (!insideCabin) enterCabin();
+      sitStateMachine?.cancel();
+      const spots = getBedsideSpots();
+      if (poseName === "barefoot_front" || poseName === "barefoot_closeup" || poseName === "floor_sandals") {
+        pose = "cabin";
+        facility = null;
+        bedPhase = "none";
+        restBlend = 0;
+        restBlendTarget = 0;
+        exitingPose = false;
+        restKind = null;
+        childAccessories.setSleepAccessoriesRemoved(true, spots, { immediate: true });
+        boyPos.set(
+          CABIN_INTERIOR_ORIGIN.x + CABIN_LAYOUT.bedCenter.x + S.bed.frameWidthM * 0.5 + 0.38,
+          CABIN_INTERIOR_ORIGIN.y + CABIN_LAYOUT.floorTopY,
+          CABIN_INTERIOR_ORIGIN.z + CABIN_LAYOUT.bedCenter.z + 0.16
+        );
+        yaw = poseName === "barefoot_closeup" ? 0.15 : 0.08;
+        const boyStand = getBoy();
+        if (boyStand) {
+          boyStand.position.copy(boyPos);
+          boyStand.rotation.set(0, yaw, 0);
+        }
+        playClip("Idle", 0.01, THREE.LoopRepeat, false, 1, 1);
+        cabinInterior.setBedLoad?.(false);
+        return { name: poseName, pose, bedPhase, welded: childAccessories.isBarefootWeldedReady?.() };
+      }
+
+      childAccessories.setSleepAccessoriesRemoved(true, spots, { immediate: true });
+      pose = "lie";
+      facility = cabinFacilities.find((x) => x.id === "bed") || { id: "bed" };
+      restKind = "lie";
+      exitingPose = false;
+      restTo.copy(cabinInterior.spots.bedLie);
+      restTo.y = CABIN_INTERIOR_ORIGIN.y + CABIN_LAYOUT.floorTopY + S.bed.mattressTopHeightM;
+      restFrom.copy(restTo);
+      restBlend = 1;
+      restBlendTarget = 1;
+      restSettled = false;
+      yaw = 0;
+      boyPos.copy(restTo);
+      bedPhase = "sleeping";
+      cabinInterior.setBedLoad?.(true);
+      cabinInterior.setQuiltVisible?.(poseName !== "bed_no_quilt");
+      const boyLie = getBoy();
+      if (boyLie) {
+        boyLie.position.copy(boyPos);
+        boyLie.rotation.set(0, 0, 0);
+      }
+      applyLiePose(0, 1);
+      settleRestContact();
+      cabinInterior.snapBedLoad?.(true);
+      applyLiePose(0, 1);
+      settleRestContact();
+      lifeSense.update(0.016, { boyPos, yaw, pose, bedPhase, restBlend, insideCabin, walking: false, turnRate: 0 });
+      return {
+        name: poseName,
+        pose,
+        bedPhase,
+        quilt: poseName !== "bed_no_quilt",
+        welded: childAccessories.isBarefootWeldedReady?.(),
+      };
     },
     beginBoneFrame: () => {
       if (sitStateMachine?.isActive()) {

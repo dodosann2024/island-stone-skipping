@@ -21,6 +21,7 @@ export const REMODEL_ASSET_PATHS = Object.freeze({
   sandalRight: "./remodel/sandal_right_opt.glb",
   bareFeetRemodel: "./remodel/bare_feet_remodel.glb",
   sandalsRemodel: "./remodel/sandals_remodel.glb",
+  barefootWelded: "./remodel/character_barefoot_welded.glb",
 });
 
 export const HERO_FOOT = Object.freeze({
@@ -649,6 +650,99 @@ function prepareSandalGeometry(srcGeo) {
   geo.computeBoundingBox();
   geo.computeBoundingSphere();
   return geo;
+}
+
+function boneKey(name) {
+  return String(name || "").replace(/\./g, "");
+}
+
+function cloneCharacterMaterial(src) {
+  const material = src ? src.clone() : new THREE.MeshStandardMaterial({ color: 0xffffff });
+  enhanceGhibliMaterial(material, { isCharacter: true });
+  material.side = THREE.FrontSide;
+  material.flatShading = false;
+  material.needsUpdate = true;
+  return material;
+}
+
+function isHatPoint(x, y, z) {
+  const r = Math.hypot(x, z);
+  return y > 0.868 || (y > 0.745 && r > 0.155) || (y > 0.832 + 0.27 * z && y > 0.768 && r > 0.095);
+}
+
+function buildHatlessIndex(mesh) {
+  const geom = mesh?.geometry;
+  const idx = geom?.index?.array;
+  const pos = geom?.attributes?.position;
+  if (!idx || !pos) return null;
+  const kept = [];
+  for (let i = 0; i < idx.length; i += 3) {
+    const i0 = idx[i];
+    const i1 = idx[i + 1];
+    const i2 = idx[i + 2];
+    const cx = (pos.getX(i0) + pos.getX(i1) + pos.getX(i2)) / 3;
+    const cy = (pos.getY(i0) + pos.getY(i1) + pos.getY(i2)) / 3;
+    const cz = (pos.getZ(i0) + pos.getZ(i1) + pos.getZ(i2)) / 3;
+    if (isHatPoint(cx, cy, cz)) continue;
+    kept.push(i0, i1, i2);
+  }
+  const TypedArr = idx instanceof Uint32Array ? Uint32Array : Uint16Array;
+  return new THREE.BufferAttribute(new TypedArr(kept), 1);
+}
+
+function bindWeldedMeshToLiveSkeleton(srcMesh, liveMesh) {
+  const liveByName = new Map(liveMesh.skeleton.bones.map((b) => [boneKey(b.name), b]));
+  const bones = srcMesh.skeleton.bones.map((b) => liveByName.get(boneKey(b.name))).filter(Boolean);
+  if (bones.length !== liveMesh.skeleton.bones.length) {
+    throw new Error(`barefoot welded skeleton mismatch: ${bones.length} vs ${liveMesh.skeleton.bones.length}`);
+  }
+  const inverses = srcMesh.skeleton.boneInverses.map((m) => m.clone());
+  const skeleton = new THREE.Skeleton(bones, inverses);
+  const geo = srcMesh.geometry.clone();
+  const material = Array.isArray(srcMesh.material)
+    ? srcMesh.material.map((m) => cloneCharacterMaterial(m))
+    : cloneCharacterMaterial(srcMesh.material);
+  const mesh = new THREE.SkinnedMesh(geo, material);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  mesh.visible = false;
+  mesh.bind(skeleton, liveMesh.bindMatrix);
+  mesh.bindMode = liveMesh.bindMode;
+  mesh.position.copy(liveMesh.position);
+  mesh.quaternion.copy(liveMesh.quaternion);
+  mesh.scale.copy(liveMesh.scale);
+  mesh.userData.fullIndex = geo.index;
+  mesh.userData.hatlessIndex = buildHatlessIndex(mesh);
+  return mesh;
+}
+
+export async function createBarefootWeldedCharacter({ skinnedMesh }) {
+  if (!skinnedMesh?.skeleton || !skinnedMesh.parent) return null;
+  const gltf = await loadGltf(REMODEL_ASSET_PATHS.barefootWelded);
+  const srcMeshes = [];
+  gltf.scene.traverse((o) => {
+    if (o.isSkinnedMesh) srcMeshes.push(o);
+  });
+  if (!srcMeshes.length) return null;
+  const meshes = srcMeshes.map((src, i) => {
+    const mesh = bindWeldedMeshToLiveSkeleton(src, skinnedMesh);
+    mesh.name = i === 0 ? "StrawHatBoyBarefoot" : `StrawHatBoyBarefoot_${i}`;
+    skinnedMesh.parent.add(mesh);
+    return mesh;
+  });
+  return {
+    meshes,
+    setVisible(on) {
+      for (const mesh of meshes) mesh.visible = Boolean(on);
+    },
+    setHatWorn(hatWorn) {
+      for (const mesh of meshes) {
+        const next = hatWorn ? mesh.userData.fullIndex : (mesh.userData.hatlessIndex || mesh.userData.fullIndex);
+        if (next && mesh.geometry.index !== next) mesh.geometry.setIndex(next);
+      }
+    },
+  };
 }
 
 export async function attachRemodeledSandalShell(shoeProp, side) {

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { BOY_SCALE } from "../worldScaleConfig.js";
 import { enhanceGhibliMaterial } from "../world.js";
-import { alignFootJoinToCalf, attachRemodeledSandalShell, createRemodeledBareFeet, HERO_FOOT } from "./remodelFeet.js";
+import { attachRemodeledSandalShell, createBarefootWeldedCharacter, HERO_FOOT } from "./remodelFeet.js";
 
 /**
  * Hand-Owned Straw Hat & Shoes Prop Manipulation System (Stage 6 — Closes DEF-002).
@@ -1068,6 +1068,8 @@ export function createChildAccessories({ scene, getBoy, getBones }) {
   let shoeRProp = null;
   let hairCap = null;
   let bareFeet = null;
+  let barefootWelded = null;
+  let barefootWeldedReady = false;
   let bindPose = null;
   let auditInfo = null;
 
@@ -1128,6 +1130,9 @@ export function createChildAccessories({ scene, getBoy, getBones }) {
     const shoeLWorn = ownership.shoeL === "worn";
     const shoeRWorn = ownership.shoeR === "worn";
 
+    const barefoot = !shoeLWorn && !shoeRWorn;
+    const useWelded = Boolean(barefoot && barefootWeldedReady && barefootWelded);
+
     if (skinnedMesh && indexCache.size > 0) {
       const mask = (hatWorn ? 4 : 0) | (shoeLWorn ? 2 : 0) | (shoeRWorn ? 1 : 0);
       const attr = indexCache.get(mask) || fullIndex;
@@ -1135,24 +1140,19 @@ export function createChildAccessories({ scene, getBoy, getBones }) {
         skinnedMesh.geometry.setIndex(attr);
       }
       restoreBindPose(skinnedMesh.geometry, bindPose);
-      if (!shoeLWorn) flattenBarefootCalfCut(skinnedMesh.geometry, "L");
-      if (!shoeRWorn) flattenBarefootCalfCut(skinnedMesh.geometry, "R");
-      if (!shoeLWorn && bareFeet?.left && !bareFeet.left.userData.hemAligned) {
-        alignFootJoinToCalf(bareFeet.left.geometry, skinnedMesh, "L");
-        bareFeet.left.userData.hemAligned = true;
-      }
-      if (!shoeRWorn && bareFeet?.right && !bareFeet.right.userData.hemAligned) {
-        alignFootJoinToCalf(bareFeet.right.geometry, skinnedMesh, "R");
-        bareFeet.right.userData.hemAligned = true;
-      }
+    }
+    if (skinnedMesh) skinnedMesh.visible = !useWelded;
+    if (barefootWelded) {
+      barefootWelded.setVisible(useWelded);
+      barefootWelded.setHatWorn(hatWorn);
     }
     if (hairCap) hairCap.visible = !hatWorn;
 
     if (hatProp) hatProp.mesh.visible = !hatWorn;
     if (shoeLProp) shoeLProp.mesh.visible = !shoeLWorn;
     if (shoeRProp) shoeRProp.mesh.visible = !shoeRWorn;
-    if (bareFeet?.left) bareFeet.left.visible = !shoeLWorn;
-    if (bareFeet?.right) bareFeet.right.visible = !shoeRWorn;
+    if (bareFeet?.left) bareFeet.left.visible = false;
+    if (bareFeet?.right) bareFeet.right.visible = false;
     if (bareFeet?.collarLeft) bareFeet.collarLeft.visible = false;
     if (bareFeet?.collarRight) bareFeet.collarRight.visible = false;
   }
@@ -1477,11 +1477,12 @@ export function createChildAccessories({ scene, getBoy, getBones }) {
       if (bones?.Head) bones.Head.add(hairCap);
 
       applyMeshVisibilityFromOwnership();
-      createRemodeledBareFeet({ skinnedMesh }).then((feet) => {
-        bareFeet = feet;
+      createBarefootWeldedCharacter({ skinnedMesh }).then((welded) => {
+        barefootWelded = welded;
+        barefootWeldedReady = Boolean(welded?.meshes?.length);
         applyMeshVisibilityFromOwnership();
       }).catch((err) => {
-        console.warn("remodeled bare feet failed to load", err);
+        console.warn("barefoot welded character failed to load", err);
       });
       attachRemodeledSandalShell(shoeLProp, "L").catch((err) => {
         console.warn("left remodel sandal failed", err);
@@ -2004,6 +2005,8 @@ export function createChildAccessories({ scene, getBoy, getBones }) {
       initialized,
       hatWorn: ownership.hat === "worn",
       shoesWorn: ownership.shoeL === "worn" && ownership.shoeR === "worn",
+      barefootWeldedReady,
+      barefootWeldedVisible: Boolean(barefootWeldedReady && ownership.shoeL !== "worn" && ownership.shoeR !== "worn"),
       ownership: { ...ownership },
       activeSequence,
       currentPhase,
@@ -2030,5 +2033,6 @@ export function createChildAccessories({ scene, getBoy, getBones }) {
     getAccessoryDiagnostics,
     getState,
     isSequenceActive: () => activeSequence !== "idle",
+    isBarefootWeldedReady: () => barefootWeldedReady,
   };
 }

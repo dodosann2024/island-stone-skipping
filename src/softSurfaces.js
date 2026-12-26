@@ -868,7 +868,7 @@ export function createBedSoftBodies() {
   mattress.userData.skipSupport = true;
 
   const quilt = new THREE.Mesh(
-    makePuffyQuilt(B.quiltWidthM, B.quiltLengthM, 0.048, 18, 24),
+    makePuffyQuilt(B.quiltWidthM, 1.58, 0.056, 18, 24),
     new THREE.MeshStandardMaterial({
       map: quiltPatchTexture(),
       roughness: 0.92,
@@ -877,7 +877,7 @@ export function createBedSoftBodies() {
     })
   );
   quilt.name = "bed_quilt";
-  quilt.position.set(0, mattressTopY + 0.020, 0.24);
+  quilt.position.set(0, mattressTopY + 0.034, 0.06);
   quilt.castShadow = true;
   quilt.receiveShadow = true;
   quilt.userData.skipSupport = true;
@@ -948,10 +948,10 @@ export function createBedSoftBodies() {
     nx: 14,
     nz: 18,
     width: B.quiltWidthM,
-    depth: B.quiltLengthM,
-    restTopY: 0.024,
+    depth: 1.58,
+    restTopY: 0.036,
     maxDepression: 0.035,
-    maxLift: 0.13,
+    maxLift: 0.18,
     structuralCompliance: 0.0006,
     bendingCompliance: 0.0028,
     anchorCompliance: 0.0024,
@@ -1063,8 +1063,8 @@ export function createBedSoftBodies() {
           { x: localChest.x, y: 0, z: localChest.z, rx: 0.24, rz: 0.25, depth: 0.082 + breath * 1.5 },
           { x: localCalfL.x, y: 0, z: localCalfL.z, rx: 0.16, rz: 0.22, depth: 0.058 },
           { x: localCalfR.x, y: 0, z: localCalfR.z, rx: 0.16, rz: 0.22, depth: 0.058 },
-          { x: localFootL.x, y: 0, z: localFootL.z, rx: 0.12, rz: 0.16, depth: 0.072 },
-          { x: localFootR.x, y: 0, z: localFootR.z, rx: 0.12, rz: 0.16, depth: 0.072 },
+          { x: localFootL.x, y: 0, z: localFootL.z, rx: 0.16, rz: 0.22, depth: 0.118 },
+          { x: localFootR.x, y: 0, z: localFootR.z, rx: 0.16, rz: 0.22, depth: 0.118 },
         ],
         load
       );
@@ -1084,6 +1084,12 @@ export function createBedSoftBodies() {
     pillowProbe,
     setLoad(on) {
       target = on ? 1 : 0;
+    },
+    snapLoad(on) {
+      target = on ? 1 : 0;
+      load = target;
+      vel = 0;
+      for (let i = 0; i < 40; i++) updateBedXPBD(i * 0.016, 0.016);
     },
     setBody(points) {
       if (!points) {

@@ -13,12 +13,12 @@ import * as THREE from "three";
  *   4. Relaxed dangling-foot micro-sway & cozy campfire hand-warming micro-motion.
  */
 
-const SKIN_HEX = 0xe5bfa3;   // Exact median face skin tone sampled from straw_hat_boy_rigged.glb
+const SKIN_HEX = 0xeda366;   // Warm cartoon face skin matching the welded barefoot character
 const LASH_HEX = 0x3a2820;   // Warm dark-brown sleeping lash curve
 
 // Exact eye positions in Head-bone local space (measured from straw_hat_boy_rigged.glb)
-const EYE_L_POS = new THREE.Vector3(0.041, 0.085, 0.118);
-const EYE_R_POS = new THREE.Vector3(-0.041, 0.085, 0.118);
+const EYE_L_POS = new THREE.Vector3(0.050, -0.002, 0.138);
+const EYE_R_POS = new THREE.Vector3(-0.050, -0.002, 0.138);
 
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
@@ -70,48 +70,48 @@ export function createLifeSense({ getBoy, getBones }) {
     const g = new THREE.Group();
     g.name = sideSign > 0 ? "LifeSenseEyelidL" : "LifeSenseEyelidR";
 
-    // Subtle curved skin-toned patch conforming gently to the rounded eye socket
-    const lidGeo = new THREE.SphereGeometry(0.032, 16, 12, -Math.PI * 0.48, Math.PI * 0.96, Math.PI * 0.18, Math.PI * 0.64);
+    // Wide skin patch covering the large cartoon eye, facing +Z out of the face.
+    const lidGeo = new THREE.CircleGeometry(0.040, 22);
     const lidMat = new THREE.MeshStandardMaterial({
       color: SKIN_HEX,
       roughness: 0.92,
       metalness: 0.0,
       side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     const lidMesh = new THREE.Mesh(lidGeo, lidMat);
-    lidMesh.scale.set(1.16, 1.06, 0.58);
-    // Rotate sphere patch so its convex face points along +Z (face front)
-    lidMesh.rotation.y = Math.PI * 0.5;
-    lidMesh.position.set(0, 0, -0.004);
+    lidMesh.scale.set(1.08, 0.72, 1);
+    lidMesh.renderOrder = 3;
+    lidMesh.position.set(0, 0, 0.006);
     g.add(lidMesh);
 
     // Cute gentle downward-curved closed lash arc (happy/peaceful sleeping expression)
     const curvePts = [];
-    for (let i = 0; i <= 10; i++) {
-      const u = i / 10;
-      const x = (u - 0.5) * 0.042;
-      const y = -0.005 - Math.sin(u * Math.PI) * 0.0065;
-      const z = 0.0155 - Math.abs(u - 0.5) * 0.008;
+    for (let i = 0; i <= 12; i++) {
+      const u = i / 12;
+      const x = (u - 0.5) * 0.064;
+      const y = -0.001 - Math.sin(u * Math.PI) * 0.011;
+      const z = 0.010;
       curvePts.push(new THREE.Vector3(x, y, z));
     }
     const lashCurve = new THREE.CatmullRomCurve3(curvePts);
-    const lashGeo = new THREE.TubeGeometry(lashCurve, 14, 0.0020, 6, false);
+    const lashGeo = new THREE.TubeGeometry(lashCurve, 16, 0.0032, 6, false);
     const lashMat = new THREE.MeshStandardMaterial({
       color: LASH_HEX,
       roughness: 0.85,
       metalness: 0.0,
     });
     const lashMesh = new THREE.Mesh(lashGeo, lashMat);
+    lashMesh.renderOrder = 4;
     g.add(lashMesh);
 
-    // Slight outward yaw matching the cheek/face curvature
-    g.rotation.y = sideSign * 0.22;
-    g.rotation.x = -0.05;
+    g.rotation.y = sideSign * 0.10;
     return g;
   }
 
-  // Disabled until exact live-rendered eye-socket coordinates are calibrated in a dedicated close-up
-  const ENABLE_EYELID_OVERLAY = false;
+  const ENABLE_EYELID_OVERLAY = true;
 
   function ensureEyelids() {
     if (!ENABLE_EYELID_OVERLAY) {
@@ -152,6 +152,7 @@ export function createLifeSense({ getBoy, getBones }) {
     let targetClose = 0;
     if (sleeping) {
       targetClose = 1.0;
+      eyelidClose = 1.0;
     } else {
       // Non-periodic natural blinking while awake (3.0..5.8 s)
       if (simTime >= nextBlinkAt) {
@@ -276,6 +277,7 @@ export function createLifeSense({ getBoy, getBones }) {
 
     const sleeping = Boolean(
       ctx.bedPhase === "sleeping" ||
+      (ctx.pose === "lie" && (ctx.restBlend || 0) > 0.86) ||
       (ctx.bedPhase === "reclining" && (ctx.restBlend || 0) > 0.72)
     );
     updateEyelids(safeDt, sleeping);

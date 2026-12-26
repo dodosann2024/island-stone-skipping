@@ -897,6 +897,19 @@ async function initAssets() {
     loadingFill.style.width = "100%";
     loadingText.textContent = "准备就绪！";
     setTimeout(() => loadingVeil.classList.add("hidden"), 220);
+    const instantPose = new URLSearchParams(window.location.search).get("instantPose");
+    if (instantPose) {
+      const bootInstantPose = async () => {
+        const t0 = performance.now();
+        while (!window.__GAME__.isReady() && performance.now() - t0 < 20000) {
+          await new Promise((resolve) => setTimeout(resolve, 40));
+        }
+        setCameraPreset("hero", true);
+        if (roam) await roam.debugInstantPose(instantPose);
+        window.__INSTANT_POSE_READY__ = instantPose;
+      };
+      bootInstantPose().catch((err) => console.warn("instantPose failed", err));
+    }
   } catch (err) {
     console.error("Failed to load 3D assets:", err);
     loadingText.textContent = "模型加载失败，请刷新重试";
@@ -1452,6 +1465,8 @@ window.__GAME__ = {
   orbitTo: (pos, target) => {
     camGlide = null;
     followStoneActive = false;
+    controls.minDistance = 0.08;
+    controls.maxDistance = 24;
     camera.position.set(pos[0], pos[1], pos[2]);
     controls.target.set(target[0], target[1], target[2]);
     controls.update();
@@ -1492,6 +1507,7 @@ window.__GAME__ = {
   }),
   roamTeleport: (x, z, yaw = 0) => roam && roam.debugTeleport(x, z, yaw),
   roamInteract: (id) => roam && roam.debugInteract(id),
+  instantPose: (name) => roam && roam.debugInstantPose(name),
   roamStand: () => roam && roam.standUp(),
   roamWalkTo: (x, z) => roam && roam.debugWalkTo(x, z),
   roamFollowCam: (on) => roam && roam.debugFollowCam(on),
