@@ -8,16 +8,18 @@
 - Task 2: `8c2f0ad`
 - Task 3 checkpoint (visual FAIL): `a8dae02`
 - Task 4 checkpoint (visual FAIL): `235c664`
-- Task 5: pending this commit
+- Task 5: `4088796`
+- Task 6: pending this commit
 - Do not merge `main`, do not deploy live, do not touch `l1-review` / PR #6.
 
 ## Current task number
-- Task 5 visual acceptance: **PASS**. Next: Task 6.
+- Task 6 visual acceptance: **PASS**. Next: Task 7.
 
 ## Passed tasks
 - Task 0: audit/checkpoint only.
 - Task 2: beach lounger recline. Body lies lengthwise on the striped canvas. Head rests on the backrest. Hips and thighs sit in the canvas. Feet hang at the foot end. No wood-rail clip in the acceptance views.
 - Task 5: bench, campfire-log, and cabin desk-chair sit contact. All three seats show a settled child sit. Thighs rest on the seat. Calves clear the front edge. Feet dangle, which is allowed on adult-height seats. Skinned penetration audit reported `anyRealPenetration === false` for bench, campfire, and chair.
+- Task 6: walking and stairs. Beach walk shows a natural stride with grounded worn sandals. Stair ascent and descent plant the stance sandal on the tread and lift the swing sandal clear of the riser. Live diagnostics: `maxStanceSlipMm = 0.271`, `riserClipCount = 0`, `boneStretchMm ≈ 0.0004`, `riserClearanceMm = 48` during climb. `audit_gait_metrics.mjs` and `npm run test:stage1` passed.
 
 ## Failed tasks
 - Task 1: Fix character feet and shoes. Numeric checks passed. In-game bare feet and floor sandals did not.
@@ -25,8 +27,7 @@
 - Task 4: Fix quilt and sleep. Hat and shoes leave the body. Sleep visuals still fail.
 
 ## Pending tasks
-- Task 6: Walking and stairs (inferred)
-- Task 7: Continuous island life-scene visual regression (inferred)
+- Task 7: Continuous island life-scene visual regression
 
 ## Task 1 visual result
 Shod views keep the original worn sandals and look intact.
@@ -84,6 +85,25 @@ Cabin desk-chair sit passes:
 - The 3/4, side, and front desk cameras crop the legs behind the tabletop. Those shots still show a seated torso and arms at the desk. Full-body confirmation is `/opt/cursor/artifacts/task5_chair_stage11.png`.
 - First chair capture used outdoor camera offsets and photographed the cabin wall. That was a camera placement error. Indoor recapture is the acceptance set.
 
+## Task 6 visual result
+Beach walk passes:
+- Side, front, and 3/4 views show a walking child with a lifted swing foot and a planted stance foot.
+- Worn sandals stay intact. The close-up shows the swing sandal above the sand with a contact shadow under the stance side.
+- No sole clip into the sand and no floating stance in the walk views.
+
+Stair ascent passes:
+- 3/4 and recaptured side views show the child climbing the stone steps with the body between the railings.
+- Feet close-up shows the stance sandal flat on a tread and the swing sandal lifted over the next riser.
+- Top-of-stairs view shows the child still on the upper treads.
+
+Stair descent passes:
+- Recaptured 3/4 and feet views show the child stepping down with one sandal planted on a tread.
+- Bottom view shows the child leaving the last steps onto the sand with a lifted swing foot.
+
+Capture notes:
+- First ascent-side, descent-3/4, and descent-feet cameras were blocked by foreground leaves or a mossy rock. Those were camera placement errors. Recapture from the open beach-side of the stairs is the acceptance set. No locomotion code change was required.
+- Mid-stair diagnostic `stanceTreadErrorMm` can read high during swing. Acceptance used the rendered foot contact, `riserClipCount = 0`, and stance slip `0.271 mm`.
+
 ## Failed methods
 - Calf-cut / seam patches and cream sock stand-ins.
 - Procedural SDF / Surface Nets feet welded to leftover artist toes.
@@ -95,6 +115,7 @@ Cabin desk-chair sit passes:
 - Task 3 lie attempt B: keep the original head pitch and only lower the pillow keep-out height. Recaptured lie views still showed the same head/pillow gap. Reverted. No further Task 3 parameter tuning.
 - Task 4 attempt A: add `footL` / `footR` quilt colliders so the drape would rise over the feet. Recaptured sleep views still showed bare feet poking through the quilt. No further Task 4 collider-depth tuning.
 - Task 5 first chair capture: outdoor boy-relative camera offsets placed the camera inside the cabin wall. Recapture used indoor cameras. No pose code change was required.
+- Task 6 first stair cameras: foreground foliage and a mossy rock blocked three stair views. Recapture used open-side cameras. No locomotion code change was required.
 
 ## Current concrete errors
 1. Task 1 bare feet are incomplete as authored cartoon feet.
@@ -104,7 +125,7 @@ Cabin desk-chair sit passes:
 5. Barefoot bed shots still inherit Task 1 feet.
 
 ## Next concrete action
-- Capture Task 6 walking and stairs. Make one bounded fix if those visuals fail, then continue to Task 7.
+- Run Task 7 continuous 9-segment island life-scene, capture keyframe overviews, and judge them visually. Do not mark Task 7 passed if inherited Task 1 / 3 / 4 defects remain visible.
 
 ## Test commands
 - `npm run build` — passed
@@ -112,7 +133,7 @@ Cabin desk-chair sit passes:
 - `node skills/character-anatomy/scripts/audit_character_rig.mjs` — passed
 - `node skills/object-manipulation/scripts/verify_prop_ownership.mjs` — passed
 - `node skills/blender-modeling/scripts/verify_glb_pipeline.mjs` — passed
-- `node skills/locomotion/scripts/audit_gait_metrics.mjs` — pending Task 6 rerun
+- `node skills/locomotion/scripts/audit_gait_metrics.mjs` — passed
 
 ## Paths to acceptance screenshots/videos
 - `/opt/cursor/artifacts/task1_01_shod_front.png`
@@ -163,3 +184,15 @@ Cabin desk-chair sit passes:
 - `/opt/cursor/artifacts/task5_chair_front.png`
 - `/opt/cursor/artifacts/task5_chair_contact.png`
 - `/opt/cursor/artifacts/task5_chair_stage11.png`
+- `/opt/cursor/artifacts/task6_walk_side.png`
+- `/opt/cursor/artifacts/task6_walk_feet.png`
+- `/opt/cursor/artifacts/task6_walk_front.png`
+- `/opt/cursor/artifacts/task6_walk_34.png`
+- `/opt/cursor/artifacts/task6_stairs_ascent_34.png`
+- `/opt/cursor/artifacts/task6_stairs_ascent_side.png`
+- `/opt/cursor/artifacts/task6_stairs_ascent_feet.png`
+- `/opt/cursor/artifacts/task6_stairs_top.png`
+- `/opt/cursor/artifacts/task6_stairs_descent_34.png`
+- `/opt/cursor/artifacts/task6_stairs_descent_feet.png`
+- `/opt/cursor/artifacts/task6_stairs_bottom.png`
+- `/opt/cursor/artifacts/task6_report.json`
