@@ -969,6 +969,8 @@ export function createBedSoftBodies() {
     pelvis: new THREE.Vector3(),
     calfL: new THREE.Vector3(),
     calfR: new THREE.Vector3(),
+    footL: new THREE.Vector3(),
+    footR: new THREE.Vector3(),
     ready: false,
   };
   const invMat = new THREE.Matrix4();
@@ -977,6 +979,8 @@ export function createBedSoftBodies() {
   const localPelvis = new THREE.Vector3();
   const localCalfL = new THREE.Vector3();
   const localCalfR = new THREE.Vector3();
+  const localFootL = new THREE.Vector3();
+  const localFootR = new THREE.Vector3();
 
   function syncProbe(srcMesh, probeMesh) {
     const sPos = srcMesh.geometry.attributes.position.array;
@@ -1043,11 +1047,15 @@ export function createBedSoftBodies() {
         localChest.copy(body.chest).applyMatrix4(invMat);
         localCalfL.copy(body.calfL).applyMatrix4(invMat);
         localCalfR.copy(body.calfR).applyMatrix4(invMat);
+        localFootL.copy(body.footL).applyMatrix4(invMat);
+        localFootR.copy(body.footR).applyMatrix4(invMat);
       } else {
         localPelvis.set(0, 0, -0.10);
         localChest.set(0, 0, -0.35);
         localCalfL.set(-0.09, 0, 0.26);
         localCalfR.set(0.09, 0, 0.26);
+        localFootL.set(-0.09, 0, 0.46);
+        localFootR.set(0.09, 0, 0.46);
       }
       quiltGrid.setColliders(
         [
@@ -1055,6 +1063,8 @@ export function createBedSoftBodies() {
           { x: localChest.x, y: 0, z: localChest.z, rx: 0.24, rz: 0.25, depth: 0.082 + breath * 1.5 },
           { x: localCalfL.x, y: 0, z: localCalfL.z, rx: 0.16, rz: 0.22, depth: 0.058 },
           { x: localCalfR.x, y: 0, z: localCalfR.z, rx: 0.16, rz: 0.22, depth: 0.058 },
+          { x: localFootL.x, y: 0, z: localFootL.z, rx: 0.12, rz: 0.16, depth: 0.072 },
+          { x: localFootR.x, y: 0, z: localFootR.z, rx: 0.12, rz: 0.16, depth: 0.072 },
         ],
         load
       );
@@ -1085,6 +1095,10 @@ export function createBedSoftBodies() {
       body.pelvis.copy(points.pelvis);
       body.calfL.copy(points.calfL);
       body.calfR.copy(points.calfR);
+      if (points.footL) body.footL.copy(points.footL);
+      else body.footL.copy(points.calfL);
+      if (points.footR) body.footR.copy(points.footR);
+      else body.footR.copy(points.calfR);
       body.ready = true;
     },
     getLoad: () => load,

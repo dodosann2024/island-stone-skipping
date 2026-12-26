@@ -6,11 +6,12 @@
 - Task 0 baseline: `2347920`
 - Task 1 checkpoint (visual FAIL): `48daa5b`
 - Task 2: `8c2f0ad`
-- Task 3 checkpoint (visual FAIL): pending this commit
+- Task 3 checkpoint (visual FAIL): `a8dae02`
+- Task 4 checkpoint (visual FAIL): pending this commit
 - Do not merge `main`, do not deploy live, do not touch `l1-review` / PR #6.
 
 ## Current task number
-- Task 3 visual acceptance: **FAIL**. Next: Task 4.
+- Task 4 visual acceptance: **FAIL**. Next: Task 5.
 
 ## Passed tasks
 - Task 0: audit/checkpoint only.
@@ -19,9 +20,9 @@
 ## Failed tasks
 - Task 1: Fix character feet and shoes. Numeric checks passed. In-game bare feet and floor sandals did not.
 - Task 3: Fix bed poses. Bed-edge sit is visually seated. Bed lie still fails head/pillow contact.
+- Task 4: Fix quilt and sleep. Hat and shoes leave the body. Sleep visuals still fail.
 
 ## Pending tasks
-- Task 4: Fix quilt and sleep
 - Task 5: Bench, campfire-log, and cabin desk-chair sit contact (inferred; no separate V5 spec was found)
 - Task 6: Walking and stairs (inferred)
 - Task 7: Continuous island life-scene visual regression (inferred)
@@ -52,6 +53,18 @@ Bed lie fails:
 - The body is under the quilt with the feet poking out. Quilt drape and hat/shoe removal belong to Task 4, but the lie pose itself is not a resting sleep pose.
 - Instant `debugInteract('bed')` skips the hat/shoe removal sequence, so the straw hat is still worn during these Task 3 lie shots.
 
+## Task 4 visual result
+Sleep sequence handoff:
+- Straw hat is off the head and sits on the bedside nightstand.
+- Both sandals are off the feet and sit on the cabin floor beside the bed.
+- Floor sandals still show the Task 1 crude shell quality.
+
+Sleep visuals fail:
+- Eyes stay open and the face looks toward the camera.
+- The head is lifted off the pillow. A clear air gap remains under the hair and neck.
+- Bare feet poke up through the quilt at the foot end. The quilt does not cover the feet.
+- Quilt covers the torso and legs, but the drape over the feet is incomplete.
+
 ## Failed methods
 - Calf-cut / seam patches and cream sock stand-ins.
 - Procedural SDF / Surface Nets feet welded to leftover artist toes.
@@ -61,15 +74,17 @@ Bed lie fails:
 - Recolor the full original foot and deflate straps: melted blob feet, lost toes, sandals still holed.
 - Task 3 lie attempt A: pitch neck/head backward and lower the pillow keep-out height. The hat brim cut through the head, and the head still did not rest on the pillow. Reverted.
 - Task 3 lie attempt B: keep the original head pitch and only lower the pillow keep-out height. Recaptured lie views still showed the same head/pillow gap. Reverted. No further Task 3 parameter tuning.
+- Task 4 attempt A: add `footL` / `footR` quilt colliders so the drape would rise over the feet. Recaptured sleep views still showed bare feet poking through the quilt. No further Task 4 collider-depth tuning.
 
 ## Current concrete errors
 1. Task 1 bare feet are incomplete as authored cartoon feet.
 2. Task 1 floor sandals are independent but not intact artist sandals.
-3. Task 3 bed lie: head does not rest on the pillow; the face stays lifted toward the camera.
-4. Barefoot bed shots still inherit Task 1 feet.
+3. Task 3 / Task 4 bed lie: head does not rest on the pillow; the face stays lifted toward the camera with eyes open.
+4. Task 4 quilt does not cover the bare feet.
+5. Barefoot bed shots still inherit Task 1 feet.
 
 ## Next concrete action
-- Capture Task 4 quilt drape and the full sleep sequence (hat to nightstand, shoes to floor, then lie). Make one bounded fix if those visuals fail, then continue.
+- Capture Task 5 bench, campfire-log, and cabin desk-chair sit contacts. Make one bounded fix if those visuals fail, then continue.
 
 ## Test commands
 - `npm run build` — passed
@@ -100,3 +115,17 @@ Bed lie fails:
 - `/opt/cursor/artifacts/task3_07_bed_lie_head.png`
 - `/opt/cursor/artifacts/task3_08_bed_lie_hip.png`
 - `/opt/cursor/artifacts/task3_09_bed_lie_top.png`
+- `/opt/cursor/artifacts/task4_01_sleep_34.png`
+- `/opt/cursor/artifacts/task4_02_sleep_side.png`
+- `/opt/cursor/artifacts/task4_03_sleep_head.png`
+- `/opt/cursor/artifacts/task4_04_quilt_drape.png`
+- `/opt/cursor/artifacts/task4_05_sleep_top.png`
+- `/opt/cursor/artifacts/task4_06_hat_nightstand.png`
+- `/opt/cursor/artifacts/task4_07_shoes_floor.png`
+- `/opt/cursor/artifacts/task4b_01_sleep_34.png`
+- `/opt/cursor/artifacts/task4b_02_sleep_side.png`
+- `/opt/cursor/artifacts/task4b_03_sleep_head.png`
+- `/opt/cursor/artifacts/task4b_04_quilt_drape.png`
+- `/opt/cursor/artifacts/task4b_05_sleep_top.png`
+- `/opt/cursor/artifacts/task4b_06_hat_nightstand.png`
+- `/opt/cursor/artifacts/task4b_07_shoes_floor.png`

@@ -848,6 +848,8 @@ export function createRoamSystem(ctx) {
       head: head.lengthSq() ? head : chest,
       calfL: shinL.lengthSq() ? shinL : footL,
       calfR: shinR.lengthSq() ? shinR : footR,
+      footL,
+      footR,
     };
     if (pose === "lounge" && loungeDeformer) {
       loungeDeformer.setBody(body);
