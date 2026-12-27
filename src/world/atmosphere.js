@@ -121,9 +121,35 @@ export function createAtmosphere(island) {
   porchLight.position.set(0.1, 1.8, 1.9);
   C.holder.add(porchLight);
 
+  // 黄昏萤火虫：在椰子树、木屋门廊和草地周围缓缓飘浮
+  const flies = [];
+  let seed = 91;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const cluster = (cx, cz, r, n) => {
+    for (let i = 0, tries = 0; i < n && tries < n * 6; tries++) {
+      const a = rnd() * Math.PI * 2, d = 0.5 + rnd() * r;
+      const x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d, gy = island.terrain.at(x, z);
+      if (gy < 0.05 || island.onPier(x, z)) continue;
+      flies.push({ x, y: gy + 0.35 + rnd() * 1.3, z, ph: rnd() * 6.28, sp: 0.4 + rnd() * 0.5, r: 0.25 + rnd() * 0.45 });
+      i++;
+    }
+  };
+  for (const [x, z] of island.palms) cluster(x, z, 2.4, 16);
+  cluster(island.cabinDoor.x, island.cabinDoor.z, 2.0, 14);
+  for (const [x, z] of [[-3, 2.5], [2.5, 3.5], [-1.5, 0.5], [4, -2.5], [-4.5, 0], [0.5, 4.5]]) cluster(x, z, 1.8, 8);
+  const fPos = new Float32Array(flies.length * 3), fCol = new Float32Array(flies.length * 3);
+  const fGeo = new THREE.BufferGeometry();
+  fGeo.setAttribute('position', new THREE.BufferAttribute(fPos, 3).setUsage(THREE.DynamicDrawUsage));
+  fGeo.setAttribute('color', new THREE.BufferAttribute(fCol, 3).setUsage(THREE.DynamicDrawUsage));
+  const fireflies = new THREE.Points(fGeo, new THREE.PointsMaterial({ map: tex, size: 0.3, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, fog: false }));
+  fireflies.frustumCulled = false;
+  fireflies.renderOrder = 6;
+  group.add(fireflies);
+
   let dusk = 0;
   function setTime(key) {
     dusk = key === 'dusk' ? 1 : 0;
+    fireflies.visible = dusk > 0;
     bm.uniforms.uA.value = dusk * 0.85;
     beacon.visible = core.visible = dusk > 0;
     winMat.opacity = dusk * 0.7;
@@ -147,8 +173,20 @@ export function createAtmosphere(island) {
       const f = Math.sin(t * 7 + b.ph) * 0.55 * flapAmt;
       for (const w of b.wings) { w.root.rotation.z = 0.12 + f; w.tip.rotation.z = -0.22 + f * 0.6; }
     }
+    if (dusk) {
+      flies.forEach((f, i) => {
+        const s = t * f.sp + f.ph;
+        fPos[i * 3] = f.x + Math.sin(s * 0.7) * f.r;
+        fPos[i * 3 + 1] = f.y + Math.sin(s * 1.3 + f.ph) * 0.18;
+        fPos[i * 3 + 2] = f.z + Math.cos(s * 0.55) * f.r;
+        const glow = 0.4 + 0.6 * Math.pow(0.5 + 0.5 * Math.sin(t * 1.4 * f.sp + f.ph * 3), 1.5);
+        fCol[i * 3] = 1.6 * glow; fCol[i * 3 + 1] = 1.15 * glow; fCol[i * 3 + 2] = 0.4 * glow;
+      });
+      fGeo.attributes.position.needsUpdate = true;
+      fGeo.attributes.color.needsUpdate = true;
+    }
     beacon.rotation.y = t * 0.45;
     core.material.opacity = dusk * (0.75 + Math.sin(t * 2) * 0.1);
   }
-  return { group, beacon, gulls, setTime, update };
+  return { group, beacon, gulls, fireflies, setTime, update };
 }

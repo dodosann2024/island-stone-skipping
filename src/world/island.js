@@ -196,6 +196,7 @@ export async function createIsland(scene) {
   const wind = { value: 0 };
   const palms = [[8.6, 4.6, 1.0, 0.5], [8.6, -1.8, 0.92, 2.1], [-8.2, 4.8, 1.02, -0.8], [-7.4, -0.4, 0.9, 1.5], [3.6, -5.4, 0.95, -2.2], [-6.4, -5.6, 0.86, 0.9]];
   styleObject(gltfs.coconut_palm.scene);
+  const palmHolders = [];
   for (const [x, z, s, yaw] of palms) {
     const holder = new THREE.Group();
     const p = gltfs.coconut_palm.scene.clone(true);
@@ -208,6 +209,7 @@ export async function createIsland(scene) {
     holder.position.set(x, lo - 0.08, z);
     addPalmSway(p, wind);
     group.add(holder);
+    palmHolders.push(holder);
     colliders.push({ type: 'circle', x, z, r: 0.3 * s });
   }
 
@@ -272,19 +274,43 @@ export async function createIsland(scene) {
     const lx = dx * co - dz * si, lz = dx * si + dz * co, roof = cy > 2.4;
     return Math.abs(lx) < (roof ? 2.25 : 2.0) && lz > (roof ? -2.95 : -2.6) && lz < (roof ? 2.5 : 2.3);
   };
-  const palmY = palms.map(([x, z]) => terrain.at(x, z));
-  const inPalm = (p, i) => {
-    const [x, z, s] = palms[i];
-    const d = Math.hypot(p.x - x, p.z - z), y = p.y - palmY[i];
-    return d < 0.35 * s || (y > 4.2 * s && y < 7.2 * s && d < 2.2 * s);
-  };
+  // 椰子树干的实际弯曲中心线（模型局部坐标，每 0.5m 一档：x, z, 半径）
+  const TRUNK = [[0.02, 0, 0.42], [0.01, -0.11, 0.33], [-0.02, -0.33, 0.27], [-0.07, -0.48, 0.24], [-0.13, -0.6, 0.22], [-0.19, -0.62, 0.2], [-0.26, -0.58, 0.19], [-0.4, -0.5, 0.3], [-0.3, -0.5, 0.4], [-0.2, -0.46, 0.4]];
+  const trunks = palms.map(([x, z, s, yaw], i) => ({ x, z, s, y: palmHolders[i].position.y, c: Math.cos(yaw), n: Math.sin(yaw) }));
+  // 到树干表面的距离（负值在树干内）
+  function trunkGap(p, t) {
+    const ly = (p.y - t.y) / t.s;
+    if (ly < -1 || ly > 7.2) return Infinity;
+    const f = THREE.MathUtils.clamp(ly / 0.5 - 0.25, 0, TRUNK.length - 1.001), k = Math.floor(f), u = f - k;
+    const a = TRUNK[k], b = TRUNK[k + 1];
+    const lx = (a[0] + (b[0] - a[0]) * u) * t.s, lz = (a[1] + (b[1] - a[1]) * u) * t.s;
+    const cx = t.x + lx * t.c + lz * t.n, cz = t.z - lx * t.n + lz * t.c;
+    const d = Math.hypot(p.x - cx, p.z - cz);
+    const r = (a[2] + (b[2] - a[2]) * u) * t.s + 0.12;
+    if (ly > 4.0 && ly < 6.6) return d - 1.6 * t.s;
+    return d - r;
+  }
   // from：视线起点；起点本身所在的遮挡体不计入
   function occludes(p, from) {
     if (p.y < terrain.at(p.x, p.z) + 0.2) return true;
     if (inLighthouse(p) && !(from && inLighthouse(from))) return true;
     if (inCabin(p) && !(from && inCabin(from))) return true;
-    for (let i = 0; i < palms.length; i++) if (inPalm(p, i) && !(from && inPalm(from, i))) return true;
+    for (const t of trunks) {
+      if (Math.abs(p.x - t.x) > 3 || Math.abs(p.z - t.z) > 3) continue;
+      const gap = trunkGap(p, t);
+      if (gap >= 0) continue;
+      // 起点贴着树干时，只允许镜头朝远离树干的方向退出
+      if (from) { const g0 = trunkGap(from, t); if (g0 < 0 && gap >= g0 - 0.01) continue; }
+      return true;
+    }
     return false;
+  }
+
+  // 沙滩：低处平缓沙地，排除栈桥与石径
+  function isSand(x, z) {
+    if (onPier(x, z) || onPath(x, z)) return false;
+    const h = terrain.at(x, z);
+    return h > 0.02 && h < 0.42 && z > 3.5;
   }
 
   // 朝海方向：找最近的水域
@@ -310,5 +336,5 @@ export async function createIsland(scene) {
     lamp.material.opacity = 0.4 + Math.sin(t * 1.5) * 0.1;
   }
 
-  return { group, terrain, props, pier, pierRect, deckY, cabinDoor, campfire, log, bench, lounger, occludes, getTerrainHeight, surfaceAt: (x, z) => (onPier(x, z) ? getTerrainHeight(x, z) : terrain.at(x, z)), canWalk, nav, colliders, fire, onPier, seaDirection, update };
+  return { group, terrain, props, palms, isSand, pier, pierRect, deckY, cabinDoor, campfire, log, bench, lounger, occludes, getTerrainHeight, surfaceAt: (x, z) => (onPier(x, z) ? getTerrainHeight(x, z) : terrain.at(x, z)), canWalk, nav, colliders, fire, onPier, seaDirection, update };
 }

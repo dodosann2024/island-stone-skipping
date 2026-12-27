@@ -10,6 +10,7 @@ import { Hud } from './ui/hud.js';
 import { installQA } from './qa.js';
 import { createAtmosphere } from './world/atmosphere.js';
 import { TouchControls } from './ui/touchControls.js';
+import { createFootprints } from './world/footprints.js';
 
 const loading = document.createElement('div');
 loading.className = 'loading';
@@ -36,8 +37,9 @@ async function boot() {
   const ocean = createOcean(scene, renderer, island.terrain);
   const cabin = createCabinInterior(scene);
   const atmo = createAtmosphere(island);
+  const prints = createFootprints(island);
 
-  const game = { renderer, scene, camera, orbit, island, ocean, cabin, atmo, boy, audio, space: 'island', time: 0, paused: false };
+  const game = { renderer, scene, camera, orbit, island, ocean, cabin, atmo, prints, boy, audio, space: 'island', time: 0, paused: false };
   const hud = new Hud({
     times: TIME_PRESETS,
     onTime: (k) => game.setTime(k),
@@ -47,14 +49,24 @@ async function boot() {
   });
   game.hud = hud;
   game.setTime = (k) => {
-    ocean.setTime(k); atmo.setTime(k); hud.setTime(k);
+    ocean.setTime(k); atmo.setTime(k); prints.setTime(k); hud.setTime(k);
     if (game.space === 'cabin') { ocean.hemi.intensity = 0.9; ocean.hemi.color.set(0xfff0dc); ocean.hemi.groundColor.set(0x8a6a50); }
     if (game.skip) game.skip.fx.tint.set(k === 'dusk' ? 0xffd8b0 : 0xffffff);
   };
   hud.setTime(ocean.time);
   const furniture = game.furniture = new FurnitureSystem({ boy, island, cabin, hud });
   const skip = game.skip = new StoneSkipping({ scene, boy, island, hud, audio });
-  boy.onStep = () => audio.step(game.space === 'cabin' || island.onPier(boy.position.x, boy.position.z));
+  const foot = new THREE.Vector3();
+  boy.onStep = (side) => {
+    audio.step(game.space === 'cabin' || island.onPier(boy.position.x, boy.position.z));
+    if (game.space !== 'island' || boy.gaitAmt < 0.3) return;
+    // 落脚点：按当前步态相位推算脚掌位置
+    const duty = 0.62 - boy.jog * 0.14;
+    const ahead = (boy.stride || 0.42) * duty * 0.5 * boy.gaitAmt + 0.02;
+    const k = side === 'L' ? 0.08 : -0.08, fx = Math.sin(boy.yaw), fz = Math.cos(boy.yaw);
+    foot.set(boy.position.x + fx * ahead + fz * k, 0, boy.position.z + fz * ahead - fx * k);
+    prints.add(foot.x, foot.z, boy.yaw, side);
+  };
 
   game.world = () => (game.space === 'cabin' ? cabin : island);
 
@@ -114,6 +126,7 @@ async function boot() {
     onAction: () => { const c = game.context(); if (c?.key === 'E') c.fn(); },
     onThrowStart: () => { if (game.canThrow()) skip.begin(); else if (game.space === 'island' && !skip.busy && !furniture.active) hud.toast('走到海边或栈桥尽头再打水漂吧'); },
     onThrowEnd: () => skip.release(),
+    onThrowAim: (dx, dy) => skip.nudgeAim(-dx * 0.006, -dy * 0.004),
   });
   renderer.domElement.addEventListener('pointerdown', (e) => {
     audio.init();
@@ -146,6 +159,7 @@ async function boot() {
     furniture.update(dt);
     island.update(game.time);
     atmo.update(game.time);
+    prints.update(game.time);
     const focus = furniture.active ? furniture.focus() : boy.position.clone().add(new THREE.Vector3(0, 0.7, 0));
     if (skip.busy && !orbit.fixed) {
       // 打水漂时镜头转到身后侧上方，看清出手与水面

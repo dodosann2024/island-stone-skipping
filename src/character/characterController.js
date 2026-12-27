@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { SCALE } from '../config/scale.js';
 import { loadModel, loadTexture } from '../world/assets.js';
 import { Rig, blendPose, BRIM } from './rig.js';
-import { gaitPose, idlePose, standOnSlope } from './gait.js';
+import { gaitPose, aliveIdle, standOnSlope } from './gait.js';
 
 function tuneMaterial(m) {
   m.metalness = 0;
@@ -176,7 +176,7 @@ export class CharacterController {
       this.stride = 0.42 + this.jog * 0.18;
       const prev = this.phase;
       this.phase = (this.phase + moved / this.stride) % 1;
-      if ((prev < 0.5 && this.phase >= 0.5) || this.phase < prev) this.onStep?.();
+      if ((prev < 0.5 && this.phase >= 0.5) || this.phase < prev) this.onStep?.(this.phase < prev ? 'L' : 'R');
     }
     let gy = world.getTerrainHeight(this.position.x, this.position.z);
     // 停下时落到脚下真实台阶面，避免悬空或陷进石阶
@@ -198,7 +198,10 @@ export class CharacterController {
       const h = surf(this.position.x + fx * d + fz * k, this.position.z + fz * d - fx * k);
       return THREE.MathUtils.clamp(h - this.position.y, -0.1, 0.1);
     };
-    let pose = standOnSlope(idlePose(this.time), rel('L', 0), rel('R', 0));
+    // 站定片刻后才开始好奇张望
+    this.idleT = this.speed > 0.05 || this.override ? 0 : (this.idleT || 0) + dt;
+    this.lookAmt = (this.lookAmt || 0) + ((this.idleT > 1.2 ? 1 : 0) - (this.lookAmt || 0)) * Math.min(1, dt * 3);
+    let pose = standOnSlope(aliveIdle(this.time, this.lookAmt), rel('L', 0), rel('R', 0));
     if (this.gaitAmt > 0.01) {
       pose = blendPose(pose, gaitPose(this.phase, this.stride || 0.42, this.gaitAmt, this.jog, rel), Math.min(1, this.gaitAmt * 2));
     }
@@ -217,11 +220,18 @@ export class OrbitCamera {
     this.fixed = null;
     this.clamp = null;
     let drag = null;
-    dom.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, id: e.pointerId }; });
+    dom.addEventListener('pointerdown', (e) => {
+      if (drag) return;
+      const touch = e.pointerType === 'touch';
+      // 触屏只在右半屏拖动旋转镜头，左半屏留给摇杆
+      if (touch && e.clientX < innerWidth * 0.5) return;
+      drag = { x: e.clientX, y: e.clientY, id: e.pointerId, k: touch ? 1.2 : 1 };
+      if (touch) { e.preventDefault(); try { dom.setPointerCapture(e.pointerId); } catch {} }
+    });
     window.addEventListener('pointermove', (e) => {
       if (!drag || e.pointerId !== drag.id || this.blockDrag) return;
-      this.yaw -= (e.clientX - drag.x) * 0.006;
-      this.pitch = THREE.MathUtils.clamp(this.pitch + (e.clientY - drag.y) * 0.005, -0.1, 1.35);
+      this.yaw -= (e.clientX - drag.x) * 0.006 * drag.k;
+      this.pitch = THREE.MathUtils.clamp(this.pitch + (e.clientY - drag.y) * 0.005 * drag.k, -0.1, 1.35);
       drag.x = e.clientX; drag.y = e.clientY;
     });
     const end = (e) => { if (drag && e.pointerId === drag.id) drag = null; };
@@ -237,32 +247,58 @@ export class OrbitCamera {
     }
     const k = snap ? 1 : 1 - Math.exp(-dt * 8);
     this.target.lerp(p, k);
-    const cp = Math.cos(this.pitch);
-    const dir = new THREE.Vector3(Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp);
+    const dirAt = (yaw, pitch) => { const c = Math.cos(pitch); return new THREE.Vector3(Math.sin(yaw) * c, Math.sin(pitch), Math.cos(yaw) * c); };
+    let dir = dirAt(this.yaw, this.pitch);
     let d = this.dist;
     if (this.occlude) {
-      // 沿视线回缩，避免镜头穿进木屋、灯塔或山体
+      // 沿视线回缩，避免镜头穿进木屋、灯塔、树干或山体
       const probe = new THREE.Vector3();
       const cast = (dv) => {
-        for (let s = 0.3; s < this.dist + 0.1; s += 0.1) {
+        for (let s = 0.05; s < this.dist + 0.08; s += 0.08) {
           probe.copy(this.target).addScaledVector(dv, Math.min(s, this.dist));
-          if (this.occlude(probe, this.target)) return Math.max(0.2, s - 0.25);
+          if (this.occlude(probe, this.target)) return Math.max(0, s - 0.2);
         }
         return this.dist;
       };
       d = cast(dir);
-      // 被挡住时先尝试抬高镜头越过障碍
-      for (let lift = 0.25; d < Math.min(1.6, this.dist) && lift <= 1.0; lift += 0.25) {
-        const pp = Math.min(1.4, this.pitch + lift), c2 = Math.cos(pp);
-        const dv = new THREE.Vector3(Math.sin(this.yaw) * c2, Math.sin(pp), Math.cos(this.yaw) * c2);
-        const d2 = cast(dv);
-        if (d2 > d + 0.3) { d = d2; dir.copy(dv); }
+      // 太贴近时绕开障碍：优先侧向绕过树干，其次抬高越过
+      const need = Math.min(1.8, this.dist);
+      let wy = 0, wp = 0;
+      if (d < need) {
+        let best = d;
+        const tries = [];
+        for (const a of [0.35, 0.7, 1.05, 1.4, 1.8]) for (const sg of [1, -1]) tries.push([a * sg, 0], [a * sg, 0.3]);
+        for (const l of [0.3, 0.6, 0.9, 1.1]) tries.push([0, l]);
+        tries.sort((p, q) => Math.abs(p[0]) + p[1] * 1.2 - Math.abs(q[0]) - q[1] * 1.2);
+        for (const [a, l] of tries) {
+          const d2 = cast(dirAt(this.yaw + a, Math.min(1.4, this.pitch + l)));
+          if (d2 > best + 0.25) { best = d2; wy = a; wp = l; if (d2 >= need) break; }
+        }
       }
-    }
+      const av = this.avoid || (this.avoid = { y: 0, p: 0 });
+      if (snap) { av.y = wy; av.p = wp; }
+      else {
+        const kk = 1 - Math.exp(-dt * 6);
+        av.y += (wy - av.y) * kk; av.p += (wp - av.p) * kk;
+      }
+      if (av.y || av.p) {
+        dir = dirAt(this.yaw + av.y, Math.min(1.4, this.pitch + av.p));
+        d = cast(dir);
+        // 过渡途中若仍被卡住，直接切到可用方向
+        if (d < 0.4 && (wy !== av.y || wp !== av.p)) {
+          const alt = dirAt(this.yaw + wy, Math.min(1.4, this.pitch + wp)), d2 = cast(alt);
+          if (d2 > d) { av.y = wy; av.p = wp; dir = alt; d = d2; }
+        }
+      }
+    } else if (this.avoid) { this.avoid.y = this.avoid.p = 0; }
     if (snap || this.cur == null || d < this.cur) this.cur = d;
     else this.cur += (d - this.cur) * Math.min(1, dt * 3);
-    const pos = dir.multiplyScalar(this.cur).add(this.target);
-    if (this.clamp) this.clamp(pos);
+    const pos = dir.multiplyScalar(Math.max(this.cur, 0.01)).add(this.target);
+    if (this.clamp) {
+      const before = pos.clone();
+      this.clamp(pos);
+      if (this.occlude && this.occlude(pos, this.target)) pos.copy(before);
+    }
     this.camera.position.copy(pos);
     this.camera.lookAt(this.target);
   }

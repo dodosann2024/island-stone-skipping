@@ -49,7 +49,7 @@ export class Hud {
     this.charge.querySelector('b').textContent = sweet ? '最佳！' : '';
     this.charge.classList.toggle('in-sweet', sweet);
     this.charge.querySelector('i').style.width = `${p * 100}%`;
-    this.charge.querySelector('.charge-hint').textContent = document.body.classList.contains('touch') ? '摇杆左右瞄准 · 上下调角' : 'A/D 瞄准 · W/S 调角 · 松开投掷';
+    this.charge.querySelector('.charge-hint').textContent = document.body.classList.contains('touch') ? '拖动投掷键或摇杆瞄准 · 松手投出' : 'A/D 瞄准 · W/S 调角 · 松开投掷';
   }
   setSkips(n, label, cheer = false) {
     this.skips.classList.toggle('hidden', n == null || n === 0);

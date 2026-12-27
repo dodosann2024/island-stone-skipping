@@ -8,6 +8,7 @@ export function installQA(game) {
 
   function clear(space = 'island') {
     skip.cancel(); skip.fx.clear();
+    game.prints.clear(); boy.speed = 0; boy.gaitAmt = 0;
     furniture.reset();
     orbit.fixed = null;
     game.camera.fov = game.camera.aspect < 1 ? 68 : 50; game.camera.updateProjectionMatrix();
@@ -65,6 +66,30 @@ export function installQA(game) {
       game.camera.fov = 64; game.camera.updateProjectionMatrix();
       cam(V(0.6, 62.0, 1.92), V(0.05, 60.7, -1.2));
       settle();
+    },
+    cabin_paintings() {
+      clear('cabin');
+      use('bed');
+      game.camera.fov = 66; game.camera.updateProjectionMatrix();
+      cam(V(0.0, 61.7, 1.9), V(0.0, 61.2, -1.2));
+      settle();
+      hud.setPrompt(null);
+    },
+    footprints_fireflies() {
+      clear();
+      game.setTime('dusk');
+      const sx = -6.2, sz = 9.0;
+      boy.place(sx, island.getTerrainHeight(sx, sz), sz, Math.atan2(-0.3, -0.95));
+      const move = V(-0.3, 0, -0.95).normalize();
+      for (let i = 0; i < 150; i++) {
+        game.time += 1 / 60;
+        boy.update(1 / 60, move, island, false);
+        game.prints.update(game.time);
+      }
+      const p = boy.position.clone();
+      cam(p.clone().add(V(-1.6, 1.6, 2.6)), p.clone().add(V(0.3, 0.5, -0.4)));
+      settle(1);
+      hud.setPrompt(null);
     },
     overview() {
       clear();

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { SCALE } from '../config/scale.js';
 import { glowTexture } from './island.js';
+import { PAINTINGS } from './paintings.js';
 
 function canvasTex(w, h, draw, repeat = [1, 1]) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -312,29 +313,17 @@ export function createCabinInterior(scene) {
   sL.position.set(0, 0.05, 0.35); sconce.add(sL);
 
   // 海岛画框
-  const art = (variant) => canvasTex(320, 240, (g, w, h) => {
-    const sky = g.createLinearGradient(0, 0, 0, h * 0.65);
-    sky.addColorStop(0, variant ? '#e89a78' : '#9ccbe0'); sky.addColorStop(1, variant ? '#fbd49a' : '#f4ecd8');
-    g.fillStyle = sky; g.fillRect(0, 0, w, h);
-    g.fillStyle = variant ? '#fff0c0' : '#fffbe8'; g.beginPath(); g.arc(w * 0.72, h * (variant ? 0.5 : 0.25), 22, 0, 7); g.fill();
-    g.fillStyle = variant ? '#5a6f9a' : '#4f9ab8'; g.fillRect(0, h * 0.62, w, h * 0.38);
-    g.fillStyle = '#e8cf98'; g.beginPath(); g.ellipse(w * 0.4, h * 0.7, 90, 16, 0, 0, 7); g.fill();
-    g.fillStyle = '#6f9a58'; g.beginPath(); g.ellipse(w * 0.38, h * 0.66, 60, 22, 0, Math.PI, 0); g.fill();
-    g.fillStyle = '#f4efe4'; g.fillRect(w * 0.33, h * 0.32, 14, 70);
-    g.fillStyle = '#c85a48'; g.fillRect(w * 0.33, h * 0.42, 14, 8); g.fillRect(w * 0.33 - 2, h * 0.28, 18, 10);
-    g.strokeStyle = '#7a5a3a'; g.lineWidth = 4; g.beginPath(); g.moveTo(w * 0.5, h * 0.66); g.quadraticCurveTo(w * 0.55, h * 0.5, w * 0.52, h * 0.42); g.stroke();
-    g.strokeStyle = '#3f7a48'; for (let i = 0; i < 5; i++) { g.beginPath(); g.moveTo(w * 0.52, h * 0.42); g.quadraticCurveTo(w * 0.52 + (i - 2) * 12, h * 0.36, w * 0.52 + (i - 2) * 18, h * 0.48); g.stroke(); }
-  });
-  const frame = (x, y, z, ry, w, h, v) => {
+  const frame = (x, y, z, ry, w, h, paint) => {
+    const map = paint();
     const f = new THREE.Group(); f.position.set(x, y, z); f.rotation.y = ry; room.add(f);
     box(f, w + 0.08, h + 0.08, 0.04, darkWood, 0, 0, 0.02, 0.01);
     box(f, w, h, 0.01, mat(0xf6efe0), 0, 0, 0.042);
-    const pic = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.1, h - 0.1), mat(0xffffff, { map: art(v), roughness: 0.9 }));
+    const pic = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.1, h - 0.1), mat(0xffffff, { map, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.08, roughness: 0.9 }));
     pic.position.z = 0.049; f.add(pic);
   };
-  frame(bed.position.x, 1.6, -D / 2, 0, 0.72, 0.54, 0);
-  frame(W / 2, 1.6, desk.position.z, -Math.PI / 2, 0.8, 0.6, 1);
-  frame(-W / 2, 1.55, -0.9, Math.PI / 2, 0.6, 0.45, 1);
+  frame(bed.position.x, 1.62, -D / 2, 0, 0.9, 0.7, PAINTINGS.sunsetLighthouse);
+  frame(W / 2, 1.68, -1.2, -Math.PI / 2, 0.96, 0.74, PAINTINGS.skippingStones);
+  frame(-W / 2, 1.6, -1.15, Math.PI / 2, 0.92, 0.72, PAINTINGS.palmBeach);
 
   // 室内灯光
   const key = new THREE.PointLight(0xffe2b8, 9, 9, 1.4);

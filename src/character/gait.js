@@ -98,3 +98,23 @@ export function idlePose(t) {
     ForearmR: [-0.08, 0, 0],
   };
 }
+
+// 待机时的呼吸与偶尔的好奇张望；look 为张望权重
+export function aliveIdle(t, look = 1) {
+  const pose = idlePose(t);
+  const b = Math.sin(t * 1.6);
+  // 每 7 秒一个片段：转向一侧、停留、回正
+  const seg = 7, i = Math.floor(t / seg), u = (t % seg) / seg;
+  const h = Math.sin(i * 12.9898) * 43758.5453, r = h - Math.floor(h);
+  const side = r < 0.5 ? 1 : -1;
+  const env = smooth(Math.min(1, Math.max(0, (u - 0.15) / 0.15))) * (1 - smooth(Math.min(1, Math.max(0, (u - 0.6) / 0.18))));
+  const yaw = side * (0.35 + r * 0.25) * env * look;
+  const tilt = (r > 0.6 ? -0.1 : 0.06) * env * look;
+  pose.Spine = [b * 0.018, yaw * 0.12, Math.sin(t * 0.5) * 0.012];
+  pose.Chest = [-b * 0.03, yaw * 0.2, 0];
+  pose.Neck = [b * 0.01, yaw * 0.3, 0];
+  pose.Head = [tilt + b * 0.01, yaw * 0.5 + Math.sin(t * 0.37) * 0.05, side * 0.06 * env * look];
+  pose.UpperArmL = [b * 0.015, 0, -0.12 + b * 0.02];
+  pose.UpperArmR = [b * 0.015, 0, 0.12 - b * 0.02];
+  return pose;
+}

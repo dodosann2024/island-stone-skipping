@@ -407,6 +407,15 @@ export class StoneSkipping {
     }
   }
 
+  // 触屏拖动瞄准（弧度 / 角度增量）
+  nudgeAim(dYaw, dAngle) {
+    if (this.state !== 'charge') return;
+    const lim = this.pier ? 0.45 : 0.8;
+    this.aimYaw = THREE.MathUtils.clamp(this.aimYaw + dYaw, -lim, lim);
+    this.angle = THREE.MathUtils.clamp(this.angle + dAngle, 0, 1);
+    this.boy.yaw = this.baseYaw + this.aimYaw;
+  }
+
   release() {
     if (this.state !== 'charge') return;
     this.power = Math.max(0.08, this.power);
