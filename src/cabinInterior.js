@@ -1203,7 +1203,7 @@ export function createCabinInterior(scene, schemeOverride = null) {
   // 11. ERGONOMIC INTERACTION SPOTS SYNCED TO ACTIVE LAYOUT
   const spots = {
     bedSit: new THREE.Vector3(L.bedCenter.x + B.frameWidthM * 0.5 - 0.13, floorTop, L.bedCenter.z + 0.12).add(CABIN_INTERIOR_ORIGIN),
-    bedLie: new THREE.Vector3(L.bedCenter.x, floorTop, L.bedCenter.z - 0.22).add(CABIN_INTERIOR_ORIGIN),
+    bedLie: new THREE.Vector3(L.bedCenter.x, floorTop, L.bedCenter.z - 0.18).add(CABIN_INTERIOR_ORIGIN),
     chair: new THREE.Vector3(L.chairCenter.x - 0.42, floorTop, L.chairCenter.z + 0.10).add(CABIN_INTERIOR_ORIGIN),
     stand: new THREE.Vector3(0.0, floorTop, Math.min(0.92, innerHalfD - 0.55)).add(CABIN_INTERIOR_ORIGIN),
     door: new THREE.Vector3(0.0, floorTop, innerHalfD - 0.28).add(CABIN_INTERIOR_ORIGIN),

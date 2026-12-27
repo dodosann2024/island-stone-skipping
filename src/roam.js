@@ -677,10 +677,10 @@ export function createRoamSystem(ctx) {
     if (handR) handR.rotation.x += 0.14 * recline;
     const neck = bone("Neck");
     const head = bone("Head");
-    // Drop the occiput onto the pillow without pitching the face into the mattress or headboard.
-    if (neck) neck.rotation.x -= 0.16 * recline;
+    // Keep the occiput on the pillow while lifting the chin and neck clear of the pillow bulk.
+    if (neck) neck.rotation.x -= 0.04 * recline;
     if (head) {
-      head.rotation.x -= 0.10 * recline;
+      head.rotation.x -= 0.02 * recline;
       head.rotation.y = 0;
     }
     const breath = Math.sin(elapsed * 1.28) * 0.025;
@@ -707,7 +707,7 @@ export function createRoamSystem(ctx) {
         lift = Math.max(lift, minPelvisY - pw.y, minChestY - cw.y);
       }
       if (pY != null && blend > 0.30) {
-        const minHeadY = pY + 0.052 * BOY_SCALE_FACTOR;
+        const minHeadY = pY + 0.074 * BOY_SCALE_FACTOR;
         lift = Math.max(lift, minHeadY - hw.y);
       }
       // Full-body skinned-bottom mattress clearance (thighL/R, calfL/R, footL/R, pelvis, head) across entire transition
@@ -823,7 +823,7 @@ export function createRoamSystem(ctx) {
         const pY = sampleSoftSurfaceHeight("bed_pillow", head.x, head.z);
         let deltaY = -(gap - support.sink);
         if (pY != null) {
-          const minHeadY = pY + 0.052 * BOY_SCALE_FACTOR;
+          const minHeadY = pY + 0.074 * BOY_SCALE_FACTOR;
           const headAfter = head.y + deltaY;
           if (headAfter < minHeadY) deltaY += (minHeadY - headAfter);
         }
@@ -1672,6 +1672,20 @@ export function createRoamSystem(ctx) {
       boy.rotation.x = 0;
     }
 
+    // Fully reclined lounge must stay on the lie anchor used by real interaction.
+    // A second ?instantPose=lounger / instantPose() call can otherwise leave the
+    // boy at the 0.84 m approach point beside the wooden rail.
+    if (pose === "lounge" && !exitingPose && restBlend >= 0.999 && facility?.id === "lounge") {
+      boyPos.x = facility.pos.x;
+      boyPos.z = facility.pos.z;
+      yaw = facility.yaw;
+      restTo.x = facility.pos.x;
+      restTo.z = facility.pos.z;
+      boy.position.x = boyPos.x;
+      boy.position.z = boyPos.z;
+      boy.rotation.y = yaw;
+    }
+
     // Collision-aware 3rd-person camera (BVH-accelerated, DEF-003)
     if (followCam || lookout) {
       cameraController.update({
@@ -1687,7 +1701,7 @@ export function createRoamSystem(ctx) {
     const near = nearestFacility();
     ctx.onPrompt && ctx.onPrompt(resting ? { label: "起身", hint: "继续散步", id: "stand" } : near);
 
-    // Stage 12: Natural life-sense update (eyelids/blinking, multi-frequency breathing, gaze)
+    // Stage 12: Natural life-sense update (sleeping-face texture, multi-frequency breathing, gaze)
     const locoYawRate = locomotion?.getDiagnostics?.()?.yawRate || 0;
     lifeSense.update(dt, {
       boyPos,
@@ -1824,6 +1838,8 @@ export function createRoamSystem(ctx) {
     return blend > 0.001;
   }
 
+  let instantPoseChain = Promise.resolve();
+
   return {
     setEnabled,
     isEnabled: () => enabled,
@@ -1894,6 +1910,11 @@ export function createRoamSystem(ctx) {
       }
     },
     async debugInstantPose(name) {
+      const run = instantPoseChain.then(() => this.debugInstantPoseInner(name));
+      instantPoseChain = run.catch(() => {});
+      return run;
+    },
+    async debugInstantPoseInner(name) {
       if (!enabled) setEnabled(true);
       childAccessories.ensureInit();
       const started = (typeof performance !== "undefined" ? performance.now() : Date.now());
@@ -1907,12 +1928,49 @@ export function createRoamSystem(ctx) {
         if (insideCabin) exitCabin();
         const lounge = facilities.find((x) => x.id === "lounge");
         if (lounge) {
-          boyPos.copy(lounge.approach);
-          boyPos.y = groundY(boyPos.x, boyPos.z);
-          interact(lounge, { instant: true });
+          // URL ?instantPose=lounger and window.__GAME__.instantPose("lounger") can both
+          // fire. Serialize those calls and always finish on the same lie anchor as
+          // real lounge interaction: facilities.lounge.pos.
+          const alreadyLounging = pose === "lounge" && facility?.id === "lounge" && !exitingPose;
+          if (!alreadyLounging) {
+            if (pose !== "stand" && pose !== "walk") finishStand();
+            boyPos.copy(lounge.approach);
+            boyPos.y = groundY(boyPos.x, boyPos.z);
+            interact(lounge, { instant: true });
+          }
+          facility = lounge;
+          pose = "lounge";
+          restKind = "lounge";
+          exitingPose = false;
+          restTo.set(lounge.pos.x, lounge.pos.y, lounge.pos.z);
+          restFrom.copy(restTo);
+          boyPos.copy(restTo);
+          yaw = lounge.yaw;
+          restBlend = 1;
+          restBlendTarget = 1;
+          restSettled = false;
+          loungeDeformer?.setLoad(true);
+          const boyLounge = getBoy();
+          if (boyLounge) {
+            boyLounge.position.copy(boyPos);
+            boyLounge.rotation.set(0, yaw, 0);
+          }
         }
-        restBlend = 1;
-        restBlendTarget = 1;
+        applyLoungePose(0, 1);
+        settleRestContact();
+        applyLoungePose(0, 1);
+        settleRestContact();
+        if (lounge) {
+          boyPos.x = lounge.pos.x;
+          boyPos.z = lounge.pos.z;
+          yaw = lounge.yaw;
+          const boyLounge = getBoy();
+          if (boyLounge) {
+            boyLounge.position.x = boyPos.x;
+            boyLounge.position.z = boyPos.z;
+            boyLounge.rotation.y = yaw;
+          }
+        }
         return { name: poseName, pose, bedPhase, welded: childAccessories.isBarefootWeldedReady?.() };
       }
 
