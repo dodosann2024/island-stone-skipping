@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { SCALE } from '../config/scale.js';
 import { loadModel, loadTexture } from '../world/assets.js';
 import { Rig, blendPose, BRIM } from './rig.js';
-import { gaitPose, idlePose } from './gait.js';
+import { gaitPose, idlePose, standOnSlope } from './gait.js';
 
 function tuneMaterial(m) {
   m.metalness = 0;
@@ -145,7 +145,8 @@ export class CharacterController {
   update(dt, move, world, run) {
     this.time += dt;
     if (this.locked) return;
-    const target = move.lengthSq() > 0 ? (run ? 1.9 : 1.0) : 0;
+    const mag = Math.min(1, move.length());
+    const target = mag > 0.05 ? (run ? 1.9 : 1.0 * Math.max(0.45, mag)) : 0;
     this.speed += (target - this.speed) * Math.min(1, dt * 8);
     if (this.speed < 0.02 && !target) this.speed = 0;
     if (target) {
@@ -159,32 +160,47 @@ export class CharacterController {
       const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
       const { x, z } = this.position;
       let moved = 0;
-      for (const [nx, nz] of [[x + fx * step, z + fz * step], [x + fx * step, z], [x, z + fz * step]]) {
-        if ((nx !== x || nz !== z) && world.canWalk(x, z, nx, nz)) {
-          moved = Math.hypot(nx - x, nz - z);
+      // 被挡住时沿障碍滑动
+      for (const a of [0, 0.5, -0.5, 1.0, -1.0, 1.35, -1.35]) {
+        const s = step * Math.cos(a * 0.6), dx = Math.sin(this.yaw + a), dz = Math.cos(this.yaw + a);
+        const nx = x + dx * s, nz = z + dz * s;
+        if (world.canWalk(x, z, nx, nz)) {
+          moved = s;
           this.position.x = nx; this.position.z = nz;
           break;
         }
       }
+      this.blocked = moved === 0;
+      if (this.blocked) this.speed *= 0.8;
       this.jog += ((run ? 1 : 0) - this.jog) * Math.min(1, dt * 5);
       this.stride = 0.42 + this.jog * 0.18;
       const prev = this.phase;
       this.phase = (this.phase + moved / this.stride) % 1;
       if ((prev < 0.5 && this.phase >= 0.5) || this.phase < prev) this.onStep?.();
     }
-    const gy = world.getTerrainHeight(this.position.x, this.position.z);
+    let gy = world.getTerrainHeight(this.position.x, this.position.z);
+    // 停下时落到脚下真实台阶面，避免悬空或陷进石阶
+    if (world.surfaceAt) {
+      const sy = world.surfaceAt(this.position.x, this.position.z);
+      if (Math.abs(sy - gy) < 0.3) gy += (sy - gy) * (1 - THREE.MathUtils.smoothstep(this.speed, 0.1, 0.6));
+    }
     this.position.y += (gy - this.position.y) * Math.min(1, dt * 18);
     if (Math.abs(gy - this.position.y) > 0.5) this.position.y = gy;
     this.root.position.copy(this.position);
     this.root.rotation.set(0, this.yaw, 0);
 
     this.gaitAmt += ((this.speed > 0.05 ? Math.min(1, this.speed / 0.8) : 0) - this.gaitAmt) * Math.min(1, dt * 10);
-    let pose = idlePose(this.time);
+    // 左右脚按各自落点贴合坡面与台阶
+    const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
+    const surf = world.surfaceAt || world.getTerrainHeight;
+    const rel = (side, d) => {
+      const k = side === 'L' ? 0.07 : -0.07;
+      const h = surf(this.position.x + fx * d + fz * k, this.position.z + fz * d - fx * k);
+      return THREE.MathUtils.clamp(h - this.position.y, -0.1, 0.1);
+    };
+    let pose = standOnSlope(idlePose(this.time), rel('L', 0), rel('R', 0));
     if (this.gaitAmt > 0.01) {
-      // 左右脚分别贴合坡面
-      const sx = Math.cos(this.yaw) * 0.08, sz = -Math.sin(this.yaw) * 0.08;
-      const rel = (k) => THREE.MathUtils.clamp(world.getTerrainHeight(this.position.x + sx * k, this.position.z + sz * k) - this.position.y, -0.05, 0.05);
-      pose = blendPose(pose, gaitPose(this.phase, this.stride || 0.42, this.gaitAmt, this.jog, { L: rel(1), R: rel(-1) }), Math.min(1, this.gaitAmt * 2));
+      pose = blendPose(pose, gaitPose(this.phase, this.stride || 0.42, this.gaitAmt, this.jog, rel), Math.min(1, this.gaitAmt * 2));
     }
     if (this.override) pose = this.override(pose, dt) || pose;
     this.setPose(pose);
@@ -208,7 +224,9 @@ export class OrbitCamera {
       this.pitch = THREE.MathUtils.clamp(this.pitch + (e.clientY - drag.y) * 0.005, -0.1, 1.35);
       drag.x = e.clientX; drag.y = e.clientY;
     });
-    window.addEventListener('pointerup', () => { drag = null; });
+    const end = (e) => { if (drag && e.pointerId === drag.id) drag = null; };
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
     dom.addEventListener('wheel', (e) => { e.preventDefault(); this.dist = THREE.MathUtils.clamp(this.dist * (1 + Math.sign(e.deltaY) * 0.1), 1.4, 14); }, { passive: false });
   }
   follow(p, dt, snap = false) {
@@ -220,7 +238,30 @@ export class OrbitCamera {
     const k = snap ? 1 : 1 - Math.exp(-dt * 8);
     this.target.lerp(p, k);
     const cp = Math.cos(this.pitch);
-    const pos = new THREE.Vector3(Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp).multiplyScalar(this.dist).add(this.target);
+    const dir = new THREE.Vector3(Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp);
+    let d = this.dist;
+    if (this.occlude) {
+      // 沿视线回缩，避免镜头穿进木屋、灯塔或山体
+      const probe = new THREE.Vector3();
+      const cast = (dv) => {
+        for (let s = 0.3; s < this.dist + 0.1; s += 0.1) {
+          probe.copy(this.target).addScaledVector(dv, Math.min(s, this.dist));
+          if (this.occlude(probe, this.target)) return Math.max(0.2, s - 0.25);
+        }
+        return this.dist;
+      };
+      d = cast(dir);
+      // 被挡住时先尝试抬高镜头越过障碍
+      for (let lift = 0.25; d < Math.min(1.6, this.dist) && lift <= 1.0; lift += 0.25) {
+        const pp = Math.min(1.4, this.pitch + lift), c2 = Math.cos(pp);
+        const dv = new THREE.Vector3(Math.sin(this.yaw) * c2, Math.sin(pp), Math.cos(this.yaw) * c2);
+        const d2 = cast(dv);
+        if (d2 > d + 0.3) { d = d2; dir.copy(dv); }
+      }
+    }
+    if (snap || this.cur == null || d < this.cur) this.cur = d;
+    else this.cur += (d - this.cur) * Math.min(1, dt * 3);
+    const pos = dir.multiplyScalar(this.cur).add(this.target);
     if (this.clamp) this.clamp(pos);
     this.camera.position.copy(pos);
     this.camera.lookAt(this.target);

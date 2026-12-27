@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { SCALE } from '../config/scale.js';
 import { loadModel, styleObject } from './assets.js';
 import { Heightfield } from './heightfield.js';
+import { buildNav, onPath } from './navgrid.js';
 
 const NAMES = ['island_base', 'coconut_palm', 'wooden_cabin', 'wooden_pier', 'lighthouse', 'bench', 'campfire', 'campfire_log', 'lounge_chair'];
 
@@ -23,49 +24,61 @@ function createFire() {
   const flameMat = new THREE.ShaderMaterial({
     uniforms: { uTime: { value: 0 } },
     transparent: true, depthWrite: false, side: THREE.DoubleSide,
-    vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-    fragmentShader: `uniform float uTime; varying vec2 vUv;
+    vertexShader: `varying vec2 vUv; varying float vF; void main(){ vUv=uv; vec4 mv=modelViewMatrix*vec4(position,1.); vF=abs(dot(normalize(normalMatrix*normal), normalize(-mv.xyz))); gl_Position=projectionMatrix*mv; }`,
+    fragmentShader: `uniform float uTime; varying vec2 vUv; varying float vF;
       float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
       float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
       void main(){ vec2 u=vUv; float y=u.y; float x=(u.x-.5)*2.;
         float w=n(vec2(u.x*3., y*3.-uTime*3.2));
         x += (w-.5)*.5*y;
         float shape = pow(1.-y,.7)*(.95+.3*w);
-        float a = smoothstep(shape, shape*.2, abs(x)) * smoothstep(0.,.12,y) * (1.-smoothstep(.55,1.,y));
+        float a = smoothstep(shape, shape*.35, abs(x)) * smoothstep(0.,.12,y) * (1.-smoothstep(.5,1.,y));
+        a *= .75 + .35*n(vec2(u.x*7., y*5.-uTime*4.5));
         vec3 c = mix(vec3(1.,.22,.03), vec3(1.,.7,.18), smoothstep(.4,1.,a)*(1.-y*.8));
-        gl_FragColor=vec4(c, a*.75);
+        a *= smoothstep(.15, .55, vF);
+        gl_FragColor=vec4(c*1.1, min(.9, a*.95));
         #include <colorspace_fragment>
       }`,
   });
-  for (let i = 0; i < 3; i++) {
-    const f = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.72), flameMat);
-    f.position.y = 0.46; f.rotation.y = i * Math.PI / 3;
+  for (let i = 0; i < 4; i++) {
+    const f = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.85), flameMat);
+    f.position.y = 0.46; f.rotation.y = i * Math.PI / 4;
     group.add(f); flames.push(f);
   }
   const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: 0xff9a40, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }));
   glow.position.y = 0.4; glow.scale.set(1.2, 1.0, 1);
   group.add(glow);
-  const N = 18, pos = new Float32Array(N * 3), seeds = Array.from({ length: N }, () => Math.random() * 10);
+  const N = 40, pos = new Float32Array(N * 3), seeds = Array.from({ length: N }, () => Math.random() * 10);
   const eg = new THREE.BufferGeometry(); eg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  const embers = new THREE.Points(eg, new THREE.PointsMaterial({ map: tex, color: 0xff8a30, size: 0.03, opacity: 0.9, transparent: true, depthWrite: false }));
+  const col = new Float32Array(N * 3); eg.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const embers = new THREE.Points(eg, new THREE.PointsMaterial({ map: tex, vertexColors: true, size: 0.05, opacity: 0.95, transparent: true, depthWrite: false, toneMapped: false }));
   embers.frustumCulled = false;
   group.add(embers);
-  const light = new THREE.PointLight(0xff9a48, 3, 6, 1.6);
+  const light = new THREE.PointLight(0xff8a3a, 3, 8, 1.4);
+
   light.position.y = 0.7; group.add(light);
   return {
-    group,
+    group, light, dusk: 0,
     update(t) {
       flameMat.uniforms.uTime.value = t;
-      const fl = 1 + Math.sin(t * 11) * 0.08 + Math.sin(t * 7.3) * 0.06;
-      light.intensity = 3 * fl;
-      glow.material.opacity = 0.1 * fl;
+      const fl = 1 + Math.sin(t * 11) * 0.1 + Math.sin(t * 7.3) * 0.08 + Math.sin(t * 17.1) * 0.05;
+      flames.forEach((f, i) => { f.scale.y = 1 + Math.sin(t * (6 + i) + i * 2) * 0.12; f.position.y = 0.12 + 0.425 * f.scale.y; });
+      light.intensity = (2.5 + this.dusk * 5.5) * fl;
+      glow.material.opacity = (0.1 + this.dusk * 0.35) * fl;
+      glow.scale.setScalar(1.1 + this.dusk * 0.8);
+      embers.material.size = 0.05 + this.dusk * 0.025;
       for (let i = 0; i < N; i++) {
         const s = seeds[i], k = (t * 0.45 + s) % 1;
         pos[i * 3] = Math.sin(s * 3.1 + t) * 0.25 * (0.4 + k);
-        pos[i * 3 + 1] = 0.35 + k * 1.1;
+        pos[i * 3 + 1] = 0.35 + k * 1.3;
         pos[i * 3 + 2] = Math.cos(s * 1.7 + t * 0.8) * 0.25 * (0.4 + k);
+        const on = i < 16 + this.dusk * 24 ? 1 : 0;
+        const f = on * Math.min(1, k * 8) * (1 - k) * (0.75 + 0.25 * Math.sin(t * 13 + s));
+        if (f < 0.12) pos[i * 3 + 1] = -50;
+        col[i * 3] = 1; col[i * 3 + 1] = 0.55 + 0.2 * this.dusk - 0.3 * k; col[i * 3 + 2] = 0.06 + 0.08 * this.dusk;
       }
       eg.attributes.position.needsUpdate = true;
+      eg.attributes.color.needsUpdate = true;
     },
   };
 }
@@ -143,13 +156,20 @@ export async function createIsland(scene) {
   group.add(pier);
   pier.updateMatrixWorld(true);
   const pierField = new Heightfield(pier, { cell: 0.05 });
-  const pierRect = { x0: -0.85, x1: 0.85, z0: pierZ - 3.75, z1: pierZ + 3.7 };
+  const pierRect = { x0: -0.95, x1: 0.95, z0: pierZ - 3.75, z1: pierZ + 3.45 };
 
   const lighthouse = prop('lighthouse', { x: -2.0, z: -8.0, yaw: 0.25, sink: 0.25, foot: 0.6 });
   colliders.push({ type: 'circle', x: -2.0, z: -8.0, r: 1.9 });
 
   const cabin = prop('wooden_cabin', { x: 6.0, z: 1.0, yaw: -0.38, scale: SCALE.cabin.exteriorScale, sink: 0.08, foot: 0.75 });
-  boxCollider(cabin, 1.75, 2.3, 0, -0.1);
+  // 抬高木屋，让门廊露出草坡，并用石基补齐低处缝隙
+  cabin.holder.position.y += 0.32;
+  cabin.holder.updateMatrixWorld(true);
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.8, 3.6), new THREE.MeshStandardMaterial({ color: 0x7d776c, roughness: 1 }));
+  plinth.position.set(-0.05, -0.2, -0.55);
+  plinth.receiveShadow = true;
+  cabin.holder.add(plinth);
+  boxCollider(cabin, 1.8, 2.35, 0, -0.05);
   const cabinDoor = new THREE.Vector3(0.15, 0, 2.95).applyMatrix4(cabin.holder.matrixWorld);
   cabinDoor.y = terrain.at(cabinDoor.x, cabinDoor.z);
 
@@ -199,8 +219,21 @@ export async function createIsland(scene) {
 
   function onPier(x, z) { return x > pierRect.x0 && x < pierRect.x1 && z > pierRect.z0 && z < pierRect.z1; }
 
+  // 石阶上用平滑坡道承载身体，避免每级台阶瞬间跳变
+  const stairH = [];
+  for (let z = -7.5; z <= 0.5; z += 0.1) {
+    let s = 0, n = 0;
+    for (let d = -0.3; d <= 0.31; d += 0.1) for (const x of [-0.6, -0.4, -0.2]) { s += terrain.at(x, z + d); n++; }
+    stairH.push(s / n);
+  }
+  function ramp(z) { const f = THREE.MathUtils.clamp((z + 7.5) / 0.1, 0, stairH.length - 1.001), i = Math.floor(f); return stairH[i] + (stairH[i + 1] - stairH[i]) * (f - i); }
+
   function getTerrainHeight(x, z) {
     const g = terrain.at(x, z);
+    if (z < -0.4 && z > -6.8 && onPath(x, z)) {
+      const w = THREE.MathUtils.smoothstep(-z, 0.4, 0.9) * (1 - THREE.MathUtils.smoothstep(-z, 6.2, 6.8));
+      return g + (ramp(z) - g) * w;
+    }
     if (onPier(x, z)) {
       const d = pierField.at(x, z);
       return Math.max(g, d > deckY - 0.2 ? Math.min(d, deckY + 0.05) : deckY);
@@ -221,20 +254,47 @@ export async function createIsland(scene) {
     return false;
   }
 
+  const nav = buildNav(getTerrainHeight, (x, z) => blocked(x, z), [0, 7.5], { free: (x, z) => onPier(x, z) || onPier(x, z + 0.3) });
   function canWalk(fx, fz, x, z) {
     const h0 = getTerrainHeight(fx, fz), h1 = getTerrainHeight(x, z);
     if (h1 < 0.03) return false;
-    if (Math.abs(h1 - h0) > SCALE.step + 0.06) return false;
+    const path = onPath(x, z) || onPath(fx, fz);
+    if (Math.abs(h1 - h0) > (path ? 0.55 : SCALE.step + 0.06)) return false;
+    if (!nav.at(x, z)) return false;
     return !blocked(x, z);
+  }
+
+  const inLighthouse = (p) => { const ly = p.y - lighthouse.holder.position.y; return ly > -1 && ly < 8.3 && Math.hypot(p.x - lighthouse.x, p.z - lighthouse.z) < (ly < 2 ? 2.0 : 1.4); };
+  const inCabin = (p) => {
+    const cy = p.y - cabin.holder.position.y;
+    if (cy <= -1 || cy >= 4.8) return false;
+    const dx = p.x - cabin.x, dz = p.z - cabin.z, co = Math.cos(cabin.yaw), si = Math.sin(cabin.yaw);
+    const lx = dx * co - dz * si, lz = dx * si + dz * co, roof = cy > 2.4;
+    return Math.abs(lx) < (roof ? 2.25 : 2.0) && lz > (roof ? -2.95 : -2.6) && lz < (roof ? 2.5 : 2.3);
+  };
+  const palmY = palms.map(([x, z]) => terrain.at(x, z));
+  const inPalm = (p, i) => {
+    const [x, z, s] = palms[i];
+    const d = Math.hypot(p.x - x, p.z - z), y = p.y - palmY[i];
+    return d < 0.35 * s || (y > 4.2 * s && y < 7.2 * s && d < 2.2 * s);
+  };
+  // from：视线起点；起点本身所在的遮挡体不计入
+  function occludes(p, from) {
+    if (p.y < terrain.at(p.x, p.z) + 0.2) return true;
+    if (inLighthouse(p) && !(from && inLighthouse(from))) return true;
+    if (inCabin(p) && !(from && inCabin(from))) return true;
+    for (let i = 0; i < palms.length; i++) if (inPalm(p, i) && !(from && inPalm(from, i))) return true;
+    return false;
   }
 
   // 朝海方向：找最近的水域
   function seaDirection(x, z) {
     if (onPier(x, z) && z > pierZ) return new THREE.Vector3(0, 0, 1);
+    if (terrain.at(x, z) > 1.0) return null; // 悬崖上不能打水漂
     let best = null, bd = 99;
     for (let i = 0; i < 32; i++) {
       const a = i / 32 * Math.PI * 2, dx = Math.sin(a), dz = Math.cos(a);
-      for (let d = 0.3; d < 3; d += 0.15) {
+      for (let d = 0.3; d < 2.2; d += 0.15) {
         if (terrain.at(x + dx * d, z + dz * d) < -0.02) {
           if (d < bd && terrain.at(x + dx * (d + 4), z + dz * (d + 4)) < -0.02) { bd = d; best = new THREE.Vector3(dx, 0, dz); }
           break;
@@ -250,5 +310,5 @@ export async function createIsland(scene) {
     lamp.material.opacity = 0.4 + Math.sin(t * 1.5) * 0.1;
   }
 
-  return { group, terrain, props, pier, pierRect, deckY, cabinDoor, campfire, log, bench, lounger, getTerrainHeight, canWalk, onPier, seaDirection, update };
+  return { group, terrain, props, pier, pierRect, deckY, cabinDoor, campfire, log, bench, lounger, occludes, getTerrainHeight, surfaceAt: (x, z) => (onPier(x, z) ? getTerrainHeight(x, z) : terrain.at(x, z)), canWalk, nav, colliders, fire, onPier, seaDirection, update };
 }

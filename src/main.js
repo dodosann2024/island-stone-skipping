@@ -8,6 +8,8 @@ import { FurnitureSystem } from './interactions/furnitureSystem.js';
 import { SoundEngine } from './audio/soundEngine.js';
 import { Hud } from './ui/hud.js';
 import { installQA } from './qa.js';
+import { createAtmosphere } from './world/atmosphere.js';
+import { TouchControls } from './ui/touchControls.js';
 
 const loading = document.createElement('div');
 loading.className = 'loading';
@@ -16,7 +18,7 @@ document.body.append(loading);
 
 async function boot() {
   const app = document.getElementById('app');
-  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.setSize(innerWidth, innerHeight);
   renderer.shadowMap.enabled = true;
@@ -33,16 +35,22 @@ async function boot() {
   const [island, boy] = await Promise.all([createIsland(scene), CharacterController.create(scene)]);
   const ocean = createOcean(scene, renderer, island.terrain);
   const cabin = createCabinInterior(scene);
+  const atmo = createAtmosphere(island);
 
-  const game = { renderer, scene, camera, orbit, island, ocean, cabin, boy, audio, space: 'island', time: 0, paused: false };
+  const game = { renderer, scene, camera, orbit, island, ocean, cabin, atmo, boy, audio, space: 'island', time: 0, paused: false };
   const hud = new Hud({
     times: TIME_PRESETS,
-    onTime: (k) => { ocean.setTime(k); if (game.space === 'cabin') ocean.hemi.intensity = 0.9; },
+    onTime: (k) => game.setTime(k),
     onMute: (m) => audio.setMuted(m),
     onAction: () => game.action(),
     onSkipToggle: () => (game.skip.forced = !game.skip.forced),
   });
   game.hud = hud;
+  game.setTime = (k) => {
+    ocean.setTime(k); atmo.setTime(k); hud.setTime(k);
+    if (game.space === 'cabin') { ocean.hemi.intensity = 0.9; ocean.hemi.color.set(0xfff0dc); ocean.hemi.groundColor.set(0x8a6a50); }
+    if (game.skip) game.skip.fx.tint.set(k === 'dusk' ? 0xffd8b0 : 0xffffff);
+  };
   hud.setTime(ocean.time);
   const furniture = game.furniture = new FurnitureSystem({ boy, island, cabin, hud });
   const skip = game.skip = new StoneSkipping({ scene, boy, island, hud, audio });
@@ -62,8 +70,11 @@ async function boot() {
     ocean.sky.visible = !inside;
     ocean.hemi.intensity = inside ? 0.9 : TIME_PRESETS[ocean.time].hemiI;
     orbit.clamp = inside ? (p) => cabin.clampCamera(p) : (p) => { const g = island.getTerrainHeight(p.x, p.z); p.y = Math.max(p.y, Math.max(g, 0) + 0.3); };
-    if (inside) { boy.place(cabin.entry.x, cabin.entry.y, cabin.entry.z, Math.PI); orbit.yaw = 0; orbit.dist = 3; orbit.pitch = 0.35; }
-    else { const d = island.cabinDoor; boy.place(d.x, d.y, d.z, island.props.wooden_cabin.yaw); orbit.yaw = boy.yaw + Math.PI; orbit.dist = 4.2; }
+    orbit.occlude = inside ? null : (p, from) => island.occludes(p, from);
+    if (inside) { ocean.hemi.color.set(0xfff0dc); ocean.hemi.groundColor.set(0x8a6a50); }
+    else { ocean.hemi.color.set(TIME_PRESETS[ocean.time].hemiSky); ocean.hemi.groundColor.set(TIME_PRESETS[ocean.time].hemiGround); }
+    if (inside) { boy.place(cabin.entry.x, cabin.entry.y, cabin.entry.z, Math.PI); orbit.yaw = 0.75; orbit.dist = 2.4; orbit.pitch = 0.45; }
+    else { const d = island.cabinDoor; boy.place(d.x, d.y, d.z, island.props.wooden_cabin.yaw); orbit.yaw = boy.yaw - Math.PI * 0.45; orbit.dist = 4.2; orbit.pitch = 0.32; }
     orbit.follow(boy.position.clone().add(new THREE.Vector3(0, 0.7, 0)), 0, true);
   };
 
@@ -74,6 +85,7 @@ async function boot() {
   };
 
   game.context = () => {
+    if (game.busy) return null;
     if (furniture.active) return furniture.active.i === furniture.active.seq.length - 1 ? { key: 'E', text: furniture.active.it.kind === 'bed' ? '起床' : '起身', fn: () => furniture.exit() } : null;
     if (skip.busy) return null;
     const p = boy.position;
@@ -90,38 +102,79 @@ async function boot() {
   addEventListener('keydown', (e) => {
     audio.init();
     keys.add(e.code);
-    if (e.code === 'Space') { e.preventDefault(); if (!e.repeat && game.space === 'island' && !furniture.active) skip.begin(); }
+    if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) game.throwStart(); }
     if (e.code === 'KeyE' && !e.repeat) { const c = game.context(); if (c?.key === 'E') c.fn(); }
   });
   addEventListener('keyup', (e) => { keys.delete(e.code); if (e.code === 'Space') skip.release(); });
-  addEventListener('blur', () => keys.clear());
+  addEventListener('blur', () => { keys.clear(); skip.release(); });
+  game.canThrow = () => game.space === 'island' && !furniture.active && !game.busy && !skip.busy && !!skip.zone();
+  game.throwStart = () => { if (game.canThrow()) skip.begin(); };
+  const touch = game.touch = new TouchControls({
+    onWake: () => audio.init(),
+    onAction: () => { const c = game.context(); if (c?.key === 'E') c.fn(); },
+    onThrowStart: () => { if (game.canThrow()) skip.begin(); else if (game.space === 'island' && !skip.busy && !furniture.active) hud.toast('走到海边或栈桥尽头再打水漂吧'); },
+    onThrowEnd: () => skip.release(),
+  });
   renderer.domElement.addEventListener('pointerdown', (e) => {
     audio.init();
-    if (e.button === 0 && skip.forced && game.space === 'island' && !furniture.active && skip.begin()) orbit.blockDrag = true;
+    if (e.button === 0 && e.pointerType === 'mouse' && skip.forced && game.canThrow() && skip.begin()) orbit.blockDrag = true;
   });
   addEventListener('pointerup', () => { if (orbit.blockDrag) { orbit.blockDrag = false; skip.release(); } });
-  addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
+  const resize = () => {
+    renderer.setSize(innerWidth, innerHeight);
+    camera.aspect = innerWidth / innerHeight;
+    camera.fov = camera.aspect < 1 ? 68 : 50;
+    camera.updateProjectionMatrix();
+  };
+  addEventListener('resize', resize);
+  resize();
 
   const k = (...c) => c.some((x) => keys.has(x)) ? 1 : 0;
   game.step = (dt) => {
     game.time += dt;
-    const fwd = k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown');
-    const side = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft');
+    const fwd = k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown') || touch.y;
+    const side = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft') || touch.x;
     const move = new THREE.Vector3();
     if (!skip.busy && !game.busy && (fwd || side)) {
       const f = orbit.forward(), r = new THREE.Vector3(-f.z, 0, f.x);
-      move.addScaledVector(f, fwd).addScaledVector(r, side).normalize();
+      move.addScaledVector(f, fwd).addScaledVector(r, side);
+      if (move.length() > 1) move.normalize();
     }
     skip.update(dt, skip.state === 'charge' ? -side : 0, skip.state === 'charge' ? fwd : 0);
-    boy.update(dt, move, game.world(), !!k('ShiftLeft', 'ShiftRight'));
+    const run = !!k('ShiftLeft', 'ShiftRight') || Math.hypot(touch.x, touch.y) > 0.92;
+    boy.update(dt, move, game.world(), run);
     furniture.update(dt);
     island.update(game.time);
+    atmo.update(game.time);
     const focus = furniture.active ? furniture.focus() : boy.position.clone().add(new THREE.Vector3(0, 0.7, 0));
-    if (skip.state === 'fly') focus.lerp(skip.stone.position, 0.35);
+    if (skip.busy && !orbit.fixed) {
+      // 打水漂时镜头转到身后侧上方，看清出手与水面
+      const d = skip.state === 'fly' || skip.state === 'done' ? skip.flyDir : skip.dir();
+      const want = Math.atan2(-d.x, -d.z) + (camera.aspect < 1 ? 0.25 : 0.55);
+      const dy = Math.atan2(Math.sin(want - orbit.yaw), Math.cos(want - orbit.yaw));
+      if (skip.state === 'charge' || skip.state === 'throw') {
+        orbit.yaw += dy * Math.min(1, dt * 4);
+        orbit.pitch += (0.38 - orbit.pitch) * Math.min(1, dt * 3);
+        orbit.dist += (4.6 - orbit.dist) * Math.min(1, dt * 3);
+      }
+      focus.addScaledVector(d, 0.8);
+      if (skip.state === 'fly' || skip.state === 'done') {
+        // 镜头跟随石子滑向海面，看清水花与涟漪，结束后再回到男孩身边
+        const sp = skip.state === 'fly' ? skip.stone.position : skip.endPos;
+        const w = skip.state === 'fly' ? THREE.MathUtils.smoothstep(skip.t, 0.25, 1.1) : 1 - THREE.MathUtils.smoothstep(skip.t, 0.7, 1.8);
+        const chase = sp.clone().addScaledVector(d, -1.0).setY(0.2);
+        focus.lerp(chase, w * 0.92);
+        orbit.yaw += dy * Math.min(1, dt * 2);
+        orbit.pitch += ((w > 0.3 ? 0.3 : 0.38) - orbit.pitch) * Math.min(1, dt * 2);
+        orbit.dist += ((w > 0.3 ? 5.0 : 4.6) - orbit.dist) * Math.min(1, dt * 2);
+      }
+    }
     orbit.follow(focus, dt);
     ocean.update(game.time, camera, boy.position);
     const c = game.context();
-    hud.setPrompt(c?.key, c?.text);
+    const shown = touch.active && c?.key === '空格' ? null : c;
+    hud.setPrompt(shown?.key, shown?.text);
+    touch.update(c?.key === 'E', skip.state === 'charge' || game.canThrow(), c?.key === 'E' ? c.text : '');
     const fd = Math.hypot(boy.position.x - island.campfire.x, boy.position.z - island.campfire.z);
     audio.update(dt, game.space === 'cabin' ? 0.35 : 1, game.space === 'cabin' ? 0 : Math.max(0, 1 - fd / 6));
   };

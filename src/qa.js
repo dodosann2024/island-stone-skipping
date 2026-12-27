@@ -10,10 +10,11 @@ export function installQA(game) {
     skip.cancel(); skip.fx.clear();
     furniture.reset();
     orbit.fixed = null;
+    game.camera.fov = game.camera.aspect < 1 ? 68 : 50; game.camera.updateProjectionMatrix();
     game.setSpace(space);
-    ocean.setTime('morning'); hud.setTime('morning');
-    if (space === 'cabin') ocean.hemi.intensity = 0.9;
+    game.setTime('morning');
     hud.toastEl.classList.add('hidden');
+    hud.pops.replaceChildren();
     boy.setPose(idlePose(0));
   }
   function cam(pos, look) { orbit.fixed = { pos, look }; orbit.follow(look, 0, true); }
@@ -21,6 +22,50 @@ export function installQA(game) {
   function use(id) { const it = furniture.get(id); furniture.enter(it, true); return it; }
 
   const shots = {
+    dusk_overview() {
+      clear();
+      game.setTime('dusk');
+      const it = furniture.get('log');
+      boy.place(it.approach.x + 0.2, island.getTerrainHeight(it.approach.x + 0.2, it.approach.z + 1.2), it.approach.z + 1.2, 0.6);
+      cam(V(17, 7.2, 19), V(-2.5, 3.4, 0.5));
+      game.time = 3.2;
+      settle();
+      game.atmo.beacon.rotation.y = 1.1;
+      game.render();
+      hud.setPrompt(null);
+    },
+    skip_charge() {
+      clear();
+      const z = island.pierRect.z1 - 0.6;
+      boy.place(0, island.getTerrainHeight(0, z), z, 0);
+      skip.begin();
+      while (skip.power < 0.8) game.step(1 / 60);
+      cam(V(-2.3, boy.position.y + 1.45, z - 1.6), V(0.1, 0.55, z + 2.6));
+      game.step(0);
+      game.render();
+    },
+    skip_splash() {
+      clear();
+      const z = island.pierRect.z1 - 0.6;
+      boy.place(0, island.getTerrainHeight(0, z), z, 0);
+      skip.begin();
+      skip.power = 0.8; skip.angle = 0.2;
+      skip.release();
+      skip.launch();
+      const hits = skip.events.filter((e) => e.type === 'skip');
+      const until = hits[5].t + (hits[6].t - hits[5].t) * 0.6;
+      while (skip.t < until) game.step(1 / 120);
+      const h = hits[5].p, h0 = hits[4].p;
+      cam(V(h0.x - 3.0, 1.8, h0.z - 2.2), V(h.x - 0.1, 0.25, h.z - 0.9));
+      game.render();
+    },
+    cabin_cozy() {
+      clear('cabin');
+      use('bed');
+      game.camera.fov = 64; game.camera.updateProjectionMatrix();
+      cam(V(0.6, 62.0, 1.92), V(0.05, 60.7, -1.2));
+      settle();
+    },
     overview() {
       clear();
       boy.place(0.4, island.getTerrainHeight(0.4, 9.0), 9.0, 0.3);

@@ -12,11 +12,20 @@ export function launchParams(power, angle) {
 }
 
 // 纯物理模拟，预览与实际共用
-export function simulate(origin, dir, power, angle, isWater, onEvent) {
+export const SWEET = [0.72, 0.9];
+export const inSweet = (power) => power >= SWEET[0] && power <= SWEET[1];
+
+export function simulate(origin, dir, power, angle, isWater, onEvent, minDist = 0) {
   const { speed, lift } = launchParams(power, angle);
   const p = origin.clone();
   const v = dir.clone().multiplyScalar(speed);
   v.y = speed * lift;
+  // 保证第一跳落在开阔水面：必要时抬高出手弧线
+  const fall = (vy) => (vy + Math.sqrt(vy * vy + 2 * G * origin.y)) / G;
+  if (minDist > 0 && fall(v.y) * speed < minDist) {
+    const T = minDist / speed;
+    v.y = (0.5 * G * T * T - origin.y) / T;
+  }
   const path = [p.clone()];
   const hits = [];
   const dt = 1 / 120;
@@ -31,14 +40,16 @@ export function simulate(origin, dir, power, angle, isWater, onEvent) {
       const hs = Math.hypot(v.x, v.z);
       const entry = Math.atan2(-v.y, hs);
       // 入射角越小、速度越高越容易弹起
-      const quality = THREE.MathUtils.clamp(1 - (entry - 0.14) / 0.5, 0, 1);
-      if (hs < 3.8 || quality <= 0.02 || skips >= 16) { onEvent?.('sink', p.clone(), t, hs); break; }
+      // 为越过栈桥而抬高的首段弧线，入水时按正常平抛计算
+      const e = skips === 0 && minDist > 0 ? Math.min(entry, 0.22 + angle * 0.3) : entry;
+      const quality = THREE.MathUtils.clamp(1 - (e - 0.14) / 0.5, 0, 1);
+      if (hs < 3.8 || quality <= 0.02 || skips >= 16 || (skips === 0 && power < 0.15)) { onEvent?.('sink', p.clone(), t, hs); break; }
       skips++;
       hits.push(p.clone());
       onEvent?.('skip', p.clone(), t, hs);
       // 每次弹跳损失速度，入射越陡损失越大
       const aim = 1 - Math.min(1, Math.abs(angle - 0.2) / 0.6);
-      const keep = 0.58 + 0.18 * quality + 0.12 * aim;
+      const keep = 0.55 + 0.17 * quality + 0.12 * aim + (inSweet(power) ? 0.035 : 0);
       v.x *= keep; v.z *= keep;
       v.y = 0.5 + hs * 0.09 * (0.6 + 0.4 * quality);
     }
@@ -47,36 +58,88 @@ export function simulate(origin, dir, power, angle, isWater, onEvent) {
   return { path, hits, skips, time: t };
 }
 
+
 function throwPose(k, phase) {
-  // phase: charge 0..1, release 0..1
   if (phase === 'charge') {
     return {
-      offset: [0, -0.03 * k, 0],
-      Pelvis: [0.05 * k, -0.35 * k, 0],
-      Spine: [0.12 * k, -0.25 * k, -0.08 * k],
-      Chest: [0.05 * k, -0.2 * k, 0],
-      Head: [-0.1 * k, 0.6 * k, 0],
-      UpperArmR: [0.7 * k, -0.3 * k, -1.1 * k],
-      ForearmR: [-0.7 * k, 0, 0],
-      UpperArmL: [-0.6 * k, 0, 0.2 * k],
-      ForearmL: [-0.3 * k, 0, 0],
-      ThighL: [-0.25 * k, 0, 0.05], ShinL: [0.35 * k, 0, 0], FootL: [-0.1 * k, 0, 0],
-      ThighR: [0.1 * k, 0, -0.05], ShinR: [0.25 * k, 0, 0], FootR: [-0.35 * k, 0, 0],
+      offset: [0, -0.05 * k, -0.02 * k],
+      Pelvis: [0.1 * k, -0.45 * k, 0.05 * k],
+      Spine: [0.2 * k, -0.35 * k, -0.12 * k],
+      Chest: [0.08 * k, -0.3 * k, -0.05 * k],
+      Neck: [0, 0.3 * k, 0],
+      Head: [-0.18 * k, 0.7 * k, 0],
+      UpperArmR: [0.9 * k, -0.4 * k, -1.15 * k],
+      ForearmR: [-0.9 * k, 0, 0],
+      UpperArmL: [-0.9 * k, 0, 0.35 * k],
+      ForearmL: [-0.25 * k, 0, 0],
+      ThighL: [-0.4 * k, 0, 0.08], ShinL: [0.55 * k, 0, 0], FootL: [-0.15 * k, 0, 0],
+      ThighR: [0.05 * k, 0, -0.1], ShinR: [0.45 * k, 0, 0], FootR: [-0.5 * k, 0, 0],
+    };
+  }
+  if (phase === 'whip') {
+    return {
+      offset: [0, -0.06, 0.02],
+      Pelvis: [0.12, 0.1, 0],
+      Spine: [0.25, 0.05, -0.15],
+      Chest: [0.05, 0.1, -0.08],
+      Head: [-0.2, -0.15, 0],
+      UpperArmR: [-0.4, 0, -1.35],
+      ForearmR: [-0.1, 0, 0],
+      UpperArmL: [0.2, 0, 0.4],
+      ForearmL: [-0.4, 0, 0],
+      ThighL: [-0.45, 0, 0.08], ShinL: [0.6, 0, 0], FootL: [-0.15, 0, 0],
+      ThighR: [0.25, 0, -0.08], ShinR: [0.35, 0, 0], FootR: [-0.4, 0, 0],
     };
   }
   return {
-    offset: [0, -0.03, 0],
-    Pelvis: [0.08, 0.3, 0],
-    Spine: [0.18, 0.3, 0.1],
-    Chest: [0.05, 0.25, 0],
-    Head: [-0.15, -0.6, 0],
-    UpperArmR: [-1.2, 0.4, -0.6],
+    offset: [0, -0.04, 0.03],
+    Pelvis: [0.1, 0.4, 0],
+    Spine: [0.22, 0.4, 0.12],
+    Chest: [0.08, 0.35, 0.05],
+    Neck: [0, -0.3, 0],
+    Head: [-0.2, -0.7, 0],
+    UpperArmR: [-1.3, 0.5, -0.2],
     ForearmR: [-0.2, 0, 0],
-    UpperArmL: [0.3, 0, 0.3],
+    UpperArmL: [0.45, 0, 0.35],
     ForearmL: [-0.3, 0, 0],
-    ThighL: [-0.3, 0, 0.05], ShinL: [0.4, 0, 0], FootL: [-0.1, 0, 0],
-    ThighR: [0.2, 0, -0.05], ShinR: [0.3, 0, 0], FootR: [-0.2, 0, 0],
+    ThighL: [-0.35, 0, 0.06], ShinL: [0.45, 0, 0], FootL: [-0.1, 0, 0],
+    ThighR: [0.3, 0, -0.06], ShinR: [0.4, 0, 0], FootR: [-0.3, 0, 0],
   };
+}
+
+const easeOut = (t) => 1 - Math.pow(1 - THREE.MathUtils.clamp(t, 0, 1), 3);
+
+function rippleMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: { uA: { value: 0 }, uC: { value: new THREE.Color(1, 1, 1) } },
+    transparent: true, depthWrite: false,
+    vertexShader: `varying vec2 vP; void main(){ vP=position.xz; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+    fragmentShader: `uniform float uA; uniform vec3 uC; varying vec2 vP;
+      void main(){ float r=length(vP);
+        float crest = smoothstep(.86,.95,r)*(1.-smoothstep(.95,1.,r));
+        float trough = smoothstep(.7,.86,r)*(1.-smoothstep(.86,.92,r));
+        vec3 c = mix(vec3(.1,.3,.45), uC, crest/(crest+trough+1e-4));
+        gl_FragColor=vec4(c, (crest*.95 + trough*.25)*uA);
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+
+function crownMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: { uA: { value: 0 }, uS: { value: Math.random() * 10 }, uC: { value: new THREE.Color(0.85, 0.97, 1) } },
+    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    vertexShader: `uniform float uS; varying vec2 vUv; void main(){ vUv=uv; vec3 p=position;
+      float a=uv.x*6.2832; float sp=.6+.4*sin(a*9.+uS)*sin(a*5.+uS*2.);
+      p.y*=mix(1., sp, uv.y); gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.); }`,
+    fragmentShader: `uniform float uA, uS; uniform vec3 uC; varying vec2 vUv;
+      void main(){ float a=vUv.x*6.2832;
+        float streak=.55+.45*sin(a*23.+uS);
+        float al = (1.-vUv.y*.75)*streak*smoothstep(0.,.1,vUv.y);
+        gl_FragColor=vec4(mix(uC, vec3(1.), vUv.y), al*uA);
+        #include <colorspace_fragment>
+      }`,
+  });
 }
 
 class WaterFX {
@@ -84,55 +147,83 @@ class WaterFX {
     this.scene = scene;
     this.items = [];
     this.tex = glowTexture();
-    this.ringGeo = new THREE.RingGeometry(0.8, 1, 64).rotateX(-Math.PI / 2);
-    this.dropGeo = new THREE.SphereGeometry(0.028, 6, 4);
-    this.dropMat = new THREE.MeshBasicMaterial({ color: 0xeaf8ff, transparent: true, opacity: 0.9 });
-    this.crownGeo = new THREE.CylinderGeometry(1, 0.55, 1, 24, 1, true).translate(0, 0.5, 0);
+    this.ringGeo = new THREE.RingGeometry(0.68, 1, 72).rotateX(-Math.PI / 2);
+    this.dropGeo = new THREE.SphereGeometry(0.02, 8, 6);
+    this.dropMat = new THREE.MeshStandardMaterial({ color: 0xd8f0ff, emissive: 0x7fb0c8, emissiveIntensity: 0.6, roughness: 0.05, metalness: 0.2, transparent: true, opacity: 0.85 });
+    this.crownGeo = new THREE.CylinderGeometry(1, 0.5, 1, 48, 4, true).translate(0, 0.5, 0);
+    this.foamGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+    this.colGeo = new THREE.CylinderGeometry(0.35, 1, 1, 24, 4, true).translate(0, 0.5, 0);
+    this.tint = new THREE.Color(1, 1, 1);
   }
-  ring(p, size, delay = 0, life = 1.6) {
-    const m = new THREE.Mesh(this.ringGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false }));
-    m.position.set(p.x, 0.015, p.z);
-    this.scene.add(m);
-    this.items.push({ o: m, t: -delay, life, f: (u) => { const s = 0.08 + size * Math.sqrt(u); m.scale.set(s, 1, s); m.material.opacity = 0.9 * (1 - u * u) * Math.min(1, u * 8); } });
+  add(o, life, f, delay = 0, keep = false) {
+    o.visible = false;
+    this.scene.add(o);
+    this.items.push({ o, t: -delay, life, f, keep });
+    return o;
   }
-  splash(p, power, dir) {
-    const n = Math.round(14 + power * 18);
+  ring(p, size, delay = 0, life = 2.0, alpha = 1) {
+    const m = new THREE.Mesh(this.ringGeo, rippleMaterial());
+    m.material.uniforms.uC.value.copy(this.tint);
+    m.position.set(p.x, 0.02, p.z);
+    m.renderOrder = 3;
+    this.add(m, life, (u) => { const s = 0.1 + size * (1 - Math.pow(1 - u, 2.2)); m.scale.set(s, 1, s); m.material.uniforms.uA.value = alpha * Math.pow(1 - u, 1.3) * Math.min(1, u * 10); }, delay);
+  }
+  crown(p, r0, r1, h, life, delay = 0, geo = this.crownGeo) {
+    const c = new THREE.Mesh(geo, crownMaterial());
+    c.material.uniforms.uC.value.copy(this.tint).multiply(new THREE.Color(0.75, 0.92, 1));
+    c.position.set(p.x, 0, p.z);
+    c.renderOrder = 4;
+    this.add(c, life, (u) => {
+      const r = r0 + (r1 - r0) * easeOut(u);
+      c.scale.set(r, h * Math.sin(Math.min(1, u * 1.15) * Math.PI) + 0.001, r);
+      c.material.uniforms.uA.value = 0.85 * (1 - u * u);
+    }, delay);
+  }
+  drops(p, n, spread, up, dir, push, life = 0.9, size = 1) {
     const im = new THREE.InstancedMesh(this.dropGeo, this.dropMat, n);
     im.frustumCulled = false;
-    const drops = Array.from({ length: n }, () => {
-      const a = Math.random() * Math.PI * 2, r = 0.4 + Math.random() * 0.9 * power;
-      return { v: new THREE.Vector3(Math.cos(a) * r + dir.x * power, 1.2 + Math.random() * 1.8 * power, Math.sin(a) * r + dir.z * power), s: 0.6 + Math.random() };
+    const ds = Array.from({ length: n }, () => {
+      const a = Math.random() * Math.PI * 2, r = spread * (0.3 + Math.random());
+      return { v: new THREE.Vector3(Math.cos(a) * r + dir.x * push * Math.random(), up * (0.5 + Math.random() * 0.8), Math.sin(a) * r + dir.z * push * Math.random()), s: size * (0.5 + Math.random()) };
     });
     const M = new THREE.Matrix4();
-    this.scene.add(im);
-    this.items.push({ o: im, t: 0, life: 0.7, keep: true, f: (u) => {
-      const tt = u * 0.7;
-      drops.forEach((d, i) => {
+    this.add(im, life, (u) => {
+      const tt = u * life;
+      ds.forEach((d, i) => {
         const y = d.v.y * tt - 4.9 * tt * tt;
-        const s = y < 0 ? 0 : d.s * (1 - u * 0.5);
-        M.makeScale(s, s * 1.4, s).setPosition(p.x + d.v.x * tt, Math.max(0, y), p.z + d.v.z * tt);
+        const s = y < 0 ? 0 : d.s * (1 - u * u);
+        M.makeScale(s, s * 1.5, s).setPosition(p.x + d.v.x * tt, Math.max(0, y), p.z + d.v.z * tt);
         im.setMatrixAt(i, M);
       });
       im.instanceMatrix.needsUpdate = true;
-    } });
-    const crown = new THREE.Mesh(this.crownGeo, new THREE.MeshBasicMaterial({ color: 0xf2fbff, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false }));
-    crown.position.set(p.x, 0, p.z);
-    this.scene.add(crown);
-    this.items.push({ o: crown, t: 0, life: 0.35, f: (u) => { const r = 0.06 + 0.16 * power * u; crown.scale.set(r, 0.2 * power * Math.sin(u * Math.PI) + 0.001, r); crown.material.opacity = 0.55 * (1 - u); } });
-    const foam = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: this.tex, transparent: true, depthWrite: false }));
-    foam.position.set(p.x, 0.012, p.z);
-    this.scene.add(foam);
-    this.items.push({ o: foam, t: 0, life: 1.2, own: true, f: (u) => { const s = 0.4 + 0.7 * power * u; foam.scale.set(s, 1, s); foam.material.opacity = 0.95 * (1 - u); } });
-    this.ring(p, 0.7 + power * 0.6);
-    this.ring(p, 0.5 + power * 0.4, 0.18);
-    this.ring(p, 0.35 + power * 0.3, 0.36);
+    }, 0, true);
+  }
+  mist(p, size, life) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.tex, color: this.tint, transparent: true, depthWrite: false, opacity: 0 }));
+    s.position.set(p.x, 0.15, p.z);
+    this.add(s, life, (u) => { s.scale.setScalar(size * (0.5 + u)); s.position.y = 0.12 + u * 0.25; s.material.opacity = 0.45 * (1 - u); });
+  }
+  splash(p, power, dir) {
+    const k = 1.05 + power * 0.9;
+    this.drops(p, Math.round(22 + power * 20), 0.8 * k, 1.7 * k, dir, 1.0 * power, 0.7);
+    this.drops(p, 10, 0.35 * k, 2.2 * k, dir, 0.4, 0.8, 0.8);
+    this.crown(p, 0.08, 0.42 * k, 0.38 * k, 0.5);
+    this.crown(p, 0.05, 0.26 * k, 0.55 * k, 0.42, 0.03);
+    this.crown(p, 0.12, 0.6 * k, 0.18 * k, 0.6, 0.06);
+    this.mist(p, 0.8 * k, 0.6);
+    const foam = new THREE.Mesh(this.foamGeo, new THREE.MeshBasicMaterial({ map: this.tex, color: this.tint, transparent: true, depthWrite: false }));
+    foam.position.set(p.x, 0.015, p.z);
+    foam.renderOrder = 2;
+    this.add(foam, 1.6, (u) => { const s = (0.5 + 0.9 * easeOut(u)) * k; foam.scale.set(s, 1, s); foam.material.opacity = 0.9 * (1 - u); });
+    for (let i = 0; i < 4; i++) this.ring(p, (1.5 - i * 0.25) * k, i * 0.16, 2.2 - i * 0.2, 1 - i * 0.15);
   }
   plume(p) {
-    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.06, 1, 12, 1, true).translate(0, 0.5, 0), new THREE.MeshBasicMaterial({ color: 0xf4fcff, transparent: true, opacity: 0.7, depthWrite: false, side: THREE.DoubleSide }));
-    col.position.set(p.x, 0, p.z);
-    this.scene.add(col);
-    this.items.push({ o: col, t: 0, life: 0.6, own: true, f: (u) => { col.scale.set(1 + u, 0.35 * Math.sin(u * Math.PI) + 0.001, 1 + u); col.material.opacity = 0.7 * (1 - u); } });
-    this.splash(p, 0.8, new THREE.Vector3());
+    this.splash(p, 1.1, new THREE.Vector3());
+    this.crown(p, 0.12, 0.16, 1.0, 0.8, 0.08, this.colGeo);
+    this.crown(p, 0.07, 0.1, 1.3, 0.7, 0.12, this.colGeo);
+    this.drops(p, 30, 0.45, 3.8, new THREE.Vector3(), 0, 1.2, 1.1);
+    this.mist(p, 1.3, 0.9);
+    for (let i = 0; i < 3; i++) this.ring(p, 2.4 - i * 0.4, 0.3 + i * 0.25, 2.6);
   }
   update(dt) {
     this.items = this.items.filter((it) => {
@@ -143,7 +234,7 @@ class WaterFX {
       if (u >= 1) {
         this.scene.remove(it.o);
         if (!it.keep) it.o.material.dispose();
-        if (it.own) it.o.geometry.dispose();
+        else it.o.dispose();
         return false;
       }
       it.f(u);
@@ -151,6 +242,13 @@ class WaterFX {
     });
   }
   clear() { this.update(100); }
+}
+
+export function skipPraise(n) {
+  if (n >= 10) return `${n} 跳 · 绝佳！`;
+  if (n >= 6) return `${n} 跳 · 漂亮！`;
+  if (n >= 3) return `${n} 跳！`;
+  return `${n} 跳`;
 }
 
 export class StoneSkipping {
@@ -162,28 +260,49 @@ export class StoneSkipping {
     this.aimYaw = 0;
     this.best = Number(localStorage.getItem('island.best') || 0);
     this.fx = new WaterFX(scene);
-    const g = new THREE.SphereGeometry(0.07, 16, 8);
-    g.scale(1, 0.28, 0.8);
-    this.stone = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x8d8a84, roughness: 0.6 }));
+    const g = new THREE.SphereGeometry(0.09, 16, 8);
+    g.scale(1, 0.3, 0.8);
+    this.stone = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x4a4038, roughness: 0.4, emissive: 0x000000 }));
     this.stone.castShadow = true;
     this.stone.visible = false;
     scene.add(this.stone);
-    this.arcN = 40;
-    this.arc = new THREE.InstancedMesh(new THREE.SphereGeometry(0.022, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffe9a0, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending }), this.arcN);
-    this.arc.frustumCulled = false;
-    this.arc.visible = false;
-    scene.add(this.arc);
-    this.marker = new THREE.Mesh(new THREE.RingGeometry(0.18, 0.24, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xfff1b8, transparent: true, opacity: 0.8, depthWrite: false }));
+    // 飞行拖尾
+    this.trailN = 16;
+    this.trail = new THREE.InstancedMesh(new THREE.SphereGeometry(0.03, 6, 4), new THREE.MeshBasicMaterial({ color: 0xfff4d8, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending }), this.trailN);
+    this.trail.frustumCulled = false; this.trail.visible = false;
+    scene.add(this.trail);
+
+    this.arcN = 18;
+    this.arc = new THREE.InstancedMesh(new THREE.SphereGeometry(0.028, 10, 8), new THREE.MeshBasicMaterial({ color: 0xfff0b0, transparent: true, opacity: 0.95, depthWrite: false, toneMapped: false }), this.arcN);
+    const glowMat = new THREE.ShaderMaterial({
+      uniforms: { uC: { value: new THREE.Color(0xffc860) }, uA: { value: 0.5 } },
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      vertexShader: `varying vec2 vU; void main(){ vU=uv; vec4 c=modelViewMatrix*instanceMatrix*vec4(0,0,0,1); float s=length(instanceMatrix[0].xyz); c.xy+=position.xy*s; gl_Position=projectionMatrix*c; }`,
+      fragmentShader: `uniform vec3 uC; uniform float uA; varying vec2 vU; void main(){ float r=length(vU-.5)*2.; float a=pow(max(0.,1.-r),2.)*uA; gl_FragColor=vec4(uC*a,a); }`,
+    });
+    this.arcGlow = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.2, 0.2), glowMat, this.arcN);
+    for (const a of [this.arc, this.arcGlow]) { a.frustumCulled = false; a.visible = false; a.renderOrder = 6; scene.add(a); }
+    this.marker = new THREE.Group();
+    const mm = new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false });
+    this.marker.add(new THREE.Mesh(new THREE.RingGeometry(0.3, 0.38, 48).rotateX(-Math.PI / 2), mm));
+    this.marker.add(new THREE.Mesh(new THREE.RingGeometry(0.1, 0.15, 32).rotateX(-Math.PI / 2), mm));
+    this.markerGlow = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.2).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: this.fx.tex, color: 0xffc860, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending }));
+    this.marker.add(this.markerGlow);
     this.marker.visible = false;
     scene.add(this.marker);
-    this.isWater = (x, z) => island.terrain.at(x, z) < -0.01 && !island.onPier(x, z);
+    const pr = island.pierRect;
+    this.pierEnd = pr.z1 + 0.35;
+    this.isWater = (x, z) => island.terrain.at(x, z) < -0.01 && !(Math.abs(x) < 1.75 && z > pr.z0 - 0.1 && z < this.pierEnd);
     this.forced = false;
     hud.setBest(this.best);
   }
 
+  onPier() { const p = this.boy.position; return this.island.onPier(p.x, p.z) && p.z > this.pierEnd - 4.5; }
+
   zone() {
     const p = this.boy.position;
-    if (this.island.onPier(p.x, p.z) && this.island.terrain.at(p.x, p.z) < 0) return new THREE.Vector3(0, 0, 1);
+    if (this.onPier()) return new THREE.Vector3(0, 0, 1);
+    if (this.island.onPier(p.x, p.z)) return this.forced ? new THREE.Vector3(0, 0, 1) : null;
     const d = this.island.seaDirection(p.x, p.z);
     if (d) return d;
     if (this.forced) { const o = new THREE.Vector3(p.x, 0, p.z); return o.lengthSq() > 0.01 ? o.normalize() : new THREE.Vector3(0, 0, 1); }
@@ -196,8 +315,10 @@ export class StoneSkipping {
     if (this.state !== 'idle' || this.boy.locked) return false;
     const d = this.zone();
     if (!d) return false;
+    this.pier = this.island.onPier(this.boy.position.x, this.boy.position.z);
     this.baseYaw = Math.atan2(d.x, d.z);
     this.aimYaw = 0;
+    this.angle = 0.2;
     this.state = 'charge';
     this.t = 0;
     this.power = 0;
@@ -211,37 +332,79 @@ export class StoneSkipping {
   origin() {
     const d = this.dir();
     const r = new THREE.Vector3(-d.z, 0, d.x);
-    return this.boy.position.clone().addScaledVector(d, 0.25).addScaledVector(r, 0.15).add(new THREE.Vector3(0, 0.5, 0));
+    return this.boy.position.clone().addScaledVector(d, 0.3).addScaledVector(r, 0.15).add(new THREE.Vector3(0, 0.55, 0));
+  }
+
+  // 第一跳必须越过栈桥尽头或岸线，落在开阔水面
+  minDist(o, d) {
+    let need = 0;
+    for (let s = 0; s < 14; s += 0.1) {
+      const x = o.x + d.x * s, z = o.z + d.z * s;
+      if (!this.isWater(x, z)) need = s;
+      else if (s > need + 1.2) break;
+    }
+    if (this.pier) {
+      // 栈桥上始终越过桥头
+      const toEnd = (this.pierEnd + 1.8 - o.z) / Math.max(0.5, d.z);
+      return Math.max(toEnd, need + 1.5);
+    }
+    return need > 0 ? need + 1.0 : 0;
+  }
+
+  run(onEvent) {
+    const o = this.origin(), d = this.dir();
+    return simulate(o, d, this.power, this.angle, this.isWater, onEvent, this.minDist(o, d));
   }
 
   poseFor(pose) {
-    if (this.state === 'charge') return blendPose(pose, throwPose(Math.min(1, this.t * 3) * (0.5 + this.power * 0.5), 'charge'), Math.min(1, this.t * 5));
-    if (this.state === 'throw') {
-      const u = Math.min(1, this.t / 0.18);
-      return blendPose(throwPose(0.5 + this.power * 0.5, 'charge'), throwPose(1, 'release'), u);
+    const k = 0.55 + this.power * 0.45;
+    if (this.state === 'charge') {
+      const c = throwPose(k, 'charge');
+      c.Spine[0] += Math.sin(this.t * 18) * 0.012 * this.power;
+      return blendPose(pose, c, easeOut(this.t * 4));
     }
-    if (this.state === 'fly') return blendPose(throwPose(1, 'release'), pose, THREE.MathUtils.clamp((this.t - 0.3) / 0.6, 0, 1));
+    if (this.state === 'throw') {
+      const u = this.t / 0.1;
+      return blendPose(throwPose(k, 'charge'), throwPose(1, 'whip'), easeOut(u));
+    }
+    if (this.state === 'fly') {
+      const follow = blendPose(throwPose(1, 'whip'), throwPose(1, 'release'), easeOut(this.t / 0.14));
+      return blendPose(follow, pose, THREE.MathUtils.smoothstep(this.t, 0.55, 1.3));
+    }
+    if (this.state === 'done' && this.sim.time < 1.3) return blendPose(throwPose(1, 'release'), pose, THREE.MathUtils.smoothstep(this.sim.time + this.t, 0.55, 1.3));
     return pose;
   }
 
+  showArc(on) { this.arc.visible = this.arcGlow.visible = on; if (!on) this.marker.visible = false; }
+
   preview() {
-    const o = this.origin(), d = this.dir();
-    const sim = simulate(o, d, this.power, this.angle, this.isWater);
+    const sim = this.run();
     const first = sim.hits[0];
     let end = sim.path.length - 1;
     if (first) end = sim.path.findIndex((q, i) => i > 0 && q.y <= 0.0001);
     if (end < 1) end = sim.path.length - 1;
     const M = new THREE.Matrix4();
+    const sweet = inSweet(this.power);
+    this.arc.material.color.set(sweet ? 0xfff6c8 : 0xffe2a0);
+    this.arcGlow.material.uniforms.uC.value.set(sweet ? 0xffb040 : 0xffd890);
+    this.arcGlow.material.uniforms.uA.value = sweet ? 0.9 : 0.6;
+    const flow = (this.t * 2.5) % 1;
     for (let i = 0; i < this.arcN; i++) {
-      const q = sim.path[Math.floor(i / (this.arcN - 1) * end)];
-      const s = 1 - i / this.arcN * 0.5;
+      const u = (i + flow) / this.arcN;
+      const f = u * end, j = Math.floor(f);
+      const q = sim.path[j].clone().lerp(sim.path[Math.min(end, j + 1)], f - j);
+      const s = 0.8 + u * 1.1;
       M.makeScale(s, s, s).setPosition(q);
       this.arc.setMatrixAt(i, M);
+      this.arcGlow.setMatrixAt(i, M);
     }
-    this.arc.instanceMatrix.needsUpdate = true;
-    this.arc.visible = true;
+    this.arc.instanceMatrix.needsUpdate = this.arcGlow.instanceMatrix.needsUpdate = true;
+    this.showArc(true);
     this.marker.visible = !!first;
-    if (first) this.marker.position.set(first.x, 0.02, first.z);
+    if (first) {
+      this.marker.position.set(first.x, 0.03, first.z);
+      this.marker.scale.setScalar(1 + Math.sin(this.t * 8) * 0.12);
+    }
   }
 
   release() {
@@ -249,18 +412,19 @@ export class StoneSkipping {
     this.power = Math.max(0.08, this.power);
     this.state = 'throw';
     this.t = 0;
-    this.arc.visible = this.marker.visible = false;
+    this.showArc(false);
     this.hud.setCharge(null);
   }
 
   launch() {
     this.events = [];
     this.flyDir = this.dir();
-    this.sim = simulate(this.origin(), this.flyDir, this.power, this.angle, this.isWater, (type, p, t, s) => this.events.push({ type, p, t, s }));
+    this.sim = this.run((type, p, t, s) => this.events.push({ type, p, t, s }));
     this.state = 'fly';
     this.t = 0;
     this.count = 0;
     this.stone.visible = true;
+    this.trail.visible = true;
     this.hud.setSkips(0);
   }
 
@@ -269,30 +433,37 @@ export class StoneSkipping {
     if (this.state === 'idle') return;
     this.t += dt;
     if (this.state === 'charge') {
-      // 往返蓄力
-      const c = (this.t / 1.3) % 2;
+      const c = (this.t / 1.4) % 2;
       this.power = c < 1 ? c : 2 - c;
-      this.aimYaw = THREE.MathUtils.clamp(this.aimYaw + aimInput * dt * 1.2, -0.8, 0.8);
+      const lim = this.pier ? 0.45 : 0.8;
+      this.aimYaw = THREE.MathUtils.clamp(this.aimYaw + aimInput * dt * 1.2, -lim, lim);
       this.angle = THREE.MathUtils.clamp(this.angle + angleInput * dt * 0.8, 0, 1);
       this.boy.yaw = this.baseYaw + this.aimYaw;
       this.preview();
       this.stone.visible = true;
       this.boy.rig.bonePos('HandR', this.stone.position);
-      this.hud.setCharge(this.power, this.angle);
+      this.hud.setCharge(this.power, this.angle, inSweet(this.power));
     } else if (this.state === 'throw') {
       this.boy.rig.bonePos('HandR', this.stone.position);
-      if (this.t >= 0.12) this.launch();
+      if (this.t >= 0.1) this.launch();
     } else if (this.state === 'fly') {
       const i = Math.min(this.sim.path.length - 1, Math.floor(this.t * 120));
       this.stone.position.copy(this.sim.path[i]);
       this.stone.rotation.set(0.15, this.t * 40, 0);
+      const M = new THREE.Matrix4();
+      for (let k = 0; k < this.trailN; k++) {
+        const j = Math.max(0, i - (k + 1) * 2), s = (1 - k / this.trailN) * (i > 0 ? 1 : 0);
+        M.makeScale(s, s, s).setPosition(this.sim.path[j]);
+        this.trail.setMatrixAt(k, M);
+      }
+      this.trail.instanceMatrix.needsUpdate = true;
       while (this.events.length && this.events[0].t <= this.t) {
         const e = this.events.shift();
         if (e.type === 'skip') {
           this.count++;
-          this.fx.splash(e.p, THREE.MathUtils.clamp(e.s / 14, 0.3, 1.2), this.flyDir);
+          this.fx.splash(e.p, THREE.MathUtils.clamp(e.s / 14, 0.35, 1.2), this.flyDir);
           this.audio.skip(this.count);
-          this.hud.setSkips(this.count);
+          this.hud.setSkips(this.count, skipPraise(this.count), [3, 6, 10].includes(this.count));
         } else if (e.type === 'sink') {
           this.fx.plume(e.p);
           this.audio.sink();
@@ -300,26 +471,29 @@ export class StoneSkipping {
       }
       if (this.t >= this.sim.time) this.finish();
     } else if (this.state === 'done') {
-      if (this.t > 1.6) { this.state = 'idle'; this.boy.override = null; this.hud.setSkips(null); }
+      if (this.t > 1.8) { this.state = 'idle'; this.boy.override = null; this.hud.setSkips(null); }
     }
   }
 
   finish() {
-    this.stone.visible = false;
+    this.endPos = this.stone.position.clone();
+    this.stone.visible = this.trail.visible = false;
     this.state = 'done';
     this.t = 0;
     const n = this.count;
     const record = n > this.best;
     if (record) { this.best = n; localStorage.setItem('island.best', String(n)); this.hud.setBest(n); }
-    const msg = n === 0 ? '扑通……石子沉下去了' : n < 3 ? '轻轻跳了几下' : n < 6 ? '不错的水漂！' : n < 10 ? '漂亮的连跳！' : '水漂大师！';
-    this.hud.toast(record && n > 0 ? `新纪录！${msg}` : msg);
-    if (n >= 5) this.audio.chime();
+    if (n === 0) this.hud.toast('扑通……石子沉下去了');
+    else if (record) this.hud.pop('新纪录！', true);
+    else if (n < 3) this.hud.toast('轻轻跳了几下，再试试吧');
+    if (n >= 5 || (record && n > 0)) this.audio.chime();
   }
 
   cancel() {
     this.state = 'idle';
     this.boy.override = null;
-    this.arc.visible = this.marker.visible = this.stone.visible = false;
+    this.showArc(false);
+    this.stone.visible = this.trail.visible = false;
     this.hud.setCharge(null); this.hud.setSkips(null);
   }
 }

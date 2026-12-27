@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { SCALE } from '../config/scale.js';
 import { Heightfield } from '../world/heightfield.js';
 import { blendPose } from '../character/rig.js';
-import { idlePose } from '../character/gait.js';
+import { idlePose, gaitPose } from '../character/gait.js';
 import { sitPose, climbPose, crossLegPose, supinePose, loungePose } from './poses.js';
 
 const ease = (t) => { t = THREE.MathUtils.clamp(t, 0, 1); return t * t * (3 - 2 * t); };
@@ -358,7 +358,21 @@ export class FurnitureSystem {
     const { seq, it } = a;
     if (a.walk) {
       a.walk.t += dt / a.walk.d;
-      this.lerpStage(it, a.walk.from, seq[0].s, ease(a.walk.t));
+      const w = a.walk, to = seq[0].s, u = Math.min(1, w.t);
+      const dist = Math.hypot(to.pos.x - w.from.pos.x, to.pos.z - w.from.pos.z);
+      if (dist > 0.15) {
+        // 面朝前进方向走过去，到位后再转身
+        const heading = Math.atan2(to.pos.x - w.from.pos.x, to.pos.z - w.from.pos.z);
+        const turn = (f, t, k) => { const d = Math.atan2(Math.sin(t - f), Math.cos(t - f)); return f + d * k; };
+        const yaw = u < 0.7 ? turn(w.from.yaw, heading, ease(u / 0.25)) : turn(heading, to.yaw, ease((u - 0.7) / 0.3));
+        const amt = Math.sin(Math.min(1, u / 0.85) * Math.PI);
+        const pos = w.from.pos.clone().lerp(to.pos, ease(u / 0.85));
+        const world = it.space === 'cabin' ? this.cabin : this.island;
+        const wp = it.f.toWorld(pos);
+        pos.y = world.getTerrainHeight(wp.x, wp.z) - it.f.pos.y;
+        const pose = blendPose(idlePose(0), gaitPose((u * dist / 0.42) % 1, 0.42, Math.max(0.01, amt)), Math.min(1, amt * 2));
+        this.stage(it, { pos, yaw, tilt: 0, pose });
+      } else this.lerpStage(it, w.from, to, ease(u));
       if (a.walk.t >= 1) a.walk = null;
       return;
     }
@@ -384,7 +398,8 @@ export class FurnitureSystem {
       // 休息时的轻微呼吸
       const s = seq[a.i].s;
       const br = Math.sin(performance.now() / 900) * 0.015;
-      const pose = { ...s.pose, Chest: [(s.pose.Chest?.[0] || 0) + br, 0, 0] };
+      const ch = s.pose.Chest || [0, 0, 0];
+      const pose = { ...s.pose, Chest: [ch[0] + br, ch[1] || 0, ch[2] || 0, ch[3] || 0] };
       this.stage(it, { ...s, pose });
     }
   }

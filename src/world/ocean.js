@@ -2,10 +2,10 @@ import * as THREE from 'three';
 
 export const TIME_PRESETS = {
   morning: {
-    label: '清晨', sun: [-0.55, 0.42, 0.72], sunColor: 0xffe2c0, sunI: 2.3,
-    hemiSky: 0xd8ecff, hemiGround: 0x9a8a6a, hemiI: 1.25,
-    top: 0x4f8fc8, horizon: 0xcfe0e6, cloud: 0xfff6ea,
-    shallow: 0x5fd0c4, deep: 0x1d5f9a, exposure: 1.0,
+    label: '清晨', sun: [-0.62, 0.32, 0.72], sunColor: 0xffd8ae, sunI: 2.3,
+    hemiSky: 0xdde8f8, hemiGround: 0x9a8668, hemiI: 1.2,
+    top: 0x5a94c8, horizon: 0xe8dcd2, cloud: 0xfff0e0,
+    shallow: 0x66cfc2, deep: 0x22609a, exposure: 1.0,
   },
   noon: {
     label: '正午', sun: [-0.35, 0.85, 0.45], sunColor: 0xfff6e6, sunI: 2.5,
@@ -14,10 +14,10 @@ export const TIME_PRESETS = {
     shallow: 0x4fd6c8, deep: 0x14589a, exposure: 1.0,
   },
   dusk: {
-    label: '黄昏', sun: [-0.7, 0.2, 0.68], sunColor: 0xffb27a, sunI: 2.1,
-    hemiSky: 0xf0c8b8, hemiGround: 0x6e5a58, hemiI: 1.15,
-    top: 0x4a5c98, horizon: 0xf0b08c, cloud: 0xffc8a6,
-    shallow: 0x7fa8a8, deep: 0x2c4a78, exposure: 1.05,
+    label: '黄昏', sun: [-0.92, 0.12, -0.36], sunColor: 0xff9a50, sunI: 2.4,
+    hemiSky: 0xe8a890, hemiGround: 0x5a4450, hemiI: 0.85,
+    top: 0x2c3a78, horizon: 0xf08a4a, cloud: 0xffa878,
+    shallow: 0x4f6c84, deep: 0x1e2e58, exposure: 1.0, dusk: 1,
   },
 };
 
@@ -64,6 +64,7 @@ export function createOcean(scene, renderer, heightfield) {
   const shore = makeShoreTexture(heightfield);
   const U = {
     uTime: { value: 0 },
+    uDusk: { value: 0 },
     uSun: { value: new THREE.Vector3() },
     uSunColor: { value: new THREE.Color() },
     uTop: { value: new THREE.Color() },
@@ -81,21 +82,24 @@ export function createOcean(scene, renderer, heightfield) {
       uniforms: U, side: THREE.BackSide, depthWrite: false, fog: false,
       vertexShader: `varying vec3 vDir; void main(){ vDir = position; vec4 p = modelViewMatrix*vec4(position,1.); gl_Position = projectionMatrix*p; }`,
       fragmentShader: `
-        uniform float uTime; uniform vec3 uSun, uSunColor, uTop, uHorizon, uCloud; varying vec3 vDir;
+        uniform float uTime, uDusk; uniform vec3 uSun, uSunColor, uTop, uHorizon, uCloud; varying vec3 vDir;
         ${NOISE}
         void main(){
           vec3 d = normalize(vDir);
           float h = clamp(d.y, 0., 1.);
           vec3 c = mix(uHorizon, uTop, pow(smoothstep(0., .5, h), .55));
           float s = max(dot(d, normalize(uSun)), 0.);
-          c += uSunColor * (pow(s, 12.)*.12 + pow(s, 90.)*.3);
-          c = mix(c, vec3(1.,.98,.92), smoothstep(.9985,.9993,s));
+          c += uSunColor * (pow(s, 12.)*.12 + pow(s, 90.)*.3) * (1. - uDusk*.7);
+          c += vec3(1., .38, .1) * uDusk * (pow(s, 6.)*.16 + pow(s, 60.)*.22 + pow(s, 600.)*.5) * (1. - h*.6);
+          c = mix(c, vec3(.55,.32,.5), uDusk * smoothstep(.08,.3,h) * (1.-smoothstep(.3,.6,h)) * .35);
+          c = mix(c, mix(vec3(1.,.98,.92), vec3(1.5,.7,.22), uDusk), smoothstep(.9985 + uDusk*.0009, .9993 + uDusk*.0003, s));
           if (d.y > 0.) {
             vec2 uv = d.xz / (d.y + .18) * 1.1 + vec2(uTime*.012, uTime*.004);
             float n = fbm(uv);
-            float cl = smoothstep(.48, .7, n) * smoothstep(.0, .08, d.y);
+            float cl = smoothstep(.48, .7, n) * smoothstep(.0, .08, d.y) * (1. - uDusk*smoothstep(.97, .995, s));
             float lit = fbm(uv + uSun.xz*.08);
             vec3 cc = mix(uCloud*.86, uCloud*1.05, smoothstep(.45,.7,lit));
+            cc = mix(cc, mix(vec3(.45,.3,.45), vec3(1.2,.6,.3), smoothstep(.45,.7,lit) + pow(s,6.)), uDusk*.8);
             c = mix(c, cc, cl*.85);
           }
           gl_FragColor = vec4(c, 1.);
@@ -114,7 +118,7 @@ export function createOcean(scene, renderer, heightfield) {
     uniforms: U,
     vertexShader: `varying vec3 vW; void main(){ vec4 w = modelMatrix*vec4(position,1.); vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`,
     fragmentShader: `
-      uniform float uTime, uShoreR; uniform vec3 uSun, uSunColor, uTop, uHorizon, uShallow, uDeep; uniform sampler2D uShore;
+      uniform float uTime, uShoreR, uDusk; uniform vec3 uSun, uSunColor, uTop, uHorizon, uShallow, uDeep; uniform sampler2D uShore;
       varying vec3 vW;
       ${NOISE}
       vec2 wave(vec2 p, vec2 dir, float f, float sp, float a){
@@ -157,6 +161,23 @@ export function createOcean(scene, renderer, heightfield) {
         float sparkle = smoothstep(.55, .8, noise(p*9. + uTime*1.5));
         float glint = smoothstep(.975, .998, sp) * sparkle;
         c += vec3(1.,.82,.5) * (glint*1.1 + pow(sp, 80.)*.12);
+        if (uDusk > 0.) {
+          // 黄昏：沿太阳方位拉长的金色波光带
+          vec2 toP = normalize(p - cameraPosition.xz);
+          vec2 sd2 = normalize(L.xz);
+          float az = dot(toP, sd2);
+          float width = mix(.012, .05, smoothstep(0., 120., dist));
+          float band = exp(-(1.-az) / (width*.12));
+          vec3 Nb = normalize(vec3(-g.x*3., 1., -g.y*3.));
+          float rb = max(dot(reflect(-V, Nb), L), 0.);
+          float sh = noise(vec2(p.x*2.5 + uTime*.6, p.y*5. - uTime*.4));
+          float sh2 = noise(vec2(p.x*7. - uTime*.9, p.y*11. + uTime*.7));
+          float glit = smoothstep(.45, .75, sh*.6 + sh2*.5);
+          float path = band * (.3 + 1.1*glit) + pow(rb, 24.)*.5;
+          c = mix(c, c*vec3(.95,.72,.7), .7*uDusk);
+          c += vec3(1.5, .7, .22) * path * uDusk * smoothstep(2., 12., dist);
+          c += vec3(1., .45, .15) * exp(-(1.-az)/.03) * .08 * uDusk;
+        }
 
         // 岸边浪花
         float fn = fbm(p*1.4 + uTime*.15);
@@ -164,7 +185,7 @@ export function createOcean(scene, renderer, heightfield) {
         float band = sin(sd*5. - uTime*1.4 + fn*3.)*.5+.5;
         float lines = smoothstep(.78, .95, band) * (1.-smoothstep(.3, 2.2, sd)) * smoothstep(.35,.6,fn);
         float foam = clamp(edge*.9 + lines*.7, 0., 1.);
-        c = mix(c, vec3(1.,.99,.96), foam*.85);
+        c = mix(c, mix(vec3(1.,.99,.96), vec3(.95,.68,.5), uDusk), foam*.85);
 
         c = mix(c, uHorizon, smoothstep(80., 380., dist));
         gl_FragColor = vec4(c, 1.);
@@ -192,6 +213,7 @@ export function createOcean(scene, renderer, heightfield) {
   function setTime(key) {
     const t = TIME_PRESETS[key];
     preset = key;
+    U.uDusk.value = t.dusk || 0;
     U.uSun.value.set(...t.sun).normalize();
     U.uSunColor.value.set(t.sunColor);
     U.uTop.value.set(t.top);

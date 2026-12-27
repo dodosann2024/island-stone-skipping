@@ -21,14 +21,15 @@ export class Hud {
     this.muteBtn.onclick = () => { muted = !muted; onMute(muted); this.muteBtn.textContent = muted ? '静音' : '声音'; this.muteBtn.blur(); };
     tools.append(this.skipBtn, this.muteBtn);
     const bottom = el('div', 'bottom');
-    this.charge = el('div', 'charge panel hidden', '<span></span><div class="bar"><i></i></div>');
+    this.charge = el('div', 'charge panel hidden', '<div class="charge-top"><span></span><b></b></div><div class="bar"><em class="sweet"></em><i></i></div><div class="charge-hint"></div>');
     this.prompt = el('div', 'prompt panel hidden');
     this.prompt.onclick = () => onAction();
     bottom.append(this.charge, this.prompt);
     this.skips = el('div', 'skips hidden');
+    this.pops = el('div', 'pops');
     this.toastEl = el('div', 'toast panel hidden');
     this.help = el('div', 'help panel', 'WASD / 方向键 移动 · Shift 小跑<br>拖动 环视 · 滚轮 缩放<br>空格 蓄力投掷 · E 互动');
-    this.root.append(this.title, tools, bottom, this.skips, this.toastEl, this.help);
+    this.root.append(this.title, tools, bottom, this.skips, this.pops, this.toastEl, this.help);
     this.fade = el('div', 'fade');
     document.body.append(this.root, this.fade);
   }
@@ -41,15 +42,33 @@ export class Hud {
     this.prompt.innerHTML = s;
     this.prompt.classList.toggle('hidden', !text);
   }
-  setCharge(p, a = 0) {
+  setCharge(p, a = 0, sweet = false) {
     this.charge.classList.toggle('hidden', p == null);
     if (p == null) return;
-    this.charge.querySelector('span').textContent = `力度 ${Math.round(p * 100)}% · 角度 ${Math.round(a * 100)}% · A/D 瞄准 W/S 调角`;
+    this.charge.querySelector('span').textContent = `力度 ${Math.round(p * 100)}% · 角度 ${Math.round(a * 100)}%`;
+    this.charge.querySelector('b').textContent = sweet ? '最佳！' : '';
+    this.charge.classList.toggle('in-sweet', sweet);
     this.charge.querySelector('i').style.width = `${p * 100}%`;
+    this.charge.querySelector('.charge-hint').textContent = document.body.classList.contains('touch') ? '摇杆左右瞄准 · 上下调角' : 'A/D 瞄准 · W/S 调角 · 松开投掷';
   }
-  setSkips(n) {
+  setSkips(n, label, cheer = false) {
     this.skips.classList.toggle('hidden', n == null || n === 0);
-    if (n) this.skips.innerHTML = `${n}<small>跳</small>`;
+    if (!n) return;
+    const rest = (label || '').replace(/^\d+ 跳/, '');
+    this.skips.innerHTML = `${n}<small>跳${rest}</small>`;
+    this.skips.classList.toggle('great', n >= 6);
+    this.skips.classList.toggle('superb', n >= 10);
+    this.skips.classList.toggle('cheer', cheer);
+    const frames = cheer
+      ? [{ transform: 'translate(-50%, 18px) scale(.7)', opacity: 0.4 }, { transform: 'translate(-50%, -8px) scale(1.3)', opacity: 1, offset: 0.3 }, { transform: 'translate(-50%, 0) scale(1)', opacity: 1 }]
+      : [{ transform: 'translateX(-50%) scale(1.25)' }, { transform: 'translateX(-50%) scale(1)' }];
+    this.skips.animate(frames, { duration: cheer ? 700 : 260, easing: 'ease-out' });
+  }
+  pop(msg, big = false) {
+    if (!big) this.pops.querySelectorAll('.pop:not(.big)').forEach((o) => o.remove());
+    const e = el('div', 'pop' + (big ? ' big' : ''), msg);
+    this.pops.append(e);
+    setTimeout(() => e.remove(), 1600);
   }
   toast(msg) {
     this.toastEl.textContent = msg;

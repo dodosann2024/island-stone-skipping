@@ -27,7 +27,14 @@ export function gaitPose(phase, stride, amount, jog = 0, ground = null) {
   const reach = stride * duty; // 支撑期脚相对身体后退的距离
   const bob = (0.012 + jog * 0.012) * amount;
   const drop = 0.018 * amount + jog * 0.012 * amount;
-  const low = ground ? Math.min(0, ground.L, ground.R) : 0;
+  // ground 可以是函数 (side, z) => 相对高度，按每只脚的落点采样
+  const feet = {};
+  for (const [side, off] of [['L', 0], ['R', 0.5]]) {
+    const p = (phase + off) % 1;
+    const z = (p < duty ? reach * (0.5 - p / duty) : reach * (-0.5 + smooth((p - duty) / (1 - duty)))) * amount;
+    feet[side] = !ground ? 0 : typeof ground === 'function' ? ground(side, z) : ground[side];
+  }
+  const low = Math.min(0, feet.L, feet.R);
   const pelvisY = low - drop + Math.cos(phase * Math.PI * 4) * -bob * 0.5 + bob * 0.5;
   const sway = Math.sin(phase * Math.PI * 2) * 0.012 * amount;
   pose.offset = [sway, pelvisY, 0];
@@ -53,7 +60,7 @@ export function gaitPose(phase, stride, amount, jog = 0, ground = null) {
       pitch = 0.45 * (1 - u) - 0.25 * u;
     }
     z *= amount; lift *= amount; pitch *= amount;
-    const dy = HIP + pelvisY - ANKLE - lift - (ground ? ground[side] : 0);
+    const dy = HIP + pelvisY - ANKLE - lift - feet[side];
     const { thigh, knee } = amount > 0.001 ? legIK(z, dy) : { thigh: 0, knee: 0 };
     pose['Thigh' + side] = [thigh, 0, 0];
     pose['Shin' + side] = [knee, 0, 0];
@@ -61,6 +68,20 @@ export function gaitPose(phase, stride, amount, jog = 0, ground = null) {
     const swing = Math.cos(p * Math.PI * 2) * (0.35 + jog * 0.3) * amount;
     pose['UpperArm' + side] = [swing, 0, -0.12 * sg];
     pose['Forearm' + side] = [-(0.15 + jog * 0.7) * amount - 0.08, 0, 0];
+  }
+  return pose;
+}
+
+// 站立时双脚贴合不平地面
+export function standOnSlope(pose, L, R) {
+  if (Math.abs(L) < 0.01 && Math.abs(R) < 0.01) return pose;
+  const low = Math.min(0, L, R);
+  pose.offset = [0, low, 0];
+  for (const [side, h] of [['L', L], ['R', R]]) {
+    const { thigh, knee } = legIK(0, HIP + low - ANKLE - h);
+    pose['Thigh' + side] = [thigh, 0, 0];
+    pose['Shin' + side] = [knee, 0, 0];
+    pose['Foot' + side] = [-(thigh + knee), 0, 0];
   }
   return pose;
 }

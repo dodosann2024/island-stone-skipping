@@ -1,4 +1,5 @@
 node_modules/
 dist/
 verify/
+verify_polish/
 .DS_Store
