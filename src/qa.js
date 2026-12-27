@@ -56,6 +56,37 @@ export function installQA(game) {
     hud.setCharge(null);
   }
   const shots = {
+    v7_walk() {
+      clear();
+      const m = travel(-6.6, 8.7, 1, 0, 45, true);
+      for (let i = 0; i < 80 && Math.abs(boy.phase - 0.02) > 0.02; i++) {
+        game.time += 1 / 120; boy.update(1 / 120, m, island, true); game.prints.update(game.time);
+      }
+      game.dust.clear();
+      const c = boy.rig.bonePos('Chest').add(V(0, 0.06, 0));
+      cam(c.clone().add(rel(-0.95, 0.18, 0.35).sub(boy.position)), c);
+      ocean.update(game.time, game.camera, boy.position);
+      game.render(); hud.setPrompt(null);
+    },
+    v7_wide() {
+      clear();
+      const z = island.pierRect.z1 - 1.6;
+      boy.place(0, island.getTerrainHeight(0, z), z, 0);
+      boy.jump();
+      for (let i = 0; i < 18; i++) boy.update(1 / 60, V(0, 0, 0), island, false);
+      const c = boy.rig.bonePos('Chest').add(V(0, 0.08, 0));
+      cam(c.clone().add(rel(-0.6, 0.1, 0.85).sub(boy.position)), c);
+      ocean.update(game.time, game.camera, boy.position);
+      game.render(); hud.setPrompt(null);
+    },
+    v7_cabin() { shots.v5_head(); },
+    v7_throw() {
+      chargeAt(0.9);
+      const c = boy.rig.bonePos('Chest').add(V(0, 0.08, 0));
+      cam(c.clone().add(rel(-0.85, 0.12, 0.45).sub(boy.position)), c);
+      ocean.update(game.time, game.camera, boy.position);
+      game.render(); hud.setPrompt(null);
+    },
     v5_head() {
       clear('cabin');
       const it = use('bed');

@@ -2,17 +2,10 @@ import * as THREE from 'three';
 import { SCALE } from '../config/scale.js';
 import { loadModel, loadTexture } from '../world/assets.js';
 import { Rig, blendPose, BRIM } from './rig.js';
+import { matteMaterial, cloneMatte, leatherMaterial } from './characterMaterial.js';
 import { gaitPose, gaitStride, aliveIdle, standOnSlope, jumpPose, landPose } from './gait.js';
 
 const JUMP_V = 5.0, GRAVITY = 14;
-
-function tuneMaterial(m) {
-  m.metalness = 0;
-  m.metalnessMap = null;
-  m.roughness = 0.9;
-  if (m.normalScale) m.normalScale.set(0.6, 0.6);
-  return m;
-}
 
 export class CharacterController {
   static async create(scene) {
@@ -36,13 +29,8 @@ export class CharacterController {
     this.shod = new Rig(a.shod);
     this.bare = new Rig(a.bare);
     for (const r of [this.shod, this.bare]) {
-      for (const m of r.meshes) tuneMaterial(m.material);
-      if (r.crown) {
-        // 头发保留独立的发丝法线与柔和光泽
-        const m = r.crown.material;
-        m.metalness = 0; m.metalnessMap = null; m.roughness = 1;
-        if (m.normalScale) m.normalScale.set(0.9, 0.9);
-      }
+      for (const m of r.meshes) m.material = matteMaterial(m.material);
+      if (r.crown) r.crown.material = matteMaterial(r.crown.material, { sheen: 0xb87a50, sheenRoughness: 0.8, normal: 0.7 });
       this.pivot.add(r.model);
     }
     this.rig = this.shod;
@@ -50,7 +38,7 @@ export class CharacterController {
 
     // 独立的闭眼材质
     this.awakeMaterial = this.bare.body.material;
-    this.sleepMaterial = this.awakeMaterial.clone();
+    this.sleepMaterial = cloneMatte(this.awakeMaterial);
     this.sleepMaterial.name = 'sleepMaterial';
     this.sleepMaterial.map = a.sleepMap;
     this.sleepMaterial.normalMap = a.sleepNormal;
@@ -65,7 +53,7 @@ export class CharacterController {
     const sb = new THREE.Box3().setFromObject(this.sandals);
     const len = sb.max.z - sb.min.z;
     this.sandals.scale.setScalar(0.19 / len);
-    this.sandals.traverse((o) => { if (o.isMesh) { tuneMaterial(o.material); o.castShadow = o.receiveShadow = true; } });
+    this.sandals.traverse((o) => { if (o.isMesh) { o.material = leatherMaterial(o.material); o.castShadow = o.receiveShadow = true; } });
     this.sandals.visible = false;
     scene.add(this.sandals);
 
@@ -108,7 +96,7 @@ export class CharacterController {
     geo.computeBoundingBox();
     const bb = geo.boundingBox, c = bb.getCenter(new THREE.Vector3());
     geo.translate(-c.x, -bb.min.y, -c.z);
-    const m = this.shod.body.material.clone();
+    const m = cloneMatte(this.shod.body.material);
     m.side = THREE.DoubleSide;
     const mesh = new THREE.Mesh(geo, m);
     mesh.castShadow = mesh.receiveShadow = true;
