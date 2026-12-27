@@ -2,14 +2,22 @@ import { SCALE } from '../config/scale.js';
 
 const S = SCALE.child.modelScale;
 const THIGH = 0.1204 * S, SHIN = 0.1131 * S, HIP = 0.305 * S, ANKLE = 0.072 * S;
+const TAU = Math.PI * 2;
 
 // 8 相位步态：初始触地、承重反应、支撑中期、支撑末期、预摆、摆动初期、摆动中期、摆动末期
 export const GAIT_PHASES = ['初始触地', '承重反应', '支撑中期', '支撑末期', '预摆', '摆动初期', '摆动中期', '摆动末期'];
 
+const smooth = (t) => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
+const mix = (a, b, t) => a + (b - a) * t;
+
+// 走路与跑步的步幅、支撑占比
+export const gaitDuty = (run) => mix(0.6, 0.36, run);
+export const gaitStride = (run) => mix(0.38, 0.64, run);
+
 function legIK(dz, dy) {
   // dz 向前，dy 向下（髋到踝）
-  const maxR = (THIGH + SHIN) * 0.995;
-  const d = Math.min(Math.max(Math.hypot(dz, dy), 0.05), maxR);
+  const maxR = (THIGH + SHIN) * 0.985;
+  const d = Math.min(Math.max(Math.hypot(dz, dy), 0.07), maxR);
   const base = Math.atan2(dz, dy);
   const a = Math.acos(Math.min(1, Math.max(-1, (THIGH * THIGH + d * d - SHIN * SHIN) / (2 * THIGH * d))));
   const k = Math.acos(Math.min(1, Math.max(-1, (THIGH * THIGH + SHIN * SHIN - d * d) / (2 * THIGH * SHIN))));
@@ -18,56 +26,152 @@ function legIK(dz, dy) {
   return { thigh, knee };
 }
 
-const smooth = (t) => t * t * (3 - 2 * t);
+// 把腿的 IK 结果写进姿态，并抵消骨盆俯仰，保证脚掌落点准确
+function setLeg(pose, side, dz, dy, pitch, spread = 0) {
+  const { thigh, knee } = legIK(dz, dy);
+  const pel = pose.Pelvis ? pose.Pelvis[0] : 0;
+  const sg = side === 'L' ? 1 : -1;
+  pose['Thigh' + side] = [thigh - pel, 0, spread * sg];
+  pose['Shin' + side] = [knee, 0, 0];
+  pose['Foot' + side] = [-(thigh + knee) + pitch, 0, -spread * sg];
+}
 
-// phase: 0..1 一个完整周期；stride: 一个周期前进距离
+// 单脚轨迹：z 前向偏移、lift 抬脚高度、pitch 脚掌俯仰
+function footTrack(p, duty, reach, run) {
+  if (p < duty) {
+    const u = p / duty;
+    const z = reach * (0.5 - u);
+    // 脚跟触地 → 全脚掌 → 蹬离
+    const heel = (1 - smooth(u / 0.18)) * mix(-0.22, -0.08, run);
+    const off = smooth((u - mix(0.62, 0.5, run)) / mix(0.38, 0.5, run));
+    return { z, lift: off * mix(0.018, 0.03, run), pitch: heel + off * mix(0.42, 0.6, run) };
+  }
+  const u = (p - duty) / (1 - duty);
+  // 走路：柔和抬脚前摆
+  const wz = reach * (-0.5 + smooth(u));
+  const wl = Math.sin(Math.PI * Math.pow(u, 0.85)) * 0.055 + 0.018 * (1 - smooth(u / 0.3));
+  const wp = mix(0.42, -0.22, smooth((u - 0.1) / 0.85));
+  // 跑步：后脚跟向上踢起 → 前膝高抬 → 向前伸出落地
+  const rz = reach * (-0.5 + smooth((u - 0.15) / 0.75)) + 0.05 * Math.sin(Math.PI * smooth((u - 0.35) / 0.65));
+  const kick = Math.sin(Math.PI * Math.min(1, u / 0.62)) ;
+  const drive = Math.sin(Math.PI * smooth((u - 0.3) / 0.7));
+  const rl = 0.03 * (1 - smooth(u / 0.25)) + Math.max(kick * 0.105, drive * 0.09);
+  const rp = mix(0.6, -0.08, smooth((u - 0.35) / 0.6)) + kick * 0.25;
+  return { z: mix(wz, rz, run), lift: mix(wl, rl, run), pitch: mix(wp, rp, run) };
+}
+
+// phase: 0..1 一个完整周期；stride: 一个周期前进距离；jog: 0 走路 → 1 跑步
 export function gaitPose(phase, stride, amount, jog = 0, ground = null) {
   const pose = {};
-  const duty = 0.62 - jog * 0.14;
-  const reach = stride * duty; // 支撑期脚相对身体后退的距离
-  const bob = (0.012 + jog * 0.012) * amount;
-  const drop = 0.018 * amount + jog * 0.012 * amount;
-  // ground 可以是函数 (side, z) => 相对高度，按每只脚的落点采样
+  const run = jog;
+  const duty = gaitDuty(run);
+  const reach = stride * duty;
+  const A = amount;
   const feet = {};
+  const tracks = {};
   for (const [side, off] of [['L', 0], ['R', 0.5]]) {
-    const p = (phase + off) % 1;
-    const z = (p < duty ? reach * (0.5 - p / duty) : reach * (-0.5 + smooth((p - duty) / (1 - duty)))) * amount;
+    const t = footTrack((phase + off) % 1, duty, reach, run);
+    tracks[side] = t;
+    const z = t.z * A;
     feet[side] = !ground ? 0 : typeof ground === 'function' ? ground(side, z) : ground[side];
   }
   const low = Math.min(0, feet.L, feet.R);
-  const pelvisY = low - drop + Math.cos(phase * Math.PI * 4) * -bob * 0.5 + bob * 0.5;
-  const sway = Math.sin(phase * Math.PI * 2) * 0.012 * amount;
+  // 走路：支撑中期最高；跑步：腾空期最高、着地时下沉
+  const c2 = Math.cos((phase - duty * 0.5) * TAU * 2);
+  const walkBob = 0.006 * c2;
+  const runBob = -0.022 * c2;
+  const drop = mix(0.02, 0.026, run);
+  const pelvisY = low + (-drop + mix(walkBob, runBob, run)) * A;
+  const sway = Math.cos((phase - duty * 0.5) * TAU) * mix(0.01, 0.006, run) * A;
   pose.offset = [sway, pelvisY, 0];
-  const twist = Math.sin(phase * Math.PI * 2) * 0.12 * amount;
-  pose.Pelvis = [0.03 * amount, -twist * 0.6, Math.sin(phase * Math.PI * 2) * 0.04 * amount];
-  pose.Spine = [(0.04 + jog * 0.08) * amount, twist * 0.5, 0];
-  pose.Chest = [0.02 * amount, twist * 0.7, 0];
-  pose.Head = [-0.04 * amount, -twist * 0.5, 0];
+
+  // 左脚在前时左髋前送，肩部反向扭转
+  const ph = Math.cos(phase * TAU);
+  const twist = ph * mix(0.1, 0.2, run) * A;
+  const lean = mix(0.06, 0.36, run) * A; // 跑步前倾约 17°
+  const roll = Math.cos((phase - duty * 0.5) * TAU) * mix(0.035, 0.03, run) * A;
+  pose.Pelvis = [lean * 0.45, -twist * 0.55, roll];
+  pose.Spine = [lean * 0.35, twist * 0.6, -roll * 0.6];
+  pose.Chest = [lean * 0.2 + c2 * 0.012 * run * A, twist * 0.85, -roll * 0.4];
+  pose.Neck = [-lean * 0.25, -twist * 0.45, 0];
+  pose.Head = [-lean * 0.3 - c2 * 0.02 * run * A, -twist * 0.4, 0];
 
   for (const [side, off, sg] of [['L', 0, 1], ['R', 0.5, -1]]) {
     const p = (phase + off) % 1;
-    let z, lift = 0, pitch = 0;
-    if (p < duty) {
-      const u = p / duty;
-      z = reach * (0.5 - u);
-      // 脚跟触地 → 全脚掌 → 蹬离
-      if (u < 0.15) pitch = -0.25 * (1 - u / 0.15);
-      else if (u > 0.7) { const k = (u - 0.7) / 0.3; pitch = 0.45 * k; lift = 0.02 * k; }
-    } else {
-      const u = (p - duty) / (1 - duty);
-      z = reach * (-0.5 + smooth(u));
-      lift = Math.sin(u * Math.PI) * (0.05 + jog * 0.04) + 0.02 * (1 - u);
-      pitch = 0.45 * (1 - u) - 0.25 * u;
-    }
-    z *= amount; lift *= amount; pitch *= amount;
+    const t = tracks[side];
+    const z = t.z * A, lift = t.lift * A, pitch = t.pitch * A;
     const dy = HIP + pelvisY - ANKLE - lift - feet[side];
-    const { thigh, knee } = amount > 0.001 ? legIK(z, dy) : { thigh: 0, knee: 0 };
-    pose['Thigh' + side] = [thigh, 0, 0];
-    pose['Shin' + side] = [knee, 0, 0];
-    pose['Foot' + side] = [-(thigh + knee) + pitch, 0, 0];
-    const swing = Math.cos(p * Math.PI * 2) * (0.35 + jog * 0.3) * amount;
-    pose['UpperArm' + side] = [swing, 0, -0.12 * sg];
-    pose['Forearm' + side] = [-(0.15 + jog * 0.7) * amount - 0.08, 0, 0];
+    setLeg(pose, side, z, dy, pitch, 0.02 * A);
+    if (run > 0 && p >= duty) {
+      // 跑步摆动期：后脚跟踢起、前膝高抬
+      const u = (p - duty) / (1 - duty);
+      const w = run * A * smooth(u / 0.22) * (1 - smooth((u - 0.72) / 0.28));
+      const th = mix(0.5, -1.2, smooth((u - 0.08) / 0.62));
+      const kn = 0.35 + 1.13 * Math.sin(Math.PI * Math.min(1, u * 1.05 + 0.08));
+      const pel = pose.Pelvis[0];
+      const T = pose['Thigh' + side], K = pose['Shin' + side], F = pose['Foot' + side];
+      const nt = mix(T[0] + pel, th, w), nk = mix(K[0], Math.min(1.48, kn), w);
+      T[0] = nt - pel; K[0] = nk; F[0] = -(nt + nk) + pitch;
+    }
+    // 手臂与同侧腿反向摆动
+    const s = Math.cos(p * TAU - 0.25);
+    const amp = mix(0.4, 0.78, run) * A;
+    const bias = mix(0.02, 0.05, run) * A;
+    pose['UpperArm' + side] = [s * amp + bias - lean * 0.2, 0, (mix(-0.13, -0.02, run) ) * sg];
+    // 走路屈肘约 18°，跑步屈肘约 80°
+    const elbow = mix(0.31 + 0.08 * -s, 1.4 + 0.12 * -s, run);
+    pose['Forearm' + side] = [-mix(0.1, elbow, A), 0, -mix(0.04, 0.18, run) * sg * A];
+    pose['Hand' + side] = [0.05 * A, 0, 0];
+  }
+  return pose;
+}
+
+// 跳跃姿态：t 为起跳后时间，vy 为竖直速度
+export function jumpPose(t, vy, moving = 0) {
+  const pose = {};
+  const stretch = 1 - smooth(t / 0.12);
+  const air = smooth(t / 0.16);
+  const fall = smooth(-vy / 4);
+  const tuck = air * (1 - fall * 0.55);
+  pose.offset = [0, 0.01 * stretch, 0];
+  pose.Pelvis = [mix(-0.06, 0.08, air), 0, 0];
+  pose.Spine = [mix(-0.06, 0.06, air) + moving * 0.05, 0, 0];
+  pose.Chest = [mix(-0.05, 0.02, air), 0, 0];
+  pose.Neck = [-0.05, 0, 0];
+  pose.Head = [mix(-0.12, -0.04, fall), 0, 0];
+  // 双腿错开收起
+  const pel = pose.Pelvis[0];
+  pose.ThighL = [mix(-0.05, -1.15, tuck) - pel, 0, 0.08 * air];
+  pose.ShinL = [mix(0.08, 1.45, tuck), 0, 0];
+  pose.FootL = [mix(0.55, 0.3, tuck), 0, 0];
+  pose.ThighR = [mix(0.1, -0.15, tuck) - pel, 0, -0.08 * air];
+  pose.ShinR = [mix(0.08, 1.25, tuck), 0, 0];
+  pose.FootR = [mix(0.6, 0.45, tuck), 0, 0];
+  // 双臂向外张开保持平衡
+  const up = air * (1 - fall * 0.3);
+  pose.UpperArmL = [mix(-0.9, -0.55, air), 0, mix(0.2, 0.62, up)];
+  pose.UpperArmR = [mix(-0.9, -0.25, air), 0, -mix(0.2, 0.7, up)];
+  pose.ForearmL = [-0.75, 0, 0.35 * up];
+  pose.ForearmR = [-0.6, 0, -0.4 * up];
+  pose.HandL = [0, 0, 0.1];
+  pose.HandR = [0, 0, -0.1];
+  return pose;
+}
+
+// 落地缓冲：屈膝下蹲
+export function landPose(k) {
+  const pose = {};
+  const drop = 0.075 * k;
+  pose.offset = [0, -drop, 0];
+  pose.Pelvis = [0.12 * k, 0, 0];
+  pose.Spine = [0.14 * k, 0, 0];
+  pose.Chest = [0.06 * k, 0, 0];
+  pose.Neck = [-0.1 * k, 0, 0];
+  pose.Head = [-0.1 * k, 0, 0];
+  for (const [side, sg] of [['L', 1], ['R', -1]]) {
+    setLeg(pose, side, 0.01 * k, HIP - drop - ANKLE, 0, 0.05 * k);
+    pose['UpperArm' + side] = [-0.25 * k, 0, mix(-0.12, 0.3, k) * sg];
+    pose['Forearm' + side] = [-mix(0.08, 0.45, k), 0, 0];
   }
   return pose;
 }

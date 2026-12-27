@@ -3,7 +3,7 @@ import './style.css';
 const el = (tag, cls, html = '') => { const e = document.createElement(tag); e.className = cls; e.innerHTML = html; return e; };
 
 export class Hud {
-  constructor({ times, onTime, onMute, onAction, onSkipToggle }) {
+  constructor({ times, onTime, onMute, onAction, onSkipToggle, onThrowStart, onThrowEnd }) {
     this.root = el('div', 'hud');
     this.title = el('div', 'title panel', '<h1>海岛打水漂</h1><p class="best"></p>');
     this.best = this.title.querySelector('.best');
@@ -28,12 +28,22 @@ export class Hud {
     this.skips = el('div', 'skips hidden');
     this.pops = el('div', 'pops');
     this.toastEl = el('div', 'toast panel hidden');
-    this.help = el('div', 'help panel', 'WASD / 方向键 移动 · Shift 小跑<br>拖动 环视 · 滚轮 缩放<br>空格 蓄力投掷 · E 互动');
-    this.root.append(this.title, tools, bottom, this.skips, this.pops, this.toastEl, this.help);
+    this.help = el('div', 'help panel', 'WASD 移动 · Shift 跑步 · 空格 跳跃 · E 互动 · 长按F/投掷 打水漂<br><span class="help-sub">拖动 环视 · 滚轮 缩放 · 水边按住鼠标左键也可蓄力</span>');
+    this.throwBtn = el('button', 'desk-throw hidden', '投掷');
+    let held = null;
+    this.throwBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); held = e.pointerId; this.throwBtn.setPointerCapture(e.pointerId); onThrowStart?.();
+    });
+    const up = (e) => { if (held === null || e.pointerId !== held) return; held = null; onThrowEnd?.(); };
+    this.throwBtn.addEventListener('pointerup', up);
+    this.throwBtn.addEventListener('pointercancel', up);
+    this.throwBtn.addEventListener('lostpointercapture', up);
+    this.root.append(this.title, tools, bottom, this.skips, this.pops, this.toastEl, this.help, this.throwBtn);
     this.fade = el('div', 'fade');
     document.body.append(this.root, this.fade);
   }
   setTime(k) { for (const [n, b] of Object.entries(this.timeBtns)) b.classList.toggle('on', n === k); }
+  setThrow(on, down) { this.throwBtn.classList.toggle('hidden', !on); this.throwBtn.classList.toggle('down', !!down); }
   setBest(n) { this.best.textContent = `最高纪录 ${n} 次`; }
   setPrompt(key, text) {
     const s = text ? `<kbd>${key}</kbd>${text}` : '';

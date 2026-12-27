@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { SCALE } from '../config/scale.js';
 import { loadModel, loadTexture } from '../world/assets.js';
 import { Rig, blendPose, BRIM } from './rig.js';
-import { gaitPose, aliveIdle, standOnSlope } from './gait.js';
+import { gaitPose, gaitStride, aliveIdle, standOnSlope, jumpPose, landPose } from './gait.js';
+
+const JUMP_V = 4.6, GRAVITY = 14;
 
 function tuneMaterial(m) {
   m.metalness = 0;
@@ -72,6 +74,8 @@ export class CharacterController {
     this.override = null; // 投掷等临时姿态
     this.onStep = null;
     this.time = 0;
+    this.stride = gaitStride(0);
+    this.resetJump();
   }
 
   makeHatProp() {
@@ -134,6 +138,7 @@ export class CharacterController {
   place(x, y, z, yaw = this.yaw) {
     this.position.set(x, y, z);
     this.yaw = yaw;
+    this.resetJump();
     this.root.position.copy(this.position);
     this.root.rotation.set(0, yaw, 0);
     this.pivot.position.set(0, 0, 0);
@@ -141,30 +146,39 @@ export class CharacterController {
     this.root.updateMatrixWorld(true);
   }
 
+  // 请求跳跃；落地前 0.1 秒内按下也会被缓存
+  jump() { if (!this.locked) this.jumpBuffer = 0.1; }
+  get airborne() { return this.air; }
+  resetJump() { this.air = false; this.vy = 0; this.airT = 0; this.landT = 1; this.jumpBuffer = 0; this.coyote = 0.1; this.airBlend = 0; this.groundY = this.position.y; }
+
   // 移动：input 为世界空间方向
   update(dt, move, world, run) {
     this.time += dt;
     if (this.locked) return;
     const mag = Math.min(1, move.length());
-    const target = mag > 0.05 ? (run ? 1.9 : 1.0 * Math.max(0.45, mag)) : 0;
-    this.speed += (target - this.speed) * Math.min(1, dt * 8);
-    if (this.speed < 0.02 && !target) this.speed = 0;
+    const target = mag > 0.05 ? (run ? 2.05 : 0.95 * Math.max(0.5, Math.min(1, mag / 0.6))) : 0;
+    if (!this.air) {
+      this.speed += (target - this.speed) * (1 - Math.exp(-dt * (target > this.speed ? 7 : 9)));
+      if (this.speed < 0.02 && !target) this.speed = 0;
+    } else if (target) this.speed += (target - this.speed) * (1 - Math.exp(-dt * 2.5));
     if (target) {
       const want = Math.atan2(move.x, move.z);
       let d = want - this.yaw;
       d = Math.atan2(Math.sin(d), Math.cos(d));
-      this.yaw += d * Math.min(1, dt * 10);
+      this.yaw += d * (1 - Math.exp(-dt * (this.air ? 5 : 11)));
     }
+    const wantRun = run && target ? 1 : 0;
+    if (!this.air) this.jog += (wantRun - this.jog) * (1 - Math.exp(-dt * (wantRun ? 6 : 5)));
+    this.stride = gaitStride(this.jog);
     const step = this.speed * dt;
     if (step > 0) {
-      const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
       const { x, z } = this.position;
       let moved = 0;
-      // 被挡住时沿障碍滑动
+      // 被挡住时沿障碍滑动；空中同样遵守可行走范围
       for (const a of [0, 0.5, -0.5, 1.0, -1.0, 1.35, -1.35]) {
         const s = step * Math.cos(a * 0.6), dx = Math.sin(this.yaw + a), dz = Math.cos(this.yaw + a);
         const nx = x + dx * s, nz = z + dz * s;
-        if (world.canWalk(x, z, nx, nz)) {
+        if (world.canWalk(x, z, nx, nz) && (!this.air || world.getTerrainHeight(nx, nz) < this.position.y + 0.12)) {
           moved = s;
           this.position.x = nx; this.position.z = nz;
           break;
@@ -172,11 +186,11 @@ export class CharacterController {
       }
       this.blocked = moved === 0;
       if (this.blocked) this.speed *= 0.8;
-      this.jog += ((run ? 1 : 0) - this.jog) * Math.min(1, dt * 5);
-      this.stride = 0.42 + this.jog * 0.18;
-      const prev = this.phase;
-      this.phase = (this.phase + moved / this.stride) % 1;
-      if ((prev < 0.5 && this.phase >= 0.5) || this.phase < prev) this.onStep?.(this.phase < prev ? 'L' : 'R');
+      if (!this.air) {
+        const prev = this.phase;
+        this.phase = (this.phase + moved / this.stride) % 1;
+        if ((prev < 0.5 && this.phase >= 0.5) || this.phase < prev) this.onStep?.(this.phase < prev ? 'L' : 'R');
+      }
     }
     let gy = world.getTerrainHeight(this.position.x, this.position.z);
     // 停下时落到脚下真实台阶面，避免悬空或陷进石阶
@@ -184,12 +198,34 @@ export class CharacterController {
       const sy = world.surfaceAt(this.position.x, this.position.z);
       if (Math.abs(sy - gy) < 0.3) gy += (sy - gy) * (1 - THREE.MathUtils.smoothstep(this.speed, 0.1, 0.6));
     }
-    this.position.y += (gy - this.position.y) * Math.min(1, dt * 18);
-    if (Math.abs(gy - this.position.y) > 0.5) this.position.y = gy;
+    this.groundY = gy;
+
+    // 跳跃物理：土狼时间 + 输入缓存
+    if (this.jumpBuffer > 0 && this.coyote > 0 && !this.override) {
+      this.air = true; this.vy = JUMP_V; this.airT = 0; this.jumpBuffer = 0; this.coyote = 0;
+      this.onJump?.();
+    }
+    this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
+    if (this.air) {
+      this.airT += dt;
+      this.coyote = Math.max(0, this.coyote - dt);
+      this.vy -= GRAVITY * dt;
+      this.position.y += this.vy * dt;
+      if (this.vy <= 0 && this.position.y <= gy) {
+        this.position.y = gy;
+        this.air = false; this.vy = 0; this.landT = 0; this.coyote = 0.1;
+        this.onLand?.();
+      }
+    } else {
+      this.coyote = 0.1;
+      this.landT += dt;
+      this.position.y += (gy - this.position.y) * Math.min(1, dt * 18);
+      if (Math.abs(gy - this.position.y) > 0.5) this.position.y = gy;
+    }
     this.root.position.copy(this.position);
     this.root.rotation.set(0, this.yaw, 0);
 
-    this.gaitAmt += ((this.speed > 0.05 ? Math.min(1, this.speed / 0.8) : 0) - this.gaitAmt) * Math.min(1, dt * 10);
+    this.gaitAmt += ((this.speed > 0.05 ? Math.min(1, this.speed / 0.7) : 0) - this.gaitAmt) * (1 - Math.exp(-dt * 8));
     // 左右脚按各自落点贴合坡面与台阶
     const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
     const surf = world.surfaceAt || world.getTerrainHeight;
@@ -199,11 +235,19 @@ export class CharacterController {
       return THREE.MathUtils.clamp(h - this.position.y, -0.1, 0.1);
     };
     // 站定片刻后才开始好奇张望
-    this.idleT = this.speed > 0.05 || this.override ? 0 : (this.idleT || 0) + dt;
+    this.idleT = this.speed > 0.05 || this.override || this.air ? 0 : (this.idleT || 0) + dt;
     this.lookAmt = (this.lookAmt || 0) + ((this.idleT > 1.2 ? 1 : 0) - (this.lookAmt || 0)) * Math.min(1, dt * 3);
-    let pose = standOnSlope(aliveIdle(this.time, this.lookAmt), rel('L', 0), rel('R', 0));
+    let pose = standOnSlope(aliveIdle(this.time, this.lookAmt), this.air ? 0 : rel('L', 0), this.air ? 0 : rel('R', 0));
     if (this.gaitAmt > 0.01) {
-      pose = blendPose(pose, gaitPose(this.phase, this.stride || 0.42, this.gaitAmt, this.jog, rel), Math.min(1, this.gaitAmt * 2));
+      pose = blendPose(pose, gaitPose(this.phase, this.stride, this.gaitAmt, this.jog, this.air ? null : rel), Math.min(1, this.gaitAmt * 2));
+    }
+    if (this.air) this.lastAir = jumpPose(this.airT, this.vy, this.gaitAmt);
+    this.airBlend += ((this.air ? 1 : 0) - this.airBlend) * (1 - Math.exp(-dt * (this.air ? 22 : 16)));
+    if (this.lastAir && this.airBlend > 0.01) pose = blendPose(pose, this.lastAir, this.airBlend);
+    if (!this.air && this.landT < 0.3) {
+      const u = this.landT / 0.3;
+      const k = Math.sin(Math.min(1, u * 3.5) * Math.PI / 2) * (1 - THREE.MathUtils.smoothstep(u, 0.25, 1));
+      pose = blendPose(pose, landPose(k), Math.min(1, k * 1.4) * (1 - this.gaitAmt * 0.45));
     }
     if (this.override) pose = this.override(pose, dt) || pose;
     this.setPose(pose);

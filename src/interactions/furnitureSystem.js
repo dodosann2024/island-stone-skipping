@@ -3,10 +3,11 @@ import { SCALE } from '../config/scale.js';
 import { Heightfield } from '../world/heightfield.js';
 import { blendPose } from '../character/rig.js';
 import { idlePose, gaitPose } from '../character/gait.js';
-import { sitPose, climbPose, crossLegPose, supinePose, loungePose } from './poses.js';
+import { sitPose, seatedLife, climbPose, crossLegPose, supinePose, loungePose } from './poses.js';
 
 const ease = (t) => { t = THREE.MathUtils.clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 const SUPPORT = (b) => b === 'Pelvis' || b.startsWith('Thigh');
+const _t = new THREE.Vector3();
 const TORSO = (b) => b === 'Pelvis' || b === 'Spine' || b === 'Chest';
 
 // 家具局部坐标系
@@ -36,10 +37,10 @@ export class FurnitureSystem {
       this.items.push(item);
       return item;
     };
-    add('bench', '坐上长椅', 'seat', island.bench.holder, 'island', { probe: 0.05 });
+    add('bench', '坐上长椅', 'seat', island.bench.holder, 'island', { probe: 0.04, backrest: true });
     add('log', '坐在原木上烤火', 'seat', island.log.holder, 'island', { probe: 0 });
     add('lounger', '躺上沙滩椅', 'lounge', island.lounger.holder, 'island');
-    add('chair', '坐到书桌前', 'seat', cabin.chair, 'cabin', { probe: 0.05, side: -0.5 });
+    add('chair', '坐到书桌前', 'seat', cabin.chair, 'cabin', { probe: 0.04, side: cabin.chairSide ?? -0.5, backrest: true });
     add('bed', '上床睡觉', 'bed', cabin.bed, 'cabin');
     for (const it of this.items) this.solve(it);
     this.reset();
@@ -80,23 +81,51 @@ export class FurnitureSystem {
         if (Math.abs(h - seatY) < 0.05) back = z;
         else if (back - z > 0.08) break;
       }
-      const s = { pos: new THREE.Vector3(0, seatY, 0), pose: sitPose(), yaw: 0 };
-      this.stage(it, s);
-      const knee = b.rig.bonePos('ShinL').applyMatrix4(it.f.inv);
-      // 膝盖略超出座面前沿，小腿悬在前方
-      s.pos.z += front + 0.03 - knee.z;
-      this.stage(it, s);
-      const sup = this.localPoints(it, SUPPORT).filter((p) => p.z < front - 0.01 && p.z > back);
-      s.pos.y += seatY - this.minY(sup.length ? sup : this.localPoints(it, SUPPORT));
-      this.stage(it, s);
-      // 小腿若碰到座面前沿，再向前挪
-      for (let i = 0; i < 10; i++) {
-        const hit = this.localPoints(it, (n) => n.startsWith('Shin') || n.startsWith('Foot')).some((p) => p.z < front + 0.005 && p.y > seatY - 0.08 && p.y < seatY + 0.01);
-        if (!hit) break;
-        s.pos.z += 0.01;
+      const s = { pos: new THREE.Vector3(0, seatY, 0), pose: sitPose(it.backrest ? -0.12 : 0.02), yaw: 0 };
+      const seatOn = () => {
         this.stage(it, s);
+        const knee = b.rig.bonePos('ShinL').applyMatrix4(it.f.inv);
+        // 膝盖落在座面前沿，小腿自然垂下
+        s.pos.z += front + (it.backrest ? 0.0 : 0.025) - knee.z;
+        this.stage(it, s);
+        const sup = this.localPoints(it, SUPPORT).filter((p) => p.z < front - 0.01 && p.z > back);
+        s.pos.y += seatY - 0.004 - this.minY(sup.length ? sup : this.localPoints(it, SUPPORT));
+        this.stage(it, s);
+        // 小腿若碰到座面前沿，再向前挪
+        for (let i = 0; i < 10; i++) {
+          const hit = this.localPoints(it, (n) => n.startsWith('Shin') || n.startsWith('Foot')).some((p) => p.z < front + 0.005 && p.y > seatY - 0.08 && p.y < seatY + 0.01);
+          if (!hit) break;
+          s.pos.z += 0.01;
+          this.stage(it, s);
+        }
+      };
+      seatOn();
+      if (it.backrest) {
+        // 量出椅背前表面，让后背轻轻靠上
+        const rest = this.backrestProfile(it, seatY);
+        const gap = () => {
+          let g = Infinity;
+          for (const p of this.localPoints(it, (n) => n === 'Spine' || n === 'Chest' || n === 'Pelvis')) {
+            const z = rest(p.y);
+            if (z != null) g = Math.min(g, p.z - z);
+          }
+          return g;
+        };
+        let lean = -0.12;
+        for (let i = 0; i < 8; i++) {
+          const g = gap();
+          if (!isFinite(g) || Math.abs(g - 0.005) < 0.006) break;
+          const next = THREE.MathUtils.clamp(lean - g * 2.2, -0.3, 0.05);
+          if (Math.abs(next - lean) < 1e-4) break;
+          lean = next;
+          s.pose = sitPose(lean);
+          seatOn();
+        }
+        it.backGap = gap();
       }
+      this.restHands(it, s);
       it.seat = s;
+      it.back = back;
       it.seatY = seatY;
       it.front = front;
       it.approach = it.f.toWorld(it.side ? new THREE.Vector3(it.side, 0, 0.05) : new THREE.Vector3(0, 0, front + 0.32));
@@ -108,6 +137,73 @@ export class FurnitureSystem {
     }
   }
 
+  // 椅背前表面：按高度返回最靠前的 z
+  backrestProfile(it, seatY) {
+    const rows = new Map();
+    const v = new THREE.Vector3();
+    it.obj.updateMatrixWorld(true);
+    it.obj.traverse((o) => {
+      if (!o.isMesh) return;
+      const m = new THREE.Matrix4().multiplyMatrices(it.f.inv, o.matrixWorld);
+      const p = o.geometry.attributes.position, idx = o.geometry.index;
+      const n = idx ? idx.count : p.count;
+      const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3();
+      const get = (i, out) => out.fromBufferAttribute(p, idx ? idx.getX(i) : i).applyMatrix4(m);
+      for (let i = 0; i < n; i += 3) {
+        get(i, A); get(i + 1, B); get(i + 2, C);
+        if (Math.max(A.y, B.y, C.y) < seatY + 0.04) continue;
+        if (Math.min(A.x, B.x, C.x) > 0.14 || Math.max(A.x, B.x, C.x) < -0.14) continue;
+        const steps = Math.min(12, Math.max(1, Math.ceil(Math.max(A.distanceTo(B), B.distanceTo(C), C.distanceTo(A)) / 0.02)));
+        for (let u = 0; u <= steps; u++) for (let w = 0; w <= steps - u; w++) {
+          v.copy(A).addScaledVector(_t.copy(B).sub(A), u / steps).addScaledVector(_t.copy(C).sub(A), w / steps);
+          if (Math.abs(v.x) > 0.14 || v.y < seatY + 0.04) continue;
+          const k = Math.round(v.y / 0.02);
+          rows.set(k, Math.max(rows.get(k) ?? -Infinity, v.z));
+        }
+      }
+    });
+    return (y) => {
+      const k = Math.round(y / 0.02);
+      let z = -Infinity;
+      for (let d = -1; d <= 1; d++) if (rows.has(k + d)) z = Math.max(z, rows.get(k + d));
+      return isFinite(z) ? z : null;
+    };
+  }
+
+  // 把手臂摆到大腿上方，手掌自然搭在腿上
+  restHands(it, s) {
+    const rig = this.boy.rig;
+    const inv = new THREE.Matrix4();
+    this.stage(it, s);
+    inv.copy(this.boy.pivot.matrixWorld).invert();
+    const at = (n) => rig.bonePos(n).applyMatrix4(inv);
+    for (const [side, sg] of [['L', 1], ['R', -1]]) {
+      const hip = at('Thigh' + side), knee = at('Shin' + side);
+      const target = hip.clone().lerp(knee, 0.75).add(new THREE.Vector3(0.01 * sg, 0.07, 0.02));
+      let best = null, bc = Infinity;
+      const tryArm = (ux, uz, fx, fz) => {
+        const pose = { ...s.pose, ['UpperArm' + side]: [ux, 0, uz * sg], ['Forearm' + side]: [fx, 0, fz * sg] };
+        rig.applyPose(pose);
+        this.boy.root.updateMatrixWorld(true);
+        const h = at('Hand' + side), e = at('Forearm' + side);
+        // 手肘保持在身体外侧，不向前僵直伸出
+        const c = h.distanceToSquared(target) + Math.max(0, 0.1 - e.x * sg) ** 2 * 4 + Math.max(0, e.z - h.z) ** 2 * 2;
+        if (c < bc) { bc = c; best = [ux, uz, fx, fz]; }
+      };
+      for (let ux = -0.7; ux <= 0.2; ux += 0.15) for (let uz = -0.3; uz <= 0.1; uz += 0.1)
+        for (let fx = -1.2; fx <= -0.35; fx += 0.17) for (const fz of [-0.35, -0.15]) tryArm(ux, uz, fx, fz);
+      for (const st of [0.08, 0.04]) {
+        const c0 = best;
+        for (let i = 0; i < 4; i++) for (const d of [-st, st]) { const q = [...c0]; q[i] += d; tryArm(...q); }
+      }
+      const [ux, uz, fx, fz] = best;
+      s.pose['UpperArm' + side] = [ux, 0, uz * sg];
+      s.pose['Forearm' + side] = [fx, 0, fz * sg];
+      s.pose['Hand' + side] = [0.2, 0, 0];
+    }
+    this.stage(it, s);
+  }
+
   solveLounge(it) {
     const b = this.boy;
     const prof = (z) => {
@@ -116,12 +212,13 @@ export class FurnitureSystem {
       return h;
     };
     // 臀部放在椅面由斜转平的位置
-    const hipZ = 0.02;
+    const k = SCALE.lounger.length / 1.92;
+    const hipZ = 0.02 * k;
     const hipY = prof(hipZ);
-    const back = hipZ - 0.4;
+    const back = hipZ - 0.4 * k;
     const slope = Math.atan2(prof(back) - hipY, hipZ - back);
     const tilt = -(Math.PI / 2 - slope);
-    const fz = hipZ + 0.32;
+    const fz = hipZ + 0.32 * k;
     const legSlope = Math.atan2(hipY - prof(fz), fz - hipZ);
     const s = { pos: new THREE.Vector3(0, hipY, hipZ), tilt, pose: loungePose(slope - legSlope), yaw: 0 };
     this.stage(it, s);
@@ -161,13 +258,16 @@ export class FurnitureSystem {
     b.setBarefoot(true);
     b.setHatWorn(false);
     const edgeX = B.width / 2 - 0.04;
-    // 床沿坐：面向 +X
-    const edge = { pos: new THREE.Vector3(edgeX - 0.1, top, 0.15), yaw: Math.PI / 2, pose: sitPose() };
+    const bs = this.cabin.bedSide || 1;
+    // 床沿坐：面向床外侧
+    const edge = { pos: new THREE.Vector3(bs * (edgeX - 0.1), top, 0.15), yaw: bs * Math.PI / 2, pose: sitPose(0.02) };
     this.stage(it, edge);
     const knee = b.rig.bonePos('ShinL').applyMatrix4(it.f.inv);
-    edge.pos.x += edgeX + 0.05 - knee.x;
+    edge.pos.x += bs * (edgeX + 0.05) - knee.x;
     this.stage(it, edge);
-    edge.pos.y += top - this.minY(this.localPoints(it, SUPPORT).filter((p) => p.x < edgeX - 0.01));
+    edge.pos.y += top - this.minY(this.localPoints(it, SUPPORT).filter((p) => p.x * bs < edgeX - 0.01));
+    this.stage(it, edge);
+    this.restHands(it, edge);
     // 盘坐
     const cross = { pos: new THREE.Vector3(0, top, -0.05), yaw: 0, pose: crossLegPose() };
     this.stage(it, cross);
@@ -255,7 +355,7 @@ export class FurnitureSystem {
         return Math.max(h, raw[Math.round(fz) * NX + Math.round(fx)]);
       },
     };
-    it.approach = it.f.toWorld(new THREE.Vector3(B.width / 2 + 0.3, 0, 0.15));
+    it.approach = it.f.toWorld(new THREE.Vector3(bs * (B.width / 2 + 0.3), 0, 0.15));
     b.setHatWorn(true);
     b.setBarefoot(false);
   }
@@ -278,7 +378,7 @@ export class FurnitureSystem {
     b.hatProp.visible = on;
     if (on) {
       b.sandals.position.copy(c.sandalAnchor);
-      b.sandals.rotation.set(0, Math.PI / 2 + 0.2, 0);
+      b.sandals.rotation.set(0, (c.bedSide || 1) * Math.PI / 2 + 0.2, 0);
       b.hatProp.position.copy(c.hatAnchor);
       b.hatProp.rotation.set(0, 0.4, 0);
     }
@@ -296,7 +396,7 @@ export class FurnitureSystem {
 
   standStage(it) {
     const l = it.approach.clone().applyMatrix4(it.f.inv);
-    const yaw = it.side ? (it.side < 0 ? Math.PI / 2 : -Math.PI / 2) : it.kind === 'seat' ? 0 : it.kind === 'bed' ? Math.PI / 2 : -Math.PI / 2;
+    const yaw = it.side ? (it.side < 0 ? Math.PI / 2 : -Math.PI / 2) : it.kind === 'seat' ? 0 : it.kind === 'bed' ? (this.cabin.bedSide || 1) * Math.PI / 2 : -Math.PI / 2;
     return { pos: l, yaw, tilt: 0, pose: idlePose(0) };
   }
 
@@ -370,7 +470,7 @@ export class FurnitureSystem {
         const world = it.space === 'cabin' ? this.cabin : this.island;
         const wp = it.f.toWorld(pos);
         pos.y = world.getTerrainHeight(wp.x, wp.z) - it.f.pos.y;
-        const pose = blendPose(idlePose(0), gaitPose((u * dist / 0.42) % 1, 0.42, Math.max(0.01, amt)), Math.min(1, amt * 2));
+        const pose = blendPose(idlePose(0), gaitPose((u * dist / 0.34) % 1, 0.34, Math.max(0.01, amt)), Math.min(1, amt * 2));
         this.stage(it, { pos, yaw, tilt: 0, pose });
       } else this.lerpStage(it, w.from, to, ease(u));
       if (a.walk.t >= 1) a.walk = null;
@@ -397,9 +497,10 @@ export class FurnitureSystem {
     } else {
       // 休息时的轻微呼吸
       const s = seq[a.i].s;
-      const br = Math.sin(performance.now() / 900) * 0.015;
+      a.rest = (a.rest || 0) + dt;
+      const br = Math.sin(a.rest * 1.1) * 0.015;
       const ch = s.pose.Chest || [0, 0, 0];
-      const pose = { ...s.pose, Chest: [ch[0] + br, ch[1] || 0, ch[2] || 0, ch[3] || 0] };
+      const pose = it.kind === 'seat' ? seatedLife(s.pose, a.rest) : { ...s.pose, Chest: [ch[0] + br, ch[1] || 0, ch[2] || 0, ch[3] || 0] };
       this.stage(it, { ...s, pose });
     }
   }

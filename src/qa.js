@@ -8,7 +8,7 @@ export function installQA(game) {
 
   function clear(space = 'island') {
     skip.cancel(); skip.fx.clear();
-    game.prints.clear(); boy.speed = 0; boy.gaitAmt = 0;
+    game.prints.clear(); game.dust.clear(); boy.speed = 0; boy.gaitAmt = 0; boy.jog = 0;
     furniture.reset();
     orbit.fixed = null;
     game.camera.fov = game.camera.aspect < 1 ? 68 : 50; game.camera.updateProjectionMatrix();
@@ -22,7 +22,68 @@ export function installQA(game) {
   function settle(n = 2) { for (let i = 0; i < n; i++) game.step(1 / 60); game.render(); }
   function use(id) { const it = furniture.get(id); furniture.enter(it, true); return it; }
 
+  function travel(x, z, dx, dz, n, run) {
+    boy.place(x, island.getTerrainHeight(x, z), z, Math.atan2(dx, dz));
+    const m = V(dx, 0, dz).normalize();
+    for (let i = 0; i < n; i++) {
+      game.time += 1 / 60;
+      boy.update(1 / 60, m, island, run);
+      game.prints.update(game.time);
+      game.dust.update(1 / 60);
+    }
+    ocean.update(game.time, camera(), boy.position);
+    return m;
+  }
+  const camera = () => game.camera;
+
   const shots = {
+    v3_shore() {
+      clear();
+      boy.place(0, island.getTerrainHeight(0, 6), 6, 0);
+      game.time = 3.1;
+      cam(V(-6.2, 2.3, 5.4), V(-9.6, 0, 8.6));
+      settle(1);
+      hud.setPrompt(null);
+    },
+    v3_run() {
+      clear();
+      const m = travel(-6.6, 8.7, 1, 0.0, 45, true);
+      // 停在摆腿最舒展的一帧
+      for (let i = 0; i < 40 && ((boy.phase + 0.5) % 0.5) > 0.04; i++) {
+        game.time += 1 / 120; boy.update(1 / 120, m, island, true); game.dust.update(1 / 120); game.prints.update(game.time);
+      }
+      const p = boy.position.clone();
+      cam(p.clone().add(V(0.45, 0.7, 1.75)), p.clone().add(V(-0.15, 0.52, 0)));
+      ocean.update(game.time, game.camera, p);
+      game.render();
+      hud.setPrompt(null);
+    },
+    v3_jump() {
+      clear();
+      const x = -7.0, z = 8.6;
+      boy.place(x, island.getTerrainHeight(x, z), z, 0.9);
+      boy.jump();
+      for (let i = 0; i < 17; i++) boy.update(1 / 60, V(0, 0, 0), island, false);
+      const p = boy.position.clone();
+      cam(V(p.x + 2.3, boy.groundY + 1.05, p.z + 0.9), V(p.x, boy.groundY + 0.95, p.z));
+      ocean.update(game.time, game.camera, p);
+      game.render();
+      hud.setPrompt(null);
+    },
+    v3_bench() {
+      clear();
+      const it = use('bench');
+      cam(it.f.toWorld(V(0.85, 0.8, 1.55)), it.f.toWorld(V(0, 0.48, 0)));
+      settle();
+      hud.setPrompt(null);
+    },
+    v3_cabin() {
+      clear('cabin');
+      game.camera.fov = 78; game.camera.updateProjectionMatrix();
+      cam(V(1.75, 61.85, -1.75), V(-1.1, 61.75, 1.6));
+      settle();
+      hud.setPrompt(null);
+    },
     dusk_overview() {
       clear();
       game.setTime('dusk');
@@ -64,7 +125,7 @@ export function installQA(game) {
       clear('cabin');
       use('bed');
       game.camera.fov = 64; game.camera.updateProjectionMatrix();
-      cam(V(0.6, 62.0, 1.92), V(0.05, 60.7, -1.2));
+      cam(V(-0.6, 62.0, 1.85), V(0.6, 60.7, -1.2));
       settle();
     },
     cabin_paintings() {
@@ -121,7 +182,7 @@ export function installQA(game) {
       furniture.active.t = 0;
       const feet = it.approach.clone();
       const mid = feet.clone().lerp(cabin.sandalAnchor, 0.5);
-      cam(mid.clone().add(V(0.75, 0.38, 0.55)), mid.clone().add(V(0, 0.06, 0)));
+      cam(mid.clone().add(V(0.75 * cabin.bedSide, 0.38, 0.55)), mid.clone().add(V(0, 0.06, 0)));
       settle();
     },
     bed_sleep_closeup() {
@@ -135,7 +196,7 @@ export function installQA(game) {
       clear('cabin');
       const it = use('bed');
       const c = it.f.toWorld(V(0.3, 0.45, -0.1));
-      cam(it.f.toWorld(V(2.1, 1.9, 1.5)), c);
+      cam(it.f.toWorld(V(2.1 * cabin.bedSide, 1.9, 1.5)), c);
       settle();
     },
     lounger() {
@@ -162,7 +223,7 @@ export function installQA(game) {
     chair() {
       clear('cabin');
       const it = use('chair');
-      cam(it.f.toWorld(V(-1.4, 1.1, -0.3)), it.f.toWorld(V(0, 0.5, 0.1)));
+      cam(it.f.toWorld(V(1.3, 0.95, -0.5)), it.f.toWorld(V(0, 0.4, 0.1)));
       settle();
     },
   };

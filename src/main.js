@@ -11,6 +11,8 @@ import { installQA } from './qa.js';
 import { createAtmosphere } from './world/atmosphere.js';
 import { TouchControls } from './ui/touchControls.js';
 import { createFootprints } from './world/footprints.js';
+import { createDust } from './world/dust.js';
+import { gaitDuty } from './character/gait.js';
 
 const loading = document.createElement('div');
 loading.className = 'loading';
@@ -34,22 +36,25 @@ async function boot() {
   const audio = new SoundEngine();
 
   const [island, boy] = await Promise.all([createIsland(scene), CharacterController.create(scene)]);
-  const ocean = createOcean(scene, renderer, island.terrain);
+  const ocean = createOcean(scene, renderer);
   const cabin = createCabinInterior(scene);
   const atmo = createAtmosphere(island);
   const prints = createFootprints(island);
+  const dust = createDust(island);
 
-  const game = { renderer, scene, camera, orbit, island, ocean, cabin, atmo, prints, boy, audio, space: 'island', time: 0, paused: false };
+  const game = { renderer, scene, camera, orbit, island, ocean, cabin, atmo, prints, dust, boy, audio, space: 'island', time: 0, paused: false };
   const hud = new Hud({
     times: TIME_PRESETS,
     onTime: (k) => game.setTime(k),
     onMute: (m) => audio.setMuted(m),
     onAction: () => game.action(),
     onSkipToggle: () => (game.skip.forced = !game.skip.forced),
+    onThrowStart: () => { audio.init(); game.throwStart(); },
+    onThrowEnd: () => game.skip.release(),
   });
   game.hud = hud;
   game.setTime = (k) => {
-    ocean.setTime(k); atmo.setTime(k); prints.setTime(k); hud.setTime(k);
+    ocean.setTime(k); atmo.setTime(k); prints.setTime(k); dust.setTime(k); hud.setTime(k);
     if (game.space === 'cabin') { ocean.hemi.intensity = 0.9; ocean.hemi.color.set(0xfff0dc); ocean.hemi.groundColor.set(0x8a6a50); }
     if (game.skip) game.skip.fx.tint.set(k === 'dusk' ? 0xffd8b0 : 0xffffff);
   };
@@ -61,11 +66,21 @@ async function boot() {
     audio.step(game.space === 'cabin' || island.onPier(boy.position.x, boy.position.z));
     if (game.space !== 'island' || boy.gaitAmt < 0.3) return;
     // 落脚点：按当前步态相位推算脚掌位置
-    const duty = 0.62 - boy.jog * 0.14;
-    const ahead = (boy.stride || 0.42) * duty * 0.5 * boy.gaitAmt + 0.02;
+    const duty = gaitDuty(boy.jog);
+    const ahead = boy.stride * duty * 0.5 * boy.gaitAmt + 0.02;
     const k = side === 'L' ? 0.08 : -0.08, fx = Math.sin(boy.yaw), fz = Math.cos(boy.yaw);
     foot.set(boy.position.x + fx * ahead + fz * k, 0, boy.position.z + fz * ahead - fx * k);
     prints.add(foot.x, foot.z, boy.yaw, side);
+    if (boy.jog > 0.45) {
+      // 蹬地的后脚扬起细沙
+      const back = -boy.stride * duty * 0.5 - 0.04;
+      dust.puff(boy.position.x + fx * back - fz * k, boy.position.z + fz * back + fx * k, -fx, -fz, 4, boy.jog);
+    }
+  };
+  boy.onLand = () => {
+    const p = boy.position;
+    audio.step(game.space === 'cabin' || island.onPier(p.x, p.z));
+    if (game.space === 'island') dust.burst(p.x, p.z);
   };
 
   game.world = () => (game.space === 'cabin' ? cabin : island);
@@ -85,7 +100,7 @@ async function boot() {
     orbit.occlude = inside ? null : (p, from) => island.occludes(p, from);
     if (inside) { ocean.hemi.color.set(0xfff0dc); ocean.hemi.groundColor.set(0x8a6a50); }
     else { ocean.hemi.color.set(TIME_PRESETS[ocean.time].hemiSky); ocean.hemi.groundColor.set(TIME_PRESETS[ocean.time].hemiGround); }
-    if (inside) { boy.place(cabin.entry.x, cabin.entry.y, cabin.entry.z, Math.PI); orbit.yaw = 0.75; orbit.dist = 2.4; orbit.pitch = 0.45; }
+    if (inside) { boy.place(cabin.entry.x, cabin.entry.y, cabin.entry.z, Math.PI); orbit.yaw = 0.35; orbit.dist = 2.4; orbit.pitch = 0.4; }
     else { const d = island.cabinDoor; boy.place(d.x, d.y, d.z, island.props.wooden_cabin.yaw); orbit.yaw = boy.yaw - Math.PI * 0.45; orbit.dist = 4.2; orbit.pitch = 0.32; }
     orbit.follow(boy.position.clone().add(new THREE.Vector3(0, 0.7, 0)), 0, true);
   };
@@ -105,7 +120,7 @@ async function boot() {
     if (it) return { key: 'E', text: it.label, fn: () => furniture.enter(it) };
     if (game.space === 'island' && Math.hypot(p.x - island.cabinDoor.x, p.z - island.cabinDoor.z) < 1.0) return { key: 'E', text: '进入木屋', fn: () => transition('cabin') };
     if (game.space === 'cabin' && Math.hypot(p.x - cabin.exit.x, p.z - cabin.exit.z) < 0.8) return { key: 'E', text: '走出木屋', fn: () => transition('island') };
-    if (game.space === 'island' && skip.zone()) return { key: '空格', text: '按住蓄力打水漂', fn: () => { if (skip.begin()) setTimeout(() => skip.release(), 900); } };
+    if (game.space === 'island' && skip.zone()) return { key: 'F', text: '按住蓄力打水漂', fn: () => { if (skip.begin()) setTimeout(() => skip.release(), 900); } };
     return null;
   };
   game.action = () => game.context()?.fn();
@@ -114,25 +129,34 @@ async function boot() {
   addEventListener('keydown', (e) => {
     audio.init();
     keys.add(e.code);
-    if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) game.throwStart(); }
+    if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) game.jump(); }
+    if (e.code === 'KeyF' && !e.repeat) game.throwStart();
     if (e.code === 'KeyE' && !e.repeat) { const c = game.context(); if (c?.key === 'E') c.fn(); }
   });
-  addEventListener('keyup', (e) => { keys.delete(e.code); if (e.code === 'Space') skip.release(); });
+  addEventListener('keyup', (e) => { keys.delete(e.code); if (e.code === 'KeyF') skip.release(); });
   addEventListener('blur', () => { keys.clear(); skip.release(); });
-  game.canThrow = () => game.space === 'island' && !furniture.active && !game.busy && !skip.busy && !!skip.zone();
+  game.canThrow = () => game.space === 'island' && !furniture.active && !game.busy && !skip.busy && !boy.airborne && !!skip.zone();
   game.throwStart = () => { if (game.canThrow()) skip.begin(); };
+  game.canJump = () => !furniture.active && !game.busy && !skip.busy && !boy.locked;
+  game.jump = () => { if (game.canJump()) boy.jump(); };
   const touch = game.touch = new TouchControls({
     onWake: () => audio.init(),
     onAction: () => { const c = game.context(); if (c?.key === 'E') c.fn(); },
     onThrowStart: () => { if (game.canThrow()) skip.begin(); else if (game.space === 'island' && !skip.busy && !furniture.active) hud.toast('走到海边或栈桥尽头再打水漂吧'); },
     onThrowEnd: () => skip.release(),
     onThrowAim: (dx, dy) => skip.nudgeAim(-dx * 0.006, -dy * 0.004),
+    onJump: () => game.jump(),
   });
+  // 鼠标左键：打水漂模式下立即蓄力；水边按住不动蓄力，拖动仍可环视
+  let hold = null;
   renderer.domElement.addEventListener('pointerdown', (e) => {
     audio.init();
-    if (e.button === 0 && e.pointerType === 'mouse' && skip.forced && game.canThrow() && skip.begin()) orbit.blockDrag = true;
+    if (e.button !== 0 || e.pointerType !== 'mouse' || !game.canThrow()) return;
+    if (skip.forced) { if (skip.begin()) orbit.blockDrag = true; return; }
+    hold = { x: e.clientX, y: e.clientY, t: setTimeout(() => { hold = null; if (game.canThrow() && skip.begin()) orbit.blockDrag = true; }, 220) };
   });
-  addEventListener('pointerup', () => { if (orbit.blockDrag) { orbit.blockDrag = false; skip.release(); } });
+  addEventListener('pointermove', (e) => { if (hold && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 6) { clearTimeout(hold.t); hold = null; } });
+  addEventListener('pointerup', () => { if (hold) { clearTimeout(hold.t); hold = null; } if (orbit.blockDrag) { orbit.blockDrag = false; skip.release(); } });
   const resize = () => {
     renderer.setSize(innerWidth, innerHeight);
     camera.aspect = innerWidth / innerHeight;
@@ -154,13 +178,15 @@ async function boot() {
       if (move.length() > 1) move.normalize();
     }
     skip.update(dt, skip.state === 'charge' ? -side : 0, skip.state === 'charge' ? fwd : 0);
-    const run = !!k('ShiftLeft', 'ShiftRight') || Math.hypot(touch.x, touch.y) > 0.92;
+    const run = !!k('ShiftLeft', 'ShiftRight') || Math.hypot(touch.x, touch.y) >= 0.65;
     boy.update(dt, move, game.world(), run);
     furniture.update(dt);
     island.update(game.time);
     atmo.update(game.time);
     prints.update(game.time);
+    dust.update(dt);
     const focus = furniture.active ? furniture.focus() : boy.position.clone().add(new THREE.Vector3(0, 0.7, 0));
+    if (!furniture.active && boy.airborne) focus.y = boy.groundY + 0.7 + (boy.position.y - boy.groundY) * 0.45;
     if (skip.busy && !orbit.fixed) {
       // 打水漂时镜头转到身后侧上方，看清出手与水面
       const d = skip.state === 'fly' || skip.state === 'done' ? skip.flyDir : skip.dir();
@@ -186,9 +212,11 @@ async function boot() {
     orbit.follow(focus, dt);
     ocean.update(game.time, camera, boy.position);
     const c = game.context();
-    const shown = touch.active && c?.key === '空格' ? null : c;
+    const shown = touch.active && c?.key === 'F' ? null : c;
     hud.setPrompt(shown?.key, shown?.text);
-    touch.update(c?.key === 'E', skip.state === 'charge' || game.canThrow(), c?.key === 'E' ? c.text : '');
+    const canT = skip.state === 'charge' || game.canThrow();
+    hud.setThrow(canT, skip.state === 'charge');
+    touch.update(c?.key === 'E', canT, c?.key === 'E' ? c.text : '', game.canJump());
     const fd = Math.hypot(boy.position.x - island.campfire.x, boy.position.z - island.campfire.z);
     audio.update(dt, game.space === 'cabin' ? 0.35 : 1, game.space === 'cabin' ? 0 : Math.max(0, 1 - fd / 6));
   };

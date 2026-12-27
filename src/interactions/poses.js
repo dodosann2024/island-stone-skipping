@@ -1,14 +1,32 @@
 import { sym } from '../character/rig.js';
 
-// 坐姿：大腿水平前伸，小腿自然下垂，双手放在腿上
-export function sitPose(lean = 0.06) {
-  const p = { Pelvis: [-0.05, 0, 0], Spine: [lean, 0, 0], Chest: [lean * 0.6, 0, 0], Neck: [-lean * 0.5, 0, 0], Head: [-0.04, 0, 0] };
-  sym(p, 'Thigh', -1.48, 0, 0.06);
-  sym(p, 'Shin', 1.38, 0, 0);
-  sym(p, 'Foot', 0.25, 0, 0);
-  sym(p, 'UpperArm', -0.35, 0, -0.08);
-  sym(p, 'Forearm', -0.75, 0, -0.1);
-  sym(p, 'Hand', 0.2, 0, 0);
+// 坐姿：大腿平贴座面，膝盖约 90° 自然下垂，双手放松搭在腿上
+// lean 为负时上身后仰靠向椅背
+export function sitPose(lean = -0.08) {
+  const pel = lean * 0.5;
+  const p = { Pelvis: [pel, 0, 0], Spine: [lean * 0.35, 0, 0], Chest: [lean * 0.15, 0, 0], Neck: [-lean * 0.45, 0, 0], Head: [-lean * 0.4 + 0.03, 0, 0] };
+  sym(p, 'Thigh', -1.55 - pel, 0, 0.08);
+  sym(p, 'Shin', 1.48, 0, 0);
+  sym(p, 'Foot', 0.18, 0, 0);
+  sym(p, 'UpperArm', -0.12 - lean, 0, -0.1);
+  sym(p, 'Forearm', -0.55, 0, -0.12);
+  sym(p, 'Hand', 0.15, 0, 0);
+  return p;
+}
+
+// 坐着时的呼吸与轻轻晃脚
+export function seatedLife(base, t) {
+  const p = { ...base };
+  const br = Math.sin(t * 1.7);
+  const add = (n, x, y = 0, z = 0) => { const v = base[n] || [0, 0, 0]; p[n] = [v[0] + x, (v[1] || 0) + y, (v[2] || 0) + z, v[3] || 0]; };
+  add('Chest', -br * 0.02);
+  add('Spine', br * 0.008);
+  add('Head', br * 0.01, Math.sin(t * 0.4) * 0.1);
+  const sw = Math.sin(t * 2.1);
+  add('ShinL', -0.12 * Math.max(0, sw) - 0.02);
+  add('ShinR', -0.12 * Math.max(0, -sw) - 0.02);
+  add('FootL', 0.06 * sw);
+  add('FootR', -0.06 * sw);
   return p;
 }
 

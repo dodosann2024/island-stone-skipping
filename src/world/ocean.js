@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { shoreU, SHORE_GLSL } from './shore.js';
 
 export const TIME_PRESETS = {
   morning: {
@@ -28,40 +29,7 @@ float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
 float fbm(vec2 p){ float s=0., a=.5; for(int i=0;i<5;i++){ s+=a*noise(p); p=p*2.03+17.1; a*=.5; } return s; }
 `;
 
-// 由地形高度图生成平滑的离岸深度纹理
-function makeShoreTexture(hf) {
-  const N = 256, R = 24;
-  const land = new Float32Array(N * N);
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const x = -R + (i + 0.5) / N * 2 * R, z = -R + (j + 0.5) / N * 2 * R;
-    land[j * N + i] = hf.at(x, z) > 0.0 ? 1 : 0;
-  }
-  // 两遍距离变换
-  const D = new Float32Array(N * N).fill(1e6);
-  for (let k = 0; k < N * N; k++) if (land[k]) D[k] = 0;
-  const step = 2 * R / N;
-  for (let pass = 0; pass < 2; pass++) {
-    const dir = pass ? -1 : 1;
-    for (let jj = 0; jj < N; jj++) for (let ii = 0; ii < N; ii++) {
-      const i = pass ? N - 1 - ii : ii, j = pass ? N - 1 - jj : jj, k = j * N + i;
-      const nb = (a, b, w) => { if (a >= 0 && b >= 0 && a < N && b < N) D[k] = Math.min(D[k], D[b * N + a] + w); };
-      nb(i - dir, j, step); nb(i, j - dir, step); nb(i - dir, j - dir, step * 1.414); nb(i + dir, j - dir, step * 1.414);
-    }
-  }
-  const data = new Uint8Array(N * N * 4);
-  for (let k = 0; k < N * N; k++) {
-    data[k * 4] = Math.min(255, Math.round(D[k] / 12 * 255));
-    data[k * 4 + 3] = 255;
-  }
-  const tex = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
-  tex.magFilter = tex.minFilter = THREE.LinearFilter;
-  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.needsUpdate = true;
-  return { tex, R };
-}
-
-export function createOcean(scene, renderer, heightfield) {
-  const shore = makeShoreTexture(heightfield);
+export function createOcean(scene, renderer) {
   const U = {
     uTime: { value: 0 },
     uDusk: { value: 0 },
@@ -72,8 +40,7 @@ export function createOcean(scene, renderer, heightfield) {
     uCloud: { value: new THREE.Color() },
     uShallow: { value: new THREE.Color() },
     uDeep: { value: new THREE.Color() },
-    uShore: { value: shore.tex },
-    uShoreR: { value: shore.R },
+    ...shoreU,
   };
 
   const sky = new THREE.Mesh(
@@ -112,55 +79,72 @@ export function createOcean(scene, renderer, heightfield) {
   sky.frustumCulled = false;
   scene.add(sky);
 
-  const geo = new THREE.PlaneGeometry(800, 800, 1, 1);
+const geo = new THREE.PlaneGeometry(800, 800, 1, 1);
   geo.rotateX(-Math.PI / 2);
   const water = new THREE.Mesh(geo, new THREE.ShaderMaterial({
     uniforms: U,
+    transparent: true,
+    depthWrite: false,
     vertexShader: `varying vec3 vW; void main(){ vec4 w = modelMatrix*vec4(position,1.); vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`,
     fragmentShader: `
-      uniform float uTime, uShoreR, uDusk; uniform vec3 uSun, uSunColor, uTop, uHorizon, uShallow, uDeep; uniform sampler2D uShore;
+      uniform float uTime, uDusk; uniform vec3 uSun, uSunColor, uTop, uHorizon, uShallow, uDeep;
       varying vec3 vW;
       ${NOISE}
+      ${SHORE_GLSL}
       vec2 wave(vec2 p, vec2 dir, float f, float sp, float a){
         float ph = dot(p, dir)*f + uTime*sp;
         return dir * cos(ph) * f * a;
       }
+      vec2 ng(vec2 p){ float e=.15; float n=sNoise(p); return vec2(sNoise(p+vec2(e,0.))-n, sNoise(p+vec2(0.,e))-n)/e; }
       void main(){
         vec2 p = vW.xz;
         vec3 V = normalize(cameraPosition - vW);
         float dist = length(cameraPosition.xz - p);
-        float fade = 1. - smoothstep(30., 160., dist);
-        vec2 q = p + vec2(fbm(p*.18 + uTime*.03), fbm(p*.18 - uTime*.03 + 9.)) * 4.;
+        float fade = 1. - smoothstep(25., 140., dist);
+        float near = 1. - smoothstep(6., 30., dist);
+        vec2 sh = shoreAt(p);
+        float sd = sh.x, depth = sh.y;
+        vec2 q = p + vec2(fbm(p*.18 + uTime*.03), fbm(p*.18 - uTime*.03 + 9.)) * 3.;
         vec2 g = wave(q, normalize(vec2(1.,.3)), .8, 1.0, .03)
                + wave(q, normalize(vec2(-.4,1.)), 1.7, 1.5, .014)
                + wave(q, normalize(vec2(.7,-.8)), 3.3, 2.1, .007)
                + wave(q, normalize(vec2(-1.,-.2)), 6.1, 2.8, .003);
-        float e = .08;
-        vec2 r = p*2.2 + uTime*vec2(.25,.18);
-        float n0 = noise(r);
-        g += vec2(noise(r+vec2(e,0))-n0, noise(r+vec2(0,e))-n0) * .9;
+        // 多倍频细小波纹
+        mat2 rot = mat2(.8, .6, -.6, .8);
+        vec2 r1 = p * 1.6 + uTime * vec2(.3, .2);
+        vec2 r2 = rot * p * 3.7 - uTime * vec2(.25, .4);
+        vec2 r3 = rot * rot * p * 8.3 + uTime * vec2(-.5, .35);
+        g += ng(r1) * .045 + ng(r2) * .03 * fade + ng(r3) * .022 * near;
         g *= mix(.25, 1., fade);
+        g *= mix(.35, 1., smoothstep(0., 1.5, sd));
         vec3 N = normalize(vec3(-g.x, 1., -g.y));
 
-        vec2 suv = (p + uShoreR) / (2.*uShoreR);
-        float sd = (suv.x<0.||suv.y<0.||suv.x>1.||suv.y>1.) ? 12. : texture2D(uShore, suv).r * 12.;
-        float depth = smoothstep(0., 9., sd + (fbm(p*.25)-.5)*1.5);
-        vec3 body = mix(uShallow, uDeep, depth);
-        body = mix(body, uDeep*.82, smoothstep(20., 120., length(p)));
+        // 指数深度吸收
+        float dd = max(0., depth + (fbm(p*.3)-.5)*.12 * smoothstep(0., 1., sd));
+        
+        float trans = exp(-dd * 2.2);
+        vec3 shallowC = mix(uShallow, vec3(.2, .78, .68), .35 * (1.-uDusk));
+        vec3 midC = mix(shallowC, uDeep, .55);
+        vec3 body = mix(shallowC, midC, smoothstep(.15, 1.1, dd));
+        body = mix(body, uDeep, smoothstep(.9, 2.8, dd));
+        body = mix(body, uDeep*.78, smoothstep(18., 120., length(p)));
+        body *= .93 + .14*noise(p*.08 + uTime*.02);
+        vec3 L = normalize(uSun);
+        body *= mix(vec3(1.), uSunColor, .18);
         // 浅滩焦散
-        float ca = abs(noise(p*1.6 + uTime*.3) - noise(p*1.9 - uTime*.25));
-        body += (1.-smoothstep(0., .06, ca)) * .10 * (1.-depth) * fade;
-        body *= .92 + .16*noise(p*.08 + uTime*.02);
+        float ca = caustic(p + g * 2., uTime);
+        body += uSunColor * ca * .26 * (1.-smoothstep(.1, 1.2, dd)) * (1. - smoothstep(8., 22., dist)) * (1.-uDusk*.7);
 
         float fres = .02 + .98*pow(1.-max(dot(N,V),0.), 5.);
         vec3 R = reflect(-V, N);
-        vec3 skyc = mix(uHorizon, uTop, smoothstep(0., .4, R.y));
-        vec3 c = mix(body, skyc, clamp(fres*.6, 0., .65));
-        vec3 L = normalize(uSun);
-        float sp = max(dot(R, L), 0.);
-        float sparkle = smoothstep(.55, .8, noise(p*9. + uTime*1.5));
-        float glint = smoothstep(.975, .998, sp) * sparkle;
-        c += vec3(1.,.82,.5) * (glint*1.1 + pow(sp, 80.)*.12);
+        R.y = abs(R.y);
+        vec3 skyc = mix(uHorizon, uTop, pow(smoothstep(0., .5, R.y), .55));
+        float s = max(dot(R, L), 0.);
+        skyc += uSunColor * pow(s, 10.) * .12;
+        vec3 c = mix(body, skyc, clamp(fres*.85, 0., .8));
+        float sparkle = smoothstep(.6, .85, sNoise(p*14. + uTime*1.8) * .6 + sNoise(p*31. - uTime*2.2) * .5);
+        float glint = smoothstep(.965, .997, s) * sparkle;
+        c += mix(vec3(1.,.9,.7), uSunColor, .5) * (glint*1.6 + pow(s, 120.)*.25);
         if (uDusk > 0.) {
           // 黄昏：沿太阳方位拉长的金色波光带
           vec2 toP = normalize(p - cameraPosition.xz);
@@ -170,29 +154,44 @@ export function createOcean(scene, renderer, heightfield) {
           float band = exp(-(1.-az) / (width*.12));
           vec3 Nb = normalize(vec3(-g.x*3., 1., -g.y*3.));
           float rb = max(dot(reflect(-V, Nb), L), 0.);
-          float sh = noise(vec2(p.x*2.5 + uTime*.6, p.y*5. - uTime*.4));
+          float sh1 = noise(vec2(p.x*2.5 + uTime*.6, p.y*5. - uTime*.4));
           float sh2 = noise(vec2(p.x*7. - uTime*.9, p.y*11. + uTime*.7));
-          float glit = smoothstep(.45, .75, sh*.6 + sh2*.5);
+          float glit = smoothstep(.45, .75, sh1*.6 + sh2*.5);
           float path = band * (.3 + 1.1*glit) + pow(rb, 24.)*.5;
           c = mix(c, c*vec3(.95,.72,.7), .7*uDusk);
           c += vec3(1.5, .7, .22) * path * uDusk * smoothstep(2., 12., dist);
           c += vec3(1., .45, .15) * exp(-(1.-az)/.03) * .08 * uDusk;
         }
 
-        // 岸边浪花
-        float fn = fbm(p*1.4 + uTime*.15);
-        float edge = 1. - smoothstep(.0, .45 + fn*.35, sd);
-        float band = sin(sd*5. - uTime*1.4 + fn*3.)*.5+.5;
-        float lines = smoothstep(.78, .95, band) * (1.-smoothstep(.3, 2.2, sd)) * smoothstep(.35,.6,fn);
-        float foam = clamp(edge*.9 + lines*.7, 0., 1.);
-        c = mix(c, mix(vec3(1.,.99,.96), vec3(.95,.68,.5), uDusk), foam*.85);
+        // 透明度：浅处透出沙底，深处不透明
+        float alpha = 1. - trans * .78;
+        alpha = max(alpha, fres * .9 * smoothstep(0., .3, sd));
+        alpha *= smoothstep(-.05, .35, sd);
+
+        // 多层有机泡沫
+        float sw = swashAt(p);
+        float fn = fbm(p*1.2 + uTime*.12);
+        float lc = lace(p + g, uTime);
+        float lc2 = lace(p * .55 + 11., uTime * .7);
+        float shoreBand = 1. - smoothstep(.0, .7 + fn*.6, sd);
+        float edgeFoam = shoreBand * (.45 + .7 * max(lc, lc2*.8)) * (.7 + .3 * sw);
+        // 向岸推进的浪线
+        float roll = fract(sd * .55 + uTime * .16 + fn * .35);
+        float crest = smoothstep(.82, .97, roll) * (1. - smoothstep(.97, 1., roll));
+        float tail = smoothstep(.55, .95, roll) * .5;
+        float rollM = (1. - smoothstep(.6, 3.2, sd)) * smoothstep(.05, .5, sd) * smoothstep(.25, .5, fn);
+        float foam = clamp(edgeFoam + (crest * 1. + tail * 1.4 * lc) * rollM * (.6 + .6 * lc2), 0., 1.);
+        vec3 foamC = mix(vec3(1.,.99,.96), vec3(.95,.68,.5), uDusk);
+        c = mix(c, foamC, foam*.88);
+        alpha = max(alpha, foam * .9 * smoothstep(-.05, .15, sd));
 
         c = mix(c, uHorizon, smoothstep(80., 380., dist));
-        gl_FragColor = vec4(c, 1.);
+        gl_FragColor = vec4(c, clamp(alpha, 0., 1.));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
   }));
+  water.renderOrder = 0;
   water.name = 'ocean';
   scene.add(water);
 
@@ -221,6 +220,10 @@ export function createOcean(scene, renderer, heightfield) {
     U.uCloud.value.set(t.cloud);
     U.uShallow.value.set(t.shallow);
     U.uDeep.value.set(t.deep);
+    shoreU.uShoreSun.value.copy(U.uSun.value);
+    shoreU.uShoreSunC.value.set(t.sunColor);
+    shoreU.uShoreSky.value.set(t.horizon);
+    shoreU.uShoreDusk.value = t.dusk || 0;
     sun.color.set(t.sunColor); sun.intensity = t.sunI;
     hemi.color.set(t.hemiSky); hemi.groundColor.set(t.hemiGround); hemi.intensity = t.hemiI;
     scene.fog.color.set(t.horizon);
@@ -230,6 +233,7 @@ export function createOcean(scene, renderer, heightfield) {
 
   function update(time, camera, focus) {
     U.uTime.value = time;
+    shoreU.uShoreT.value = time;
     sky.position.copy(camera.position);
     sun.target.position.set(focus.x, 0, focus.z);
     sun.position.copy(sun.target.position).addScaledVector(U.uSun.value, 35);

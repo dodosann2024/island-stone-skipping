@@ -3,6 +3,7 @@ import { SCALE } from '../config/scale.js';
 import { loadModel, styleObject } from './assets.js';
 import { Heightfield } from './heightfield.js';
 import { buildNav, onPath } from './navgrid.js';
+import { createBeach } from './sand.js';
 
 const NAMES = ['island_base', 'coconut_palm', 'wooden_cabin', 'wooden_pier', 'lighthouse', 'bench', 'campfire', 'campfire_log', 'lounge_chair'];
 
@@ -46,7 +47,7 @@ function createFire() {
     group.add(f); flames.push(f);
   }
   const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: 0xff9a40, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }));
-  glow.position.y = 0.4; glow.scale.set(1.2, 1.0, 1);
+  glow.position.y = 0.62; glow.scale.set(1.0, 0.8, 1);
   group.add(glow);
   const N = 40, pos = new Float32Array(N * 3), seeds = Array.from({ length: N }, () => Math.random() * 10);
   const eg = new THREE.BufferGeometry(); eg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -63,9 +64,9 @@ function createFire() {
       flameMat.uniforms.uTime.value = t;
       const fl = 1 + Math.sin(t * 11) * 0.1 + Math.sin(t * 7.3) * 0.08 + Math.sin(t * 17.1) * 0.05;
       flames.forEach((f, i) => { f.scale.y = 1 + Math.sin(t * (6 + i) + i * 2) * 0.12; f.position.y = 0.12 + 0.425 * f.scale.y; });
-      light.intensity = (2.5 + this.dusk * 5.5) * fl;
+      light.intensity = (1.6 + this.dusk * 6.4) * fl;
       glow.material.opacity = (0.1 + this.dusk * 0.35) * fl;
-      glow.scale.setScalar(1.1 + this.dusk * 0.8);
+      glow.scale.setScalar(1.1 + this.dusk * 0.8); glow.position.y = 0.25 + glow.scale.y * 0.42;
       embers.material.size = 0.05 + this.dusk * 0.025;
       for (let i = 0; i < N; i++) {
         const s = seeds[i], k = (t * 0.45 + s) % 1;
@@ -112,6 +113,7 @@ export async function createIsland(scene) {
   const base = styleObject(gltfs.island_base.scene);
   group.add(base);
   const terrain = new Heightfield(base, { cell: 0.08 });
+  const beach = createBeach(group, base, terrain);
 
   const colliders = [];
   const props = {};
@@ -175,6 +177,18 @@ export async function createIsland(scene) {
 
   const campfire = prop('campfire', { x: -4.4, z: 7.2, scale: 0.74, sink: 0.02, foot: 0.7 });
   colliders.push({ type: 'circle', x: campfire.x, z: campfire.z, r: 0.7 });
+  // 去掉篝火模型自带的方形底片
+  campfire.inner.traverse((o) => {
+    if (!o.isMesh || !o.geometry.index) return;
+    const p = o.geometry.attributes.position, idx = o.geometry.index.array, keep = [];
+    for (let i = 0; i < idx.length; i += 3) {
+      let x = 0, y = 0, z = 0;
+      for (let k = 0; k < 3; k++) { x += p.getX(idx[i + k]); y += p.getY(idx[i + k]); z += p.getZ(idx[i + k]); }
+      if (y / 3 < 0.03 && Math.hypot(x / 3, z / 3) > 0.62) continue;
+      keep.push(idx[i], idx[i + 1], idx[i + 2]);
+    }
+    o.geometry.setIndex(keep);
+  });
   const fire = createFire();
   fire.group.position.copy(campfire.holder.position);
   group.add(fire.group);
@@ -187,7 +201,6 @@ export async function createIsland(scene) {
 
   const bench = prop('bench', { x: 2.6, z: 7.4, yaw: -0.15, scale: [SCALE.bench.width / 2.0, SCALE.bench.height / 1.206, SCALE.bench.depth / 0.948], sink: 0.005 });
   boxCollider(bench, bench.size.x / 2, bench.size.z / 2);
-
   const L = SCALE.lounger;
   const lounger = prop('lounge_chair', { x: 5.6, z: 7.0, yaw: -0.3, scale: [L.width / 1.052, L.height / 1.276, L.length / 1.65], sink: 0.005 });
   boxCollider(lounger, lounger.size.x / 2, lounger.size.z / 2);
@@ -336,5 +349,5 @@ export async function createIsland(scene) {
     lamp.material.opacity = 0.4 + Math.sin(t * 1.5) * 0.1;
   }
 
-  return { group, terrain, props, palms, isSand, pier, pierRect, deckY, cabinDoor, campfire, log, bench, lounger, occludes, getTerrainHeight, surfaceAt: (x, z) => (onPier(x, z) ? getTerrainHeight(x, z) : terrain.at(x, z)), canWalk, nav, colliders, fire, onPier, seaDirection, update };
+  return { group, terrain, beach, props, palms, isSand, pier, pierRect, deckY, cabinDoor, campfire, log, bench, lounger, occludes, getTerrainHeight, surfaceAt: (x, z) => (onPier(x, z) ? getTerrainHeight(x, z) : terrain.at(x, z)), canWalk, nav, colliders, fire, onPier, seaDirection, update };
 }

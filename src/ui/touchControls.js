@@ -1,10 +1,10 @@
-// 触屏操作：左侧虚拟摇杆，右侧互动 / 投掷
+// 触屏操作：左侧虚拟摇杆，右侧互动 / 跳跃 / 投掷
 export class TouchControls {
-  constructor({ onAction, onThrowStart, onThrowEnd, onThrowAim, onWake }) {
+  constructor({ onAction, onThrowStart, onThrowEnd, onThrowAim, onJump, onWake }) {
     this.x = 0; this.y = 0;
     const root = this.root = document.createElement('div');
     root.className = 'touch-ui';
-    root.innerHTML = '<div class="stick"><div class="knob"></div></div><div class="pad"><button class="tbtn act-btn">互动</button><button class="tbtn throw-btn">投掷</button></div>';
+    root.innerHTML = '<div class="stick"><div class="knob"></div></div><div class="pad"><button class="tbtn act-btn">互动</button><button class="tbtn jump-btn">跳跃</button><button class="tbtn throw-btn">投掷</button></div>';
     document.body.append(root);
     const stick = root.querySelector('.stick'), knob = root.querySelector('.knob');
     let id = null, cx = 0, cy = 0;
@@ -31,6 +31,8 @@ export class TouchControls {
 
     this.act = root.querySelector('.act-btn');
     this.act.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); onWake(); onAction(); });
+    this.jmp = root.querySelector('.jump-btn');
+    this.jmp.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); onWake(); onJump?.(); });
     this.thr = root.querySelector('.throw-btn');
     // 按住蓄力，按住拖动可瞄准，松手投出
     let tid = null, tx = 0, ty = 0, aiming = false;
@@ -71,10 +73,11 @@ export class TouchControls {
     sync();
   }
   get active() { return document.body.classList.contains('touch'); }
-  update(canAct, canThrow, label) {
+  update(canAct, canThrow, label, canJump = true) {
     if (!this.active) return;
     this.act.classList.toggle('off', !canAct);
     this.thr.classList.toggle('off', !canThrow);
+    this.jmp.classList.toggle('off', !canJump);
     const t = label && label.length <= 2 ? label : '互动';
     if (this.act.textContent !== t) this.act.textContent = t;
   }
