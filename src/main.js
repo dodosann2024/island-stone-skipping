@@ -242,6 +242,7 @@ async function boot() {
     furniture.update(dt);
     island.update(game.time);
     atmo.update(game.time);
+    atmo.motes.visible = game.space !== 'cabin';
     prints.update(game.time);
     dust.update(dt);
     const focus = furniture.active ? furniture.focus() : boy.position.clone().add(new THREE.Vector3(0, 0.7, 0));

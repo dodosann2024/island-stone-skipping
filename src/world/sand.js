@@ -1,20 +1,25 @@
 
 import * as THREE from 'three';
 import { shoreU, SHORE_GLSL, buildShore } from './shore.js';
+import { paintU, PAINT_GLSL, PAINT_LIGHT } from './painterly.js';
 
 // 沙滩材质：细沙颗粒、风纹、石英闪光、湿沙反光与冲上沙滩的浪花
 function enhanceSand(m, seabed = false) {
   m.roughnessMap = null;
   m.roughness = 0.95;
+  if (m.normalScale) m.normalScale.set(0.2, 0.2);
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, shoreU);
+    Object.assign(sh.uniforms, shoreU, paintU);
     sh.vertexShader = 'varying vec3 vSandW; varying vec3 vSandN;\n' + sh.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
       vSandW = (modelMatrix * vec4(transformed, 1.)).xyz;
       vSandN = normalize(mat3(modelMatrix) * objectNormal);`);
-    sh.fragmentShader = 'varying vec3 vSandW; varying vec3 vSandN;\n' + SHORE_GLSL + sh.fragmentShader
+    sh.fragmentShader = 'varying vec3 vSandW; varying vec3 vSandN;\n' + SHORE_GLSL + PAINT_GLSL + sh.fragmentShader
       .replace('#include <map_fragment>', `
-        #include <map_fragment>
+        #ifdef USE_MAP
+          vec4 sampledDiffuseColor = texture2D(map, vMapUv, .5);
+          diffuseColor *= sampledDiffuseColor;
+        #endif
         vec2 sp = vSandW.xz;
         float sDist = length(cameraPosition - vSandW);
         float sNear = 1. - smoothstep(4., 22., sDist);
@@ -39,16 +44,16 @@ function enhanceSand(m, seabed = false) {
         float ripple = sin(rp) * .5 + .5;
         ripple = pow(ripple, 1.6);
         float ripM = smoothstep(.25, .6, sNoise(sp * .35 + 3.)) * .8 + .2;
-        vec3 cleanSand = vec3(.66, .45, .24);
+        vec3 cleanSand = vec3(.7, .5, .29);
         vec3 sandC = mix(base, cleanSand * (.85 + .35 * dot(base, vec3(.33))), .6);
         // 岸边用干净的沙色盖掉原贴图里的三角色块
         float cleanK = ${seabed ? '0.' : '(1. - smoothstep(.12, .3, vSandW.y)) * (1. - smoothstep(1.6, 3.2, -sd))'};
         sandC = mix(sandC, cleanSand * .97, cleanK);
         sandC *= .9 + .18 * macro;
-        sandC *= 1. + (grain - .5) * .16 * sNear + (grain2 - .5) * .18 * sNear;
+        sandC *= 1. + (grain - .5) * .07 * sNear + (grain2 - .5) * .1 * sNear;
         // 细沙颗粒与微石子
         float fine = sNoise(sp * 180.) ;
-        sandC *= 1. + (fine - .5) * .12 * sNear;
+        sandC *= 1. + (fine - .5) * .05 * sNear;
         vec2 pc = sp * 22.;
         vec2 pi = floor(pc), pf = fract(pc) - .5;
         float ph = sHash(pi + 17.);
@@ -56,33 +61,45 @@ function enhanceSand(m, seabed = false) {
         float peb = (1. - smoothstep(.08, .16, length(pf - po))) * step(.9, ph) * sNear;
         sandC = mix(sandC, mix(vec3(.32, .28, .24), vec3(.85, .78, .68), fract(ph * 37.)), peb * .55);
         float speck = step(.985, sHash(floor(sp * 140.) + 5.)) * sNear;
-        sandC *= 1. - speck * .25;
-        sandC *= .88 + .2 * ripple * ripM;
+        sandC *= 1. - speck * .1;
+        sandC *= .94 + .1 * ripple * ripM;
         sandM = max(sandM, cleanK * flat_);
-        diffuseColor.rgb = mix(base, sandC, sandM);
+        // 岩石与其余地表：暖调石灰岩，提亮暗部
+        vec3 rockC = paintGrade(base, vec3(.62, .52, .4), .2, .05, 1.0);
+        rockC *= .92 + .16 * (sNoise(sp * 2.2 + vSandW.y * 1.7) * .6 + sNoise(sp * 7. + vSandW.y * 5.) * .4);
+        // 朝上的岩面覆一层柔和苔藓
+        float mossN = sNoise(sp * 1.8 + 5.) * .65 + sNoise(sp * 6.) * .35;
+        float moss = ${seabed ? '0.' : 'smoothstep(.55, .9, normalize(vSandN).y) * smoothstep(.45, .7, mossN) * smoothstep(.4, .8, vSandW.y) * (1. - sandM)'};
+        rockC = mix(rockC, vec3(.2, .3, .08) * (.85 + .3 * mossN), moss * .55);
+        diffuseColor.rgb = mix(rockC, sandC, sandM);
         // 草地微纹理与斑驳光影
         float grassM = ${seabed ? '0.' : 'smoothstep(-.06, .0, base.g - base.r) * smoothstep(.0, .04, base.g - base.b) * smoothstep(.35, .6, vSandW.y) * smoothstep(.5, .8, normalize(vSandN).y)'};
         float gN1 = sNoise(sp * 38.);
         float gN2 = sNoise(sp * 95. + 11.);
         float blades = sNoise(vec2(sp.x * 140., sp.y * 60.)) * .5 + sNoise(vec2(sp.x * 60., sp.y * 140.) + 4.) * .5;
         float dapple = sNoise(sp * 1.4 + 2.) * .6 + sNoise(sp * 4.1) * .4;
-        vec3 gC = base * (.78 + .42 * dapple);
-        gC *= 1. + ((gN1 - .5) * .35 + (gN2 - .5) * .3 + (blades - .5) * .45) * sNear;
+        vec3 gC = paintGrade(base, vec3(.24, .38, .09), .25, .045, 1.05) * (.86 + .28 * dapple);
+        gC *= 1. + ((gN1 - .5) * .16 + (gN2 - .5) * .1 + (blades - .5) * .16) * sNear;
         gC = mix(gC, gC * vec3(1.12, 1.08, .78), smoothstep(.55, .8, dapple) * .5);
         gC = mix(gC, gC * vec3(.8, .95, .85), smoothstep(.45, .2, dapple) * .5);
         diffuseColor.rgb = mix(diffuseColor.rgb, gC, grassM);
+        // 物体根部的草土过渡与柔和接触阴影
+        vec2 gao = groundAt(sp + (vec2(sNoise(sp * 3.), sNoise(sp * 3. + 9.)) - .5) * .18);
+        float soilM = ${seabed ? '0.' : 'gao.g * smoothstep(.3, .7, sNoise(sp * 2.5 + 4.)) * (1. - sandM * .6)'};
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(.3, .24, .13), vec3(.22, .32, .09), sNoise(sp * 5.)), soilM * .45);
+        float contact = ${seabed ? '0.' : 'gao.r'};
 
         // 湿沙带与冲滩浪
         float sw = swashAt(sp);
         float edgeN = (sNoise(sp * 1.1) - .5) * .5 + (sNoise(sp * 4.) - .5) * .12;
-        float inland = -sd + edgeN;
+        float inland = -sd + edgeN * .5 + tongue(sp);
         float lowH = 1. - smoothstep(.1, .26, vSandW.y + (macro - .5) * .04);
         float wet = (1. - smoothstep(.5, 1.9, inland)) * lowH;
         wet = max(wet, (1. - smoothstep(.0, .1, vSandW.y)) * (1. - smoothstep(1., 2.5, inland)));
-        float reach = mix(-.15, .6, sw);
+        float reach = mix(-.1, .65, sw);
         float wash = ${seabed ? '0.' : '(1. - smoothstep(reach - .12, reach + .04, inland)) * (1. - smoothstep(.08, .15, vSandW.y + (macro - .5) * .03)) * step(-.5, vSandW.y)'};
         float wetM = ${seabed ? '.35' : 'wet * max(sandM, .35 * lowH)'};
-        diffuseColor.rgb *= mix(vec3(1.), vec3(.58, .5, .42), wetM * .9);
+        diffuseColor.rgb *= mix(vec3(1.), vec3(.68, .6, .52), wetM * .85);
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(.8, .95, .95), wash * .6);
       `)
       .replace('#include <roughnessmap_fragment>', `
@@ -94,18 +111,18 @@ function enhanceSand(m, seabed = false) {
         #include <normal_fragment_maps>
         {
           float e = .01;
-          float dr = cos(rp) * 13. * .0045 * ripM;
+          float dr = cos(rp) * 13. * .0025 * ripM;
           vec2 gN = wd * dr;
           vec2 gp = sp * 60.;
           float g0 = sNoise(gp);
-          gN += vec2(sNoise(gp + vec2(.5, 0.)) - g0, sNoise(gp + vec2(0., .5)) - g0) * .18 * sNear;
+          gN += vec2(sNoise(gp + vec2(.5, 0.)) - g0, sNoise(gp + vec2(0., .5)) - g0) * .08 * sNear;
           vec3 wn = normalize(sN + vec3(-gN.x, 0., -gN.y) * sandM * (1. - wash * .8) * (1. - wet * .4));
           vec3 vn = normalize((viewMatrix * vec4(wn, 0.)).xyz);
           normal = normalize(mix(normal, vn, max(sandM * .85, edgeS)));
           if (grassM > .01) {
             vec2 gq = sp * 45.;
             float q0 = sNoise(gq);
-            vec2 gd = vec2(sNoise(gq + vec2(.4, 0.)) - q0, sNoise(gq + vec2(0., .4)) - q0) * .9 * sNear;
+            vec2 gd = vec2(sNoise(gq + vec2(.4, 0.)) - q0, sNoise(gq + vec2(0., .4)) - q0) * .35 * sNear;
             vec3 gn = normalize(sN + vec3(-gd.x, 0., -gd.y));
             normal = normalize(mix(normal, normalize((viewMatrix * vec4(gn, 0.)).xyz), grassM * .7));
           }
@@ -128,9 +145,15 @@ function enhanceSand(m, seabed = false) {
           vec3 Rw = reflect(-V, normalize(Nw + vec3((sNoise(sp * 6.) - .5) * .15, 0., (sNoise(sp * 6. + 3.) - .5) * .15)));
           outgoingLight += uShoreSunC * pow(max(dot(Rw, L), 0.), 40.) * wetM * .28;
           // 冲上沙滩的薄水层与泡沫
-          float front = 1. - smoothstep(0., .22, abs(inland - reach + .1));
-          float lc = lace(sp, uShoreT);
-          float foam = wash * (front * (.25 + .6 * lc) + lc * .42 * (1. - smoothstep(0., .8, reach - inland)));
+          float behind = reach - inland;
+          float front = (1. - smoothstep(0., .16, abs(behind - .06))) * (.55 + .45 * sNoise(sp * 3. + uShoreT * .3));
+          float lc = lace(sp + vec2(0., sw * .2), uShoreT);
+          float ph2 = swashPhase(sp);
+          float recede = smoothstep(.3, .45, ph2);
+          float foam = wash * (front * (.5 + .35 * lc) * (1. - recede * .5) + lc * .3 * (1. - smoothstep(0., .6, behind)));
+          // 退潮后留在湿沙上慢慢消散的泡沫
+          float residue = recede * (1. - smoothstep(.4, .95, ph2)) * (1. - smoothstep(.55, .8, inland)) * smoothstep(-.2, .1, inland) * lc * .25 * step(-.5, vSandW.y);
+          foam = max(foam, ${seabed ? '0.' : 'residue * (1. - smoothstep(.08, .15, vSandW.y))'});
           foam *= lowH;
           vec3 foamC = mix(vec3(.95, .97, .96), vec3(.95, .7, .52), uShoreDusk) * (.75 + .35 * lit);
           outgoingLight = mix(outgoingLight, outgoingLight * vec3(.85, 1.05, 1.05) + uShoreSky * .08, wash * .5);
@@ -142,10 +165,12 @@ function enhanceSand(m, seabed = false) {
             outgoingLight += uShoreSunC * c * .4 * (1. - smoothstep(8., 20., sDist)) * under * (1. - smoothstep(.2, 1.6, -vSandW.y)) * (1. - uShoreDusk * .7);
           }
         }
+        ${PAINT_LIGHT}
+        outgoingLight *= mix(vec3(1.), vec3(.55, .5, .5), contact * .75);
         #include <opaque_fragment>
       `);
   };
-  m.customProgramCacheKey = () => 'sand' + seabed;
+  m.customProgramCacheKey = () => 'sand-v8' + seabed;
   m.needsUpdate = true;
 }
 

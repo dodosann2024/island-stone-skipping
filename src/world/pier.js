@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { paintObject } from './painterly.js';
+
+// 栈桥木板统一成被阳光晒暖的雪松色
+export function dressPier(pier) { return paintObject(pier, 'drift'); }
 
 // 从栈桥网格的世界坐标顶点中找出高出桥面的系缆木桩
 export function findPierPosts(pier, deckY) {

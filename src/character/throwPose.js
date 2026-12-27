@@ -61,17 +61,18 @@ function twoBone(a, b, c, root, target, pole, restBend, base = null) {
 }
 
 // 蓄力关键帧：0 → 低 → 中 → 高
+// 手臂在胸腔坐标系中描述：up 为上臂方向（x 向外为正），bend 为前臂弯向，flex 为屈肘角度
 const KEYS = [
   { p: 0.0, knee: 8, coil: 10, lean: 4, dip: 2, spread: 0.02, stride: 0.03,
-    r: [-0.25, 0.42, -0.05], l: [0.22, 0.42, 0.05] },
-  { p: 0.25, knee: 13, coil: 19, lean: 7, dip: 4, spread: 0.03, stride: 0.05,
-    r: [-0.28, 0.44, -0.1], l: [0.21, 0.47, 0.15] },
-  { p: 0.5, knee: 28, coil: 42, lean: 14, dip: 9, spread: 0.05, stride: 0.08,
-    r: [-0.3, 0.46, -0.2], l: [0.14, 0.52, 0.27] },
-  { p: 0.85, knee: 62, coil: 67, lean: 26, dip: 18, spread: 0.08, stride: 0.1,
-    r: [-0.3, 0.47, -0.27], l: [0.1, 0.54, 0.33] },
-  { p: 1.0, knee: 66, coil: 72, lean: 28, dip: 20, spread: 0.085, stride: 0.1,
-    r: [-0.29, 0.47, -0.29], l: [0.09, 0.54, 0.34] },
+    r: [0.55, -0.8, -0.2], rb: [0.1, -0.6, 0.8], rf: 36, l: [0.5, -0.8, 0.3], lb: [-0.3, 0.4, 0.8], lf: 30 },
+  { p: 0.3, knee: 18, coil: 22, lean: 8, dip: 4, spread: 0.035, stride: 0.05,
+    r: [0.68, -0.66, -0.3], rb: [0.1, -0.65, 0.75], rf: 44, l: [0.48, -0.66, 0.58], lb: [-0.4, 0.5, 0.75], lf: 36 },
+  { p: 0.6, knee: 34, coil: 40, lean: 14, dip: 8, spread: 0.05, stride: 0.08,
+    r: [0.78, -0.54, -0.32], rb: [0.1, -0.7, 0.7], rf: 50, l: [0.44, -0.6, 0.68], lb: [-0.4, 0.55, 0.7], lf: 42 },
+  { p: 0.9, knee: 52, coil: 54, lean: 19, dip: 11, spread: 0.07, stride: 0.1,
+    r: [0.85, -0.45, -0.28], rb: [0.1, -0.7, 0.7], rf: 55, l: [0.4, -0.55, 0.75], lb: [-0.4, 0.6, 0.7], lf: 45 },
+  { p: 1.0, knee: 56, coil: 58, lean: 21, dip: 12, spread: 0.075, stride: 0.1,
+    r: [0.86, -0.42, -0.3], rb: [0.1, -0.7, 0.7], rf: 58, l: [0.4, -0.53, 0.76], lb: [-0.4, 0.6, 0.7], lf: 46 },
 ];
 
 function sample(power) {
@@ -85,8 +86,25 @@ function sample(power) {
   return o;
 }
 
-// 静止时上臂已外展约 22°，再摆 50° 即约 72° 的总外展
-const ARM_LIMIT = 50 * D;
+// 胸腔空间内的手臂：上臂最小扭转摆到目标方向，前臂绕肘关节铰链弯折固定角度
+function arm(pose, s, sg, up, bend, flex, toChest) {
+  const r1 = R['Forearm' + s].clone().sub(R['UpperArm' + s]).normalize();
+  const r2 = R['Hand' + s].clone().sub(R['Forearm' + s]).normalize();
+  const d1 = V(up[0] * sg, up[1], up[2]).normalize().applyQuaternion(toChest);
+  const b = V(bend[0] * sg, bend[1], bend[2]).applyQuaternion(toChest);
+  b.addScaledVector(d1, -b.dot(d1)).normalize();
+  const f = flex * D;
+  const d2 = d1.clone().multiplyScalar(Math.cos(f)).addScaledVector(b, Math.sin(f)).normalize();
+  const q1 = new THREE.Quaternion().setFromUnitVectors(r1, d1);
+  // 把前臂自然屈曲方向（朝前）转到弯折方向的一部分，让肘尖朝外
+  const fwd = V(0, 0, 1).applyQuaternion(q1);
+  fwd.addScaledVector(d1, -fwd.dot(d1)).normalize();
+  const twist = Math.atan2(new THREE.Vector3().crossVectors(fwd, b).dot(d1), fwd.dot(b));
+  q1.premultiply(new THREE.Quaternion().setFromAxisAngle(d1, THREE.MathUtils.clamp(twist * 0.6, -0.9, 0.9)));
+  const q2 = new THREE.Quaternion().setFromUnitVectors(r2.clone().applyQuaternion(q1), d2).multiply(q1);
+  pose['UpperArm' + s] = euler(q1);
+  pose['Forearm' + s] = euler(q1.clone().invert().multiply(q2));
+}
 
 // 组装整身姿态
 function build(k) {
@@ -135,40 +153,25 @@ function build(k) {
     pose['Foot' + s] = euler(ik.q2.clone().invert().multiply(fq));
   }
 
-  // 双臂：目标点在角色空间
-  for (const [s, sg, t, pole] of [['R', -1, k.r, k.rp || [-0.7, 0.1, -0.7]], ['L', 1, k.l, k.lp || [0.5, -1, -0.2]]]) {
-    const sh = R['UpperArm' + s].clone().sub(R.Chest).applyQuaternion(qC).add(pC);
-    const target = V(t[0], t[1] - drop * (k.armDrop ?? 0.6), t[2]);
-    const ik = twoBone(R['UpperArm' + s], R['Forearm' + s], R['Hand' + s], sh, target, V(...pole), V(0, 0, -1), qC);
-    // 上臂相对躯干的摆动限制在自然范围内，超出部分交给前臂补足
-    const inv = qC.clone().invert();
-    let up = inv.clone().multiply(ik.q1);
-    const ang = 2 * Math.acos(Math.min(1, Math.abs(up.w)));
-    if (ang > ARM_LIMIT) {
-      up = new THREE.Quaternion().slerp(up, ARM_LIMIT / ang);
-      const q1 = qC.clone().multiply(up);
-      const mid = R['Forearm' + s].clone().sub(R['UpperArm' + s]).applyQuaternion(q1).add(sh);
-      const r2 = R['Hand' + s].clone().sub(R['Forearm' + s]).normalize();
-      const q2 = new THREE.Quaternion().setFromUnitVectors(r2.applyQuaternion(q1), ik.end.clone().sub(mid).normalize()).multiply(q1);
-      ik.q1 = q1; ik.q2 = q2;
-    }
-    pose['UpperArm' + s] = euler(up);
-    pose['Forearm' + s] = euler(ik.q1.clone().invert().multiply(ik.q2));
-  }
+  // 手臂方向部分跟随躯干扭转，部分朝向水面
+  const into = (f) => qC.clone().invert().multiply(new THREE.Quaternion().slerp(qC, f));
+  arm(pose, 'R', -1, k.r, k.rb, k.rf, into(k.rFollow ?? 0.6));
+  arm(pose, 'L', 1, k.l, k.lb, k.lf, into(k.lFollow ?? 0.35));
   pose.HandR = k.handR || [0, 0, 0];
-  pose.HandL = [-0.1, 0, 0];
+  pose.HandL = k.handL || [-0.05, 0, 0];
   return pose;
 }
+
+const lerp3 = (a, b, t) => a.map((v, i) => mix(v, b[i], t));
 
 export function chargePose(power, t = 0) {
   const k = sample(power);
   k.shiftZ = -0.03 * clamp01(power);
-  k.handR = [-0.2 - 0.12 * power, -0.8, 0.1];
+  k.handR = [-0.1 - 0.08 * power, -0.15, 0];
   // 高蓄力时手臂微微绷紧颤动
   const q = smooth((power - 0.65) / 0.3);
   if (q > 0) {
-    const j = Math.sin(t * 38) * 0.004 * q, j2 = Math.sin(t * 29 + 1) * 0.003 * q;
-    k.r = [k.r[0] + j, k.r[1] + j2, k.r[2]];
+    k.rf += Math.sin(t * 38) * 1.2 * q;
     k.coil += Math.sin(t * 31) * 0.6 * q;
   }
   return build(k);
@@ -178,14 +181,13 @@ export function chargePose(power, t = 0) {
 export function whipPose(power) {
   const p = clamp01(power), k = sample(power);
   k.coil = mix(2, -8, p);
-  k.knee = mix(10, 34, p);
-  k.lean = mix(6, 18, p);
-  k.dip = mix(2, 12, p);
+  k.knee = mix(10, 32, p);
+  k.lean = mix(6, 16, p);
+  k.dip = mix(2, 10, p);
   k.shiftZ = mix(0.01, 0.05, p);
-  k.r = [mix(-0.26, -0.3, p), mix(0.44, 0.46, p), mix(0.12, 0.16, p)];
-  k.rp = [-0.3, -1, -0.3];
-  k.l = [0.26, 0.48, mix(0.08, -0.02, p)];
-  k.handR = [0.1, -0.6, 0];
+  k.r = [0.75, -0.5, 0.42]; k.rb = [-0.3, 0.15, 1]; k.rf = mix(35, 30, p); k.rFollow = 1; k.lFollow = 1;
+  k.l = [0.6, -0.75, 0.1]; k.lb = [-0.2, 0.1, 1]; k.lf = 40;
+  k.handR = [0.1, -0.3, 0];
   k.heel = 0.01 * p;
   return build(k);
 }
@@ -194,15 +196,16 @@ export function whipPose(power) {
 export function followPose(power) {
   const p = clamp01(power), k = sample(power);
   const e = smooth((p - 0.1) / 0.8);
-  k.coil = -mix(6, 45, e);
-  k.knee = mix(10, 30, e);
-  k.lean = mix(6, 20, e);
-  k.dip = mix(0, -6, e);
+  k.coil = -mix(6, 40, e);
+  k.knee = mix(10, 28, e);
+  k.lean = mix(6, 18, e);
+  k.dip = mix(0, -5, e);
   k.shiftZ = mix(0.01, 0.07, e);
-  k.r = [mix(-0.14, 0.16, e), mix(0.46, 0.5, e), mix(0.24, 0.3, e)];
-  k.rp = [-0.4, -1, 0.2];
-  k.l = [mix(0.24, 0.24, e), mix(0.42, 0.44, e), mix(0.04, -0.12, e)];
-  k.handR = [mix(0.35, 0.25, e), 0, 0];
+  k.r = lerp3([0.4, -0.75, 0.52], [0.05, -0.55, 0.83], e);
+  k.rb = [-1, 0.15, 0.3]; k.rf = mix(35, 50, e); k.rFollow = 1; k.lFollow = 1;
+  k.l = lerp3([0.5, -0.85, 0.05], [0.6, -0.75, -0.3], e);
+  k.lb = [-0.1, 0, 1]; k.lf = mix(30, 42, e);
+  k.handR = [mix(0.3, 0.22, e), 0, 0];
   k.heel = 0.025 * e;
   return build(k);
 }

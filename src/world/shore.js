@@ -10,12 +10,17 @@ export const shoreU = {
   uShoreDusk: { value: 0 },
   uShoreMap: { value: null },
   uShoreR: { value: 28 },
+  uGroundAO: { value: null },
+  uGroundR: { value: 16 },
 };
 
 export const SHORE_GLSL = /* glsl */`
 uniform float uShoreT, uShoreR, uShoreDusk;
 uniform vec3 uShoreSun, uShoreSunC, uShoreSky;
-uniform sampler2D uShoreMap;
+uniform sampler2D uShoreMap, uGroundAO;
+uniform float uGroundR;
+// 物体接地：R 接触阴影，G 草土过渡
+vec2 groundAt(vec2 p){ vec2 uv = (p + uGroundR) / (2. * uGroundR); return texture2D(uGroundAO, uv).rg; }
 float sHash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float sNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
   return mix(mix(sHash(i), sHash(i+vec2(1,0)), f.x), mix(sHash(i+vec2(0,1)), sHash(i+vec2(1,1)), f.x), f.y); }
@@ -27,16 +32,20 @@ vec2 shoreAt(vec2 p){
   return vec2(s.r * 20. - 6., s.g * 4.);
 }
 // 拍岸浪的进退：0 退潮 → 1 冲上沙滩
+float swashPhase(vec2 p){ return fract(uShoreT * .13 + sNoise(p * .07) * 1.8 + sNoise(p * .3) * .12); }
 float swashAt(vec2 p){
-  float c = fract(uShoreT * .16 + sNoise(p * .08) * 1.6);
-  return c < .35 ? smoothstep(0., .35, c) : 1. - smoothstep(.35, 1., c);
+  float c = swashPhase(p);
+  return c < .32 ? 1. - pow(1. - c / .32, 2.) : 1. - smoothstep(.32, 1., c);
 }
+// 浪舌：沿岸不规则地伸出
+float tongue(vec2 p){ return (sNoise(p * .9 + 3.) - .5) * .55 + (sNoise(p * 2.7) - .5) * .22; }
 // 泡沫蕾丝
 float lace(vec2 p, float t){
   vec2 q = p * 3.2 + vec2(sNoise(p * 1.3 + t * .2), sNoise(p * 1.3 - t * .2 + 4.)) * 1.4;
   float a = abs(sNoise(q + t * .15) - .5);
   float b = abs(sNoise(q * 2.3 - t * .2) - .5);
-  return 1. - smoothstep(.0, .09, min(a, b * 1.3));
+  float c = abs(sNoise(q * 4.1 + 7. - t * .1) - .5);
+  return 1. - smoothstep(.0, .1, min(min(a, b * 1.2), c * 1.8));
 }
 // 焦散
 float caustic(vec2 p, float t){
@@ -83,7 +92,36 @@ function blur(src, N, r, passes) {
   return a;
 }
 
+// 在地表烘焙接触阴影与草土过渡
+export function buildGroundAO(blobs) {
+  const N = 512, R = shoreU.uGroundR.value, st = 2 * R / N;
+  const ao = new Float32Array(N * N), soil = new Float32Array(N * N);
+  for (const b of blobs) {
+    const c = Math.cos(b.yaw || 0), s = Math.sin(b.yaw || 0);
+    const hx = b.hx, hz = b.hz ?? b.hx, soft = b.soft ?? 0.5;
+    const ext = Math.hypot(hx, hz) + soft * 2.2;
+    const i0 = Math.max(0, Math.floor((b.x - ext + R) / st)), i1 = Math.min(N - 1, Math.ceil((b.x + ext + R) / st));
+    const j0 = Math.max(0, Math.floor((b.z - ext + R) / st)), j1 = Math.min(N - 1, Math.ceil((b.z + ext + R) / st));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const dx = -R + (i + 0.5) * st - b.x, dz = -R + (j + 0.5) * st - b.z;
+      const lx = Math.abs(dx * c - dz * s), lz = Math.abs(dx * s + dz * c);
+      const d = b.round ? (Math.hypot(lx / hx, lz / hz) - 1) * Math.min(hx, hz) : Math.hypot(Math.max(lx - hx, 0), Math.max(lz - hz, 0));
+      const k = j * N + i;
+      const a = (1 - THREE.MathUtils.smoothstep(d, -0.05, soft)) * (b.k ?? 1);
+      ao[k] = Math.max(ao[k], a);
+      if (b.soil) soil[k] = Math.max(soil[k], (1 - THREE.MathUtils.smoothstep(d, 0, soft * 2)) * b.soil);
+    }
+  }
+  const data = new Uint8Array(N * N * 4);
+  for (let k = 0; k < N * N; k++) { data[k * 4] = ao[k] * 255; data[k * 4 + 1] = soil[k] * 255; data[k * 4 + 3] = 255; }
+  const tex = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
+  tex.magFilter = tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  shoreU.uGroundAO.value = tex;
+}
+
 export function buildShore(hf) {
+  if (!shoreU.uGroundAO.value) buildGroundAO([]);
   const N = 512, R = shoreU.uShoreR.value, step = 2 * R / N;
   const mask = new Uint8Array(N * N);
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {

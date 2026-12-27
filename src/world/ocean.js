@@ -1,24 +1,25 @@
 import * as THREE from 'three';
 import { shoreU, SHORE_GLSL } from './shore.js';
+import { paintU } from './painterly.js';
 
 export const TIME_PRESETS = {
   morning: {
-    label: '清晨', sun: [-0.62, 0.32, 0.72], sunColor: 0xffd8ae, sunI: 2.3,
-    hemiSky: 0xdde8f8, hemiGround: 0x9a8668, hemiI: 1.2,
-    top: 0x5a94c8, horizon: 0xe8dcd2, cloud: 0xfff0e0,
-    shallow: 0x66cfc2, deep: 0x22609a, exposure: 1.0,
+    label: '清晨', sun: [-0.62, 0.38, 0.72], sunColor: 0xffe0b8, sunI: 2.35,
+    hemiSky: 0xcfe4fa, hemiGround: 0xb39a78, hemiI: 1.4,
+    top: 0x3f8fd2, horizon: 0xeedfcf, cloud: 0xfff4e4, cloudShade: 0xa9b8d8,
+    shallow: 0x62d6c4, mid: 0x26aec0, deep: 0x1f68a8, exposure: 1.0, fill: [0.035, 0.05, 0.07],
   },
   noon: {
-    label: '正午', sun: [-0.35, 0.85, 0.45], sunColor: 0xfff6e6, sunI: 2.5,
-    hemiSky: 0xd4ecff, hemiGround: 0xa89a78, hemiI: 1.3,
-    top: 0x3a86cc, horizon: 0xc4e0ee, cloud: 0xffffff,
-    shallow: 0x4fd6c8, deep: 0x14589a, exposure: 1.0,
+    label: '正午', sun: [-0.35, 0.8, 0.5], sunColor: 0xfff3dc, sunI: 2.4,
+    hemiSky: 0xc8e6ff, hemiGround: 0xb6a27e, hemiI: 1.45,
+    top: 0x3b8fd8, horizon: 0xd6ecf4, cloud: 0xffffff, cloudShade: 0xaec4e4,
+    shallow: 0x6ae4d2, mid: 0x26bccb, deep: 0x1f6cb0, exposure: 1.02, fill: [0.03, 0.05, 0.065],
   },
   dusk: {
-    label: '黄昏', sun: [-0.92, 0.12, -0.36], sunColor: 0xff9a50, sunI: 2.4,
-    hemiSky: 0xe8a890, hemiGround: 0x5a4450, hemiI: 0.85,
-    top: 0x2c3a78, horizon: 0xf08a4a, cloud: 0xffa878,
-    shallow: 0x4f6c84, deep: 0x1e2e58, exposure: 1.0, dusk: 1,
+    label: '黄昏', sun: [-0.92, 0.14, -0.36], sunColor: 0xffa866, sunI: 2.3,
+    hemiSky: 0xe8b4b0, hemiGround: 0x8a6a70, hemiI: 1.25,
+    top: 0x3c4a8a, horizon: 0xf4a070, cloud: 0xffb890, cloudShade: 0x8a6a9a,
+    shallow: 0x6a8c9a, mid: 0x4a6a90, deep: 0x2c3e6e, exposure: 1.05, dusk: 1, fill: [0.05, 0.035, 0.05],
   },
 };
 
@@ -39,6 +40,8 @@ export function createOcean(scene, renderer) {
     uHorizon: { value: new THREE.Color() },
     uCloud: { value: new THREE.Color() },
     uShallow: { value: new THREE.Color() },
+    uMid: { value: new THREE.Color() },
+    uCloudShade: { value: new THREE.Color() },
     uDeep: { value: new THREE.Color() },
     ...shoreU,
   };
@@ -49,26 +52,39 @@ export function createOcean(scene, renderer) {
       uniforms: U, side: THREE.BackSide, depthWrite: false, fog: false,
       vertexShader: `varying vec3 vDir; void main(){ vDir = position; vec4 p = modelViewMatrix*vec4(position,1.); gl_Position = projectionMatrix*p; }`,
       fragmentShader: `
-        uniform float uTime, uDusk; uniform vec3 uSun, uSunColor, uTop, uHorizon, uCloud; varying vec3 vDir;
+        uniform float uTime, uDusk; uniform vec3 uSun, uSunColor, uTop, uHorizon, uCloud, uCloudShade; varying vec3 vDir;
         ${NOISE}
         void main(){
           vec3 d = normalize(vDir);
           float h = clamp(d.y, 0., 1.);
-          vec3 c = mix(uHorizon, uTop, pow(smoothstep(0., .5, h), .55));
+          vec3 c = mix(uHorizon, uTop, pow(smoothstep(0., .38, h), .6));
           float s = max(dot(d, normalize(uSun)), 0.);
           c += uSunColor * (pow(s, 12.)*.12 + pow(s, 90.)*.3) * (1. - uDusk*.7);
           c += vec3(1., .38, .1) * uDusk * (pow(s, 6.)*.16 + pow(s, 60.)*.22 + pow(s, 600.)*.5) * (1. - h*.6);
           c = mix(c, vec3(.55,.32,.5), uDusk * smoothstep(.08,.3,h) * (1.-smoothstep(.3,.6,h)) * .35);
           c = mix(c, mix(vec3(1.,.98,.92), vec3(1.5,.7,.22), uDusk), smoothstep(.9985 + uDusk*.0009, .9993 + uDusk*.0003, s));
           if (d.y > 0.) {
-            vec2 uv = d.xz / (d.y + .18) * 1.1 + vec2(uTime*.012, uTime*.004);
-            float n = fbm(uv);
-            float cl = smoothstep(.48, .7, n) * smoothstep(.0, .08, d.y) * (1. - uDusk*smoothstep(.97, .995, s));
-            float lit = fbm(uv + uSun.xz*.08);
-            vec3 cc = mix(uCloud*.86, uCloud*1.05, smoothstep(.45,.7,lit));
-            cc = mix(cc, mix(vec3(.45,.3,.45), vec3(1.2,.6,.3), smoothstep(.45,.7,lit) + pow(s,6.)), uDusk*.8);
-            c = mix(c, cc, cl*.85);
+            vec2 uv = d.xz / (d.y + .16) * 1.05 + vec2(uTime*.01, uTime*.003);
+            float warp = fbm(uv * .8 + 3.);
+            vec2 cu = uv + (warp - .5) * .5;
+            float n = fbm(cu);
+            float puff = fbm(cu * 3.1 + 5.);
+            float dens = n * .82 + puff * .25;
+            float cl = smoothstep(.55, .63, dens) * smoothstep(.0, .07, d.y) * (1. - uDusk*smoothstep(.97, .995, s));
+            vec2 lo = normalize(uSun.xz + 1e-4) * .07;
+            float lit = fbm(cu + lo) * .82 + noise(cu * 3.1 + 5. + lo) * .25;
+            float shadeK = smoothstep(-.06, .08, lit - dens);
+            float body2 = smoothstep(.52, .75, dens);
+            vec3 cc = mix(uCloud * 1.15, uCloudShade, clamp(shadeK * .8, 0., 1.));
+            cc += uSunColor * pow(s, 8.) * .15 * (1. - body2);
+            cc = mix(cc, mix(vec3(.5,.36,.52), vec3(1.2,.66,.38), 1. - shadeK + pow(s,6.)), uDusk*.75);
+            cc = mix(cc, uHorizon, (1. - smoothstep(.02, .15, d.y)) * .4);
+            c = mix(c, cc, cl*.92);
+            // 高空淡淡的卷云
+            float ci = smoothstep(.55, .85, noise(vec2(uv.x * .6, uv.y * 2.4) + 11.)) * smoothstep(.1, .4, d.y);
+            c = mix(c, uCloud, ci * .18 * (1. - cl));
           }
+          c = mix(c, uHorizon, (1. - smoothstep(0., .06, abs(d.y))) * .6);
           gl_FragColor = vec4(c, 1.);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -79,18 +95,58 @@ export function createOcean(scene, renderer) {
   sky.frustumCulled = false;
   scene.add(sky);
 
-const geo = new THREE.PlaneGeometry(800, 800, 1, 1);
-  geo.rotateX(-Math.PI / 2);
+// 近岛细分、远处稀疏的海面网格，承载真实起伏的涌浪
+  const geo = (() => {
+    const N = 220, R = 420;
+    const g = new THREE.PlaneGeometry(2, 2, N, N);
+    g.rotateX(-Math.PI / 2);
+    const p = g.attributes.position;
+    const map = (u) => { const a = Math.abs(u); return Math.sign(u) * (a * 34 + Math.pow(a, 4) * (R - 34)); };
+    for (let i = 0; i < p.count; i++) p.setXYZ(i, map(p.getX(i)), 0, map(p.getZ(i)));
+    g.computeBoundingSphere();
+    return g;
+  })();
+  const SWELL = /* glsl */`
+  // 多层方向涌浪：x 高度，yz 斜率
+  vec3 swell(vec2 p, float t, float sd){
+    vec3 s = vec3(0.);
+    vec2 d0 = normalize(vec2(.25, -1.)), d1 = normalize(vec2(-.55, -.85)), d2 = normalize(vec2(.8, -.6)), d3 = normalize(vec2(-.9, .3));
+    float w = sNoise(p * .12) * 2.2;
+    float a0 = dot(p, d0) * .55 - t * 1.05 + w;
+    float a1 = dot(p, d1) * .9 - t * 1.35 + w * 1.3;
+    float a2 = dot(p, d2) * 1.5 - t * 1.8 + w * .7;
+    float a3 = dot(p, d3) * 2.4 - t * 2.2;
+    s += vec3(sin(a0) * .05, d0 * cos(a0) * .55 * .05);
+    s += vec3(sin(a1) * .03, d1 * cos(a1) * .9 * .03);
+    s += vec3(sin(a2) * .016, d2 * cos(a2) * 1.5 * .016);
+    s += vec3(sin(a3) * .008, d3 * cos(a3) * 2.4 * .008);
+    // 向岸推进的近岸涌浪
+    float ph = sd * 1.1 + t * .9 + w;
+    s.x += sin(ph) * .02 * (1. - smoothstep(2., 10., sd));
+    return s;
+  }
+  `;
   const water = new THREE.Mesh(geo, new THREE.ShaderMaterial({
     uniforms: U,
     transparent: true,
     depthWrite: false,
-    vertexShader: `varying vec3 vW; void main(){ vec4 w = modelMatrix*vec4(position,1.); vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`,
+    vertexShader: `
+      uniform float uTime; varying vec3 vW;
+      ${SHORE_GLSL}
+      ${SWELL}
+      void main(){
+        vec4 w = modelMatrix*vec4(position,1.);
+        float sd = shoreAt(w.xz).x;
+        float amp = smoothstep(.6, 4., sd) * (1. - smoothstep(30., 70., length(w.xz)));
+        w.y += swell(w.xz, uTime, sd).x * amp * .8;
+        vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w;
+      }`,
     fragmentShader: `
-      uniform float uTime, uDusk; uniform vec3 uSun, uSunColor, uTop, uHorizon, uShallow, uDeep;
+      uniform float uTime, uDusk; uniform vec3 uSun, uSunColor, uTop, uHorizon, uShallow, uMid, uDeep, uCloud;
       varying vec3 vW;
       ${NOISE}
       ${SHORE_GLSL}
+      ${SWELL}
       vec2 wave(vec2 p, vec2 dir, float f, float sp, float a){
         float ph = dot(p, dir)*f + uTime*sp;
         return dir * cos(ph) * f * a;
@@ -105,35 +161,46 @@ const geo = new THREE.PlaneGeometry(800, 800, 1, 1);
         vec2 sh = shoreAt(p);
         float sd = sh.x, depth = sh.y;
         vec2 q = p + vec2(fbm(p*.18 + uTime*.03), fbm(p*.18 - uTime*.03 + 9.)) * 3.;
-        vec2 g = wave(q, normalize(vec2(1.,.3)), .8, 1.0, .03)
+        vec3 sw3 = swell(p, uTime, sd);
+        float crestH = sw3.x / .09;
+        vec2 g = sw3.yz * 2.4
+               + wave(q, normalize(vec2(1.,.3)), .8, 1.0, .03)
                + wave(q, normalize(vec2(-.4,1.)), 1.7, 1.5, .014)
                + wave(q, normalize(vec2(.7,-.8)), 3.3, 2.1, .007)
                + wave(q, normalize(vec2(-1.,-.2)), 6.1, 2.8, .003);
-        // 多倍频细小波纹
         mat2 rot = mat2(.8, .6, -.6, .8);
         vec2 r1 = p * 1.6 + uTime * vec2(.3, .2);
         vec2 r2 = rot * p * 3.7 - uTime * vec2(.25, .4);
         vec2 r3 = rot * rot * p * 8.3 + uTime * vec2(-.5, .35);
-        g += ng(r1) * .045 + ng(r2) * .03 * fade + ng(r3) * .022 * near;
-        g *= mix(.25, 1., fade);
-        g *= mix(.35, 1., smoothstep(0., 1.5, sd));
+        g += ng(r1) * .04 + ng(r2) * .026 * fade + ng(r3) * .018 * near;
+        // 近岸浪脊
+        float fn = fbm(p*1.2 + uTime*.12);
+        float rollPh = sd * .5 + uTime * .13 + fn * .5 + tongue(p) * .4;
+        float roll = fract(rollPh);
+        float rollM = (1. - smoothstep(.8, 3.4, sd)) * smoothstep(.05, .6, sd);
+        float ridge = smoothstep(.55, .92, roll) * (1. - smoothstep(.92, 1., roll));
+        vec2 outward = normalize(p + 1e-3);
+        g += outward * (ridge - .3) * .25 * rollM;
+        g *= mix(.3, 1., fade);
+        g *= mix(.4, 1., smoothstep(0., 1.5, sd));
         vec3 N = normalize(vec3(-g.x, 1., -g.y));
 
-        // 指数深度吸收
         float dd = max(0., depth + (fbm(p*.3)-.5)*.12 * smoothstep(0., 1., sd));
-        
-        float trans = exp(-dd * 2.2);
-        vec3 shallowC = mix(uShallow, vec3(.2, .78, .68), .35 * (1.-uDusk));
-        vec3 midC = mix(shallowC, uDeep, .55);
-        vec3 body = mix(shallowC, midC, smoothstep(.15, 1.1, dd));
-        body = mix(body, uDeep, smoothstep(.9, 2.8, dd));
-        body = mix(body, uDeep*.78, smoothstep(18., 120., length(p)));
-        body *= .93 + .14*noise(p*.08 + uTime*.02);
+        float trans = exp(-dd * 2.0);
+        vec3 shallowC = mix(uShallow * vec3(1.08, 1.02, .9), uShallow, smoothstep(.05, .4, dd));
+        vec3 body = mix(shallowC, uMid, smoothstep(.2, 1.2, dd));
+        body = mix(body, uDeep, smoothstep(1.0, 3.2, dd));
+        body = mix(body, uDeep*.85, smoothstep(18., 120., length(p)));
+        body *= .94 + .12*noise(p*.08 + uTime*.02);
         vec3 L = normalize(uSun);
-        body *= mix(vec3(1.), uSunColor, .18);
-        // 浅滩焦散
+        body *= mix(vec3(1.), uSunColor, .16);
+        // 浪峰透光
+        float back = pow(max(dot(-V, normalize(vec3(L.x, .2, L.z))), 0.), 2.);
+        float sss = smoothstep(.1, .9, crestH) * (.35 + .65 * back) + ridge * rollM * .6;
+        body += mix(uShallow, uMid, .3) * sss * .28 * (1. - uDusk * .6);
+        body *= .9 + .16 * smoothstep(-.8, .8, crestH) * fade;
         float ca = caustic(p + g * 2., uTime);
-        body += uSunColor * ca * .26 * (1.-smoothstep(.1, 1.2, dd)) * (1. - smoothstep(8., 22., dist)) * (1.-uDusk*.7);
+        body += uSunColor * ca * .22 * (1.-smoothstep(.1, 1.2, dd)) * (1. - smoothstep(8., 22., dist)) * (1.-uDusk*.7);
 
         float fres = .02 + .98*pow(1.-max(dot(N,V),0.), 5.);
         vec3 R = reflect(-V, N);
@@ -141,12 +208,18 @@ const geo = new THREE.PlaneGeometry(800, 800, 1, 1);
         vec3 skyc = mix(uHorizon, uTop, pow(smoothstep(0., .5, R.y), .55));
         float s = max(dot(R, L), 0.);
         skyc += uSunColor * pow(s, 10.) * .12;
-        vec3 c = mix(body, skyc, clamp(fres*.85, 0., .8));
-        float sparkle = smoothstep(.6, .85, sNoise(p*14. + uTime*1.8) * .6 + sNoise(p*31. - uTime*2.2) * .5);
-        float glint = smoothstep(.965, .997, s) * sparkle;
-        c += mix(vec3(1.,.9,.7), uSunColor, .5) * (glint*1.6 + pow(s, 120.)*.25);
+        vec3 c = mix(body, skyc, clamp(fres*.65, 0., .6));
+        float sparkle = smoothstep(.62, .86, sNoise(p*14. + uTime*1.8) * .6 + sNoise(p*31. - uTime*2.2) * .5);
+        float glint = smoothstep(.96, .997, s) * sparkle;
+        c += mix(vec3(1.,.92,.75), uSunColor, .5) * (glint*1.4 + pow(s, 120.)*.22);
+        // 散落在浪面上的细碎闪光
+        vec2 cell = floor(p * 5.);
+        float hs = sHash(cell);
+        vec2 fp = fract(p * 5.) - .5 - (vec2(sHash(cell + 3.), sHash(cell + 7.)) - .5) * .6;
+        float tw = pow(max(0., sin(uTime * (1.5 + hs * 2.) + hs * 40.)), 8.) * step(.82, hs);
+        float dotS = 1. - smoothstep(.02, .09, length(fp));
+        c += uSunColor * dotS * tw * .9 * (1. - smoothstep(10., 40., dist)) * smoothstep(.3, 1.5, sd) * (.4 + .6 * smoothstep(.6, .95, s + .3));
         if (uDusk > 0.) {
-          // 黄昏：沿太阳方位拉长的金色波光带
           vec2 toP = normalize(p - cameraPosition.xz);
           vec2 sd2 = normalize(L.xz);
           float az = dot(toP, sd2);
@@ -158,34 +231,33 @@ const geo = new THREE.PlaneGeometry(800, 800, 1, 1);
           float sh2 = noise(vec2(p.x*7. - uTime*.9, p.y*11. + uTime*.7));
           float glit = smoothstep(.45, .75, sh1*.6 + sh2*.5);
           float path = band * (.3 + 1.1*glit) + pow(rb, 24.)*.5;
-          c = mix(c, c*vec3(.95,.72,.7), .7*uDusk);
-          c += vec3(1.5, .7, .22) * path * uDusk * smoothstep(2., 12., dist);
-          c += vec3(1., .45, .15) * exp(-(1.-az)/.03) * .08 * uDusk;
+          c = mix(c, c*vec3(1.,.8,.78), .6*uDusk);
+          c += vec3(1.5, .75, .3) * path * uDusk * smoothstep(2., 12., dist);
+          c += vec3(1., .5, .2) * exp(-(1.-az)/.03) * .08 * uDusk;
         }
 
-        // 透明度：浅处透出沙底，深处不透明
-        float alpha = 1. - trans * .78;
+        float alpha = 1. - trans * .8;
         alpha = max(alpha, fres * .9 * smoothstep(0., .3, sd));
-        alpha *= smoothstep(-.05, .35, sd);
+        float tg = tongue(p);
+        alpha *= smoothstep(-.05, .4, sd + tg * .3);
 
-        // 多层有机泡沫
+        // 有机泡沫：破碎的浪舌与消散的蕾丝
         float sw = swashAt(p);
-        float fn = fbm(p*1.2 + uTime*.12);
         float lc = lace(p + g, uTime);
         float lc2 = lace(p * .55 + 11., uTime * .7);
-        float shoreBand = 1. - smoothstep(.0, .7 + fn*.6, sd);
-        float edgeFoam = shoreBand * (.45 + .7 * max(lc, lc2*.8)) * (.7 + .3 * sw);
-        // 向岸推进的浪线
-        float roll = fract(sd * .55 + uTime * .16 + fn * .35);
-        float crest = smoothstep(.82, .97, roll) * (1. - smoothstep(.97, 1., roll));
-        float tail = smoothstep(.55, .95, roll) * .5;
-        float rollM = (1. - smoothstep(.6, 3.2, sd)) * smoothstep(.05, .5, sd) * smoothstep(.25, .5, fn);
-        float foam = clamp(edgeFoam + (crest * 1. + tail * 1.4 * lc) * rollM * (.6 + .6 * lc2), 0., 1.);
-        vec3 foamC = mix(vec3(1.,.99,.96), vec3(.95,.68,.5), uDusk);
-        c = mix(c, foamC, foam*.88);
+        float breakup = smoothstep(.3, .62, fbm(p * .7 + vec2(uTime * .05, 0.)));
+        float shoreBand = 1. - smoothstep(.0, .55 + fn*.7, sd + tg * .5);
+        float edgeFoam = shoreBand * (.35 + .55 * max(lc, lc2*.7)) * (.65 + .35 * sw) * (.6 + .4 * fn);
+        float crest = smoothstep(.84, .95, roll) * (1. - smoothstep(.95, 1., roll));
+        float tail = smoothstep(.65, .93, roll) * (1. - smoothstep(.93, 1., roll));
+        float foam = clamp(edgeFoam * .9 + (crest * .6 * (.5 + .6 * lc2) + tail * .45 * lc) * rollM * breakup, 0., 1.);
+        // 远处浪尖零星白沫
+        foam = max(foam, smoothstep(.75, 1., crestH) * lc2 * .25 * fade * smoothstep(4., 10., sd) * breakup);
+        vec3 foamC = mix(vec3(1.,.99,.96), vec3(.98,.74,.58), uDusk);
+        c = mix(c, foamC, foam*.85);
         alpha = max(alpha, foam * .9 * smoothstep(-.05, .15, sd));
 
-        c = mix(c, uHorizon, smoothstep(80., 380., dist));
+        c = mix(c, uHorizon, smoothstep(70., 360., dist) * .9);
         gl_FragColor = vec4(c, clamp(alpha, 0., 1.));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -193,6 +265,7 @@ const geo = new THREE.PlaneGeometry(800, 800, 1, 1);
   }));
   water.renderOrder = 0;
   water.name = 'ocean';
+  water.frustumCulled = false;
   scene.add(water);
 
   const sun = new THREE.DirectionalLight(0xffffff, 2.5);
@@ -202,11 +275,15 @@ const geo = new THREE.PlaneGeometry(800, 800, 1, 1);
   sc.left = -16; sc.right = 16; sc.top = 16; sc.bottom = -16; sc.near = 1; sc.far = 80;
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.02;
-  sun.shadow.radius = 3;
+  sun.shadow.radius = 4;
+  sun.shadow.intensity = 0.88;
   scene.add(sun, sun.target);
   const hemi = new THREE.HemisphereLight(0xffffff, 0x888888, 1.2);
   scene.add(hemi);
-  scene.fog = new THREE.Fog(0xffffff, 60, 260);
+  scene.fog = new THREE.Fog(0xffffff, 50, 260);
+  // 柔和的天光补光，让背光面透气
+  const bounce = new THREE.DirectionalLight(0xbfe0ff, 0.35);
+  scene.add(bounce, bounce.target);
 
   let preset = 'noon';
   function setTime(key) {
@@ -219,6 +296,9 @@ const geo = new THREE.PlaneGeometry(800, 800, 1, 1);
     U.uHorizon.value.set(t.horizon);
     U.uCloud.value.set(t.cloud);
     U.uShallow.value.set(t.shallow);
+    U.uMid.value.set(t.mid);
+    U.uCloudShade.value.set(t.cloudShade);
+    paintU.uPaintFill.value.setRGB(...t.fill);
     U.uDeep.value.set(t.deep);
     shoreU.uShoreSun.value.copy(U.uSun.value);
     shoreU.uShoreSunC.value.set(t.sunColor);
@@ -227,6 +307,8 @@ const geo = new THREE.PlaneGeometry(800, 800, 1, 1);
     sun.color.set(t.sunColor); sun.intensity = t.sunI;
     hemi.color.set(t.hemiSky); hemi.groundColor.set(t.hemiGround); hemi.intensity = t.hemiI;
     scene.fog.color.set(t.horizon);
+    bounce.color.set(t.hemiSky); bounce.intensity = t.dusk ? 0.25 : 0.3;
+    bounce.position.set(-t.sun[0] * 20, 12, -t.sun[2] * 20);
     renderer.toneMappingExposure = t.exposure;
   }
   setTime('morning');

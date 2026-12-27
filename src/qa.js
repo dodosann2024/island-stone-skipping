@@ -56,6 +56,38 @@ export function installQA(game) {
     hud.setCharge(null);
   }
   const shots = {
+    v8_throw() { shots.v7_throw(); },
+    v8_noon() { shots.v8_beach(); game.setTime('noon'); game.render(); },
+    v8_dusk() { shots.v8_beach(); game.setTime('dusk'); game.render(); },
+    v8_throw30() { chargeAt(0.3); const c = boy.rig.bonePos('Chest').add(V(0, 0.08, 0)); cam(c.clone().add(rel(-0.85, 0.12, 0.45).sub(boy.position)), c); ocean.update(game.time, game.camera, boy.position); game.render(); hud.setPrompt(null); },
+    v8_throwback() { chargeAt(0.9); const c = boy.rig.bonePos('Chest'); cam(c.clone().add(rel(0.9, 0.5, -1.4).sub(boy.position)), c); ocean.update(game.time, game.camera, boy.position); game.render(); hud.setPrompt(null); },
+    v8_beach() {
+      clear();
+      boy.place(-3.2, island.getTerrainHeight(-3.2, 8.6), 8.6, 0.4);
+      game.time = 4.2;
+      cam(V(-9.8, 2.6, 6.2), V(-1.5, 1.0, 12.0));
+      settle(); hud.setPrompt(null);
+    },
+    v8_chair() {
+      clear();
+      const l = island.lounger;
+      boy.place(0, island.getTerrainHeight(0, 6), 6, 0);
+      game.time = 5.0;
+      const y = island.terrain.at(l.x, l.z);
+      const cp = V(l.x - 2.8, 0, l.z - 0.9); cp.y = island.terrain.at(cp.x, cp.z) + 1.45;
+      cam(cp, V(l.x + 2.0, y + 0.45, l.z + 1.7));
+      settle(); hud.setPrompt(null);
+    },
+    v8_cabin() {
+      clear();
+      const s = island.cabinLocal(-1.2, 0, 4.6);
+      boy.place(s.x, island.getTerrainHeight(s.x, s.z), s.z, cabin.yaw + 0.4);
+      game.time = 6.0;
+      const cp = island.cabinLocal(-4.0, 0, 7.8);
+      cp.y = Math.max(island.terrain.at(cp.x, cp.z), 0) + 2.0;
+      cam(cp, island.cabinLocal(0.3, 1.5, 0.8));
+      settle(); hud.setPrompt(null);
+    },
     v7_walk() {
       clear();
       const m = travel(-6.6, 8.7, 1, 0, 45, true);

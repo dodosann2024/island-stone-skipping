@@ -58,7 +58,7 @@ export function createAtmosphere(island) {
 
   // 海鸥
   const gulls = [];
-  const orbits = [[2, 4, 9, 11.5, 0.16], [-3, 0, 12, 13, -0.12], [4, 10, 7, 9.5, 0.2], [-6, 6, 10, 12, 0.14], [0, -4, 14, 15, -0.1]];
+  const orbits = [[2, 4, 9, 11.5, 0.12], [-3, 0, 12, 13, -0.1], [4, 14, 8, 8.5, 0.14], [-6, 12, 10, 10, 0.11], [-2, -8, 6, 11, -0.12], [10, 20, 9, 7.5, -0.1]];
   orbits.forEach(([cx, cz, r, y, sp], i) => {
     const b = makeGull();
     group.add(b.g);
@@ -122,8 +122,49 @@ export function createAtmosphere(island) {
   fireflies.renderOrder = 6;
   group.add(fireflies);
 
+  // 海风里缓缓飘浮的花粉与绒絮
+  const MN = 160;
+  const mPos = new Float32Array(MN * 3), mSeed = new Float32Array(MN);
+  for (let i = 0; i < MN; i++) {
+    const x = (rnd() * 2 - 1) * 13, z = -10 + rnd() * 24;
+    const gy = Math.max(0, island.terrain.at(x, z));
+    mPos.set([x, gy + 0.3 + rnd() * 2.6, z], i * 3);
+    mSeed[i] = rnd();
+  }
+  const mGeo = new THREE.BufferGeometry();
+  mGeo.setAttribute('position', new THREE.BufferAttribute(mPos, 3));
+  mGeo.setAttribute('aSeed', new THREE.BufferAttribute(mSeed, 1));
+  const moteMat = new THREE.ShaderMaterial({
+    uniforms: { uT: { value: 0 }, uC: { value: new THREE.Color(1, 0.95, 0.8) }, uA: { value: 0.7 }, uPx: { value: Math.min(devicePixelRatio, 2) } },
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `uniform float uT, uPx; attribute float aSeed; varying float vA;
+      void main(){
+        vec3 p = position;
+        float t = uT * (.25 + aSeed * .2) + aSeed * 50.;
+        float life = fract(t * .08);
+        p.x += (life - .5) * 4.;
+        p.z += (life - .5) * 2.5;
+        p.y += sin(t * 1.3) * .25 + sin(t * .7 + aSeed * 9.) * .2;
+        p.x += sin(t * 1.1 + aSeed * 3.) * .3;
+        vec4 mv = modelViewMatrix * vec4(p, 1.);
+        float d = -mv.z;
+        vA = sin(life * 3.14159) * smoothstep(.6, 2., d) * (1. - smoothstep(14., 26., d)) * (.55 + .45 * sin(t * 2. + aSeed * 20.));
+        gl_PointSize = clamp((8. + aSeed * 8.) * uPx * 3. / max(d, .5), 1., 10. * uPx);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `uniform vec3 uC; uniform float uA; varying float vA;
+      void main(){ float r = length(gl_PointCoord - .5) * 2.; float a = (1. - smoothstep(0., 1., r)) * vA * uA;
+        gl_FragColor = vec4(uC, a); }`,
+  });
+  const motes = new THREE.Points(mGeo, moteMat);
+  motes.frustumCulled = false;
+  motes.renderOrder = 6;
+  group.add(motes);
+
   let dusk = 0;
   function setTime(key) {
+    moteMat.uniforms.uC.value.set(key === 'dusk' ? 0xffc890 : key === 'noon' ? 0xfffbe8 : 0xfff0c8);
+    moteMat.uniforms.uA.value = key === 'dusk' ? 0.25 : 0.4;
     dusk = key === 'dusk' ? 1 : 0;
     fireflies.visible = dusk > 0;
     bm.uniforms.uA.value = dusk * 0.85;
@@ -135,6 +176,7 @@ export function createAtmosphere(island) {
   setTime('morning');
 
   function update(t) {
+    moteMat.uniforms.uT.value = t;
     for (const b of gulls) {
       const a = b.ph + t * b.sp;
       const x = b.cx + Math.cos(a) * b.r, z = b.cz + Math.sin(a) * b.r;
@@ -163,5 +205,5 @@ export function createAtmosphere(island) {
     beacon.rotation.y = t * 0.45;
     core.material.opacity = dusk * (0.75 + Math.sin(t * 2) * 0.1);
   }
-  return { group, beacon, gulls, fireflies, setTime, update };
+  return { group, beacon, gulls, fireflies, motes, setTime, update };
 }

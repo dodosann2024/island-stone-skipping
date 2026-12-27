@@ -6,6 +6,9 @@ import { K, PORCH, CABIN_DOOR_X } from './cabinLayout.js';
 import { createLighthouseGallery } from './lighthouseGallery.js';
 import { buildNav, onPath } from './navgrid.js';
 import { createBeach } from './sand.js';
+import { buildGroundAO } from './shore.js';
+import { paintObject, paintShader, paintMaterial } from './painterly.js';
+import { dressPier } from './pier.js';
 import { findPierPosts, plankHeight, pierSideColliders } from './pier.js';
 
 const NAMES = ['island_base', 'coconut_palm', 'wooden_cabin_open', 'wooden_pier', 'lighthouse', 'bench', 'campfire', 'campfire_log', 'lounge_chair'];
@@ -91,17 +94,23 @@ function addPalmSway(palm, uniform) {
   palm.traverse((o) => {
     if (!o.isMesh) return;
     o.material = o.material.clone();
+    o.material.userData = {};
+    paintMaterial(o.material, 'palm');
+    o.material.customProgramCacheKey = () => 'palm-v8';
     o.material.onBeforeCompile = (sh) => {
+      paintShader(sh, 'palm');
       sh.uniforms.uWind = uniform;
       sh.vertexShader = 'uniform float uWind;\n' + sh.vertexShader.replace('#include <begin_vertex>', `
         #include <begin_vertex>
         float hgt = clamp(position.y / 6.8, 0., 1.);
         float ph = modelMatrix[3].x * .7 + modelMatrix[3].z * .3;
-        float sway = hgt*hgt*.12;
-        transformed.x += sin(uWind*1.1 + ph) * sway;
+        float sway = hgt*hgt*.16;
+        float gust = sin(uWind*1.1 + ph) * .7 + sin(uWind*2.3 + ph*1.7) * .3;
+        transformed.x += gust * sway;
         transformed.z += cos(uWind*.9 + ph) * sway * .7;
-        float leaf = smoothstep(4.2, 6.5, position.y);
-        transformed.y += sin(uWind*2.6 + position.x*2. + position.z*1.7) * .025 * leaf;
+        float leaf = smoothstep(3.8, 6.2, position.y) * smoothstep(.3, 1.8, length(position.xz - vec2(.45, .39)));
+        transformed.y += sin(uWind*2.6 + position.x*2. + position.z*1.7 + ph) * .07 * leaf;
+        transformed.x += sin(uWind*2.1 + position.z*2.4 + ph) * .05 * leaf;
       `);
     };
   });
@@ -124,6 +133,7 @@ export async function createIsland(scene) {
   // 生成一个缩放后、原点在底部中心的道具
   function prop(name, { x, z, yaw = 0, scale = 1, sink = 0.01, foot = 0.8 }) {
     const inner = styleObject(gltfs[name].scene);
+    paintObject(inner, { wooden_cabin_open: 'wood', lighthouse: 'stone', bench: 'wood', campfire: 'stone', campfire_log: 'drift', lounge_chair: 'chair' }[name] || 'soft');
     const holder = new THREE.Group();
     holder.name = name;
     if (typeof scale === 'number') inner.scale.setScalar(scale); else inner.scale.set(...scale);
@@ -151,7 +161,7 @@ export async function createIsland(scene) {
   const boxCollider = (p, hx, hz, ox = 0, oz = 0, extra = {}) => colliders.push({ type: 'box', x: p.x, z: p.z, yaw: p.yaw, hx, hz, ox, oz, ...extra });
 
   // 木栈桥
-  const pierInner = styleObject(gltfs.wooden_pier.scene);
+  const pierInner = dressPier(styleObject(gltfs.wooden_pier.scene));
   const pier = new THREE.Group();
   pier.add(pierInner);
   const deckLocal = 1.35;
@@ -183,14 +193,16 @@ export async function createIsland(scene) {
   cabin.holder.position.y = terrain.at(foot.x, foot.z) - 0.1;
   cabin.holder.updateMatrixWorld(true);
   const sc = document.createElement('canvas'); sc.width = 512; sc.height = 256;
-  const sg = sc.getContext('2d'); sg.fillStyle = '#5c574e'; sg.fillRect(0, 0, 512, 256);
+  const sg = sc.getContext('2d'); sg.fillStyle = '#9c8a72'; sg.fillRect(0, 0, 512, 256);
   for (let r = 0; r < 4; r++) for (let x = -(r % 2) * 40; x < 512; x += 80) {
-    const v = 120 + ((x * 7 + r * 31) % 30);
-    sg.fillStyle = `rgb(${v},${v - 6},${v - 16})`; sg.beginPath(); sg.roundRect(x + 4, r * 64 + 4, 72, 56, 18); sg.fill();
+    const v = 190 + ((x * 7 + r * 31) % 24);
+    sg.fillStyle = `rgb(${v},${v - 22},${v - 50})`; sg.beginPath(); sg.roundRect(x + 4, r * 64 + 4, 72, 56, 18); sg.fill();
   }
   const st = new THREE.CanvasTexture(sc); st.colorSpace = THREE.SRGBColorSpace; st.wrapS = st.wrapT = THREE.RepeatWrapping; st.repeat.set(3, 1);
   const plinth = new THREE.Mesh(new THREE.BoxGeometry(3.5 * K, 1.4, 3.62 * K), new THREE.MeshStandardMaterial({ map: st, roughness: 1 }));
-  plinth.position.set(-0.03 * K, -0.6, -0.66 * K);
+  plinth.position.set(-0.03 * K, -0.66, -0.66 * K);
+  plinth.scale.set(0.97, 1, 0.97);
+  paintMaterial(plinth.material, 'stone');
   plinth.receiveShadow = true;
   cabin.holder.add(plinth);
   const porchPlinth = new THREE.Mesh(new THREE.BoxGeometry(2.6 * K, 1.2, 0.95 * K), plinth.material);
@@ -287,6 +299,33 @@ export async function createIsland(scene) {
   lamp.position.set(lighthouse.x, lighthouse.holder.position.y + 6.7, lighthouse.z);
   lamp.scale.set(2.4, 2.4, 1);
   group.add(lamp);
+
+  // 物体与地面的接触阴影和草土过渡
+  {
+    const blobs = [];
+    const box = (p, hx, hz, o = {}) => blobs.push({ x: p.x, z: p.z, yaw: p.yaw, hx, hz, ...o });
+    const cl = (lx, lz, hx, hz, o) => { const w = cabinLocal(lx, 0, lz); blobs.push({ x: w.x, z: w.z, yaw: cabin.yaw, hx, hz, ...o }); };
+    cl(-0.03 * K, -0.66 * K, 1.8 * K, 1.85 * K, { soft: 0.8, soil: 1 });
+    cl(-0.18 * K, 1.6 * K, 1.4 * K, 0.5 * K, { soft: 0.6, soil: 0.8 });
+    cl(0.16 * K, 2.4 * K, 0.5 * K, 0.3 * K, { soft: 0.35, k: 0.7 });
+    box(lighthouse, 1.6, 1.6, { round: true, soft: 0.8, soil: 1 });
+    box(campfire, 0.6, 0.6, { round: true, soft: 0.45, k: 0.8 });
+    box(log, log.size.x / 2, log.size.z / 2, { soft: 0.35 });
+    box(bench, bench.size.x / 2, bench.size.z / 2, { soft: 0.3, k: 0.7 });
+    box(lounger, lounger.size.x / 2, lounger.size.z / 2, { soft: 0.35, k: 0.65 });
+    for (const [x, z, s] of palms) blobs.push({ x, z, hx: 0.3 * s, round: true, soft: 0.7, soil: 1 });
+    for (const q of pierPosts) blobs.push({ x: q.x, z: q.z, hx: q.radius, round: true, soft: 0.35 });
+    blobs.push({ x: 0, z: pierZ, hx: 1.0, hz: 3.6, soft: 0.5, k: 0.8 });
+    // 礁石脚下
+    for (let z = -11; z < 11; z += 0.5) for (let x = -11; x < 11; x += 0.5) {
+      const h = terrain.at(x, z);
+      if (h < 0.1) continue;
+      let hi = 0;
+      for (const [dx, dz] of [[0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4]]) hi = Math.max(hi, terrain.at(x + dx, z + dz) - h);
+      if (hi > 0.25 && terrain.normalY(x, z, 0.12) > 0.8) blobs.push({ x, z, hx: 0.15, round: true, soft: 0.4, k: 0.45, soil: 0.5 });
+    }
+    buildGroundAO(blobs);
+  }
 
   function onPier(x, z) { return x > pierRect.x0 && x < pierRect.x1 && z > pierRect.z0 && z < pierRect.z1; }
 
@@ -555,5 +594,5 @@ export async function createIsland(scene) {
     nav.climber = false;
   }
   const surfaceAt = (x, z) => (onPier(x, z) || layerAt(x, z) ? getTerrainHeight(x, z) : terrain.at(x, z));
-  return { group, base, terrain, beach, props, palms, isSand, pier, pierRect, pierPosts, deckY, cabinDoor, cabinLocal, campfire, log, bench, lounger, occludes, getTerrainHeight, baseHeight, surfaceAt, canWalk, canAir, onLanded, onGround, slideAround, dry, nav, colliders, surfaces, layerAt, solid, gallery, wind, fire, onPier, seaDirection, update };
+  return { group, base, terrain, beach, props, palms, palmHolders, isSand, pier, pierRect, pierPosts, deckY, cabinDoor, cabinLocal, campfire, log, bench, lounger, occludes, getTerrainHeight, baseHeight, surfaceAt, canWalk, canAir, onLanded, onGround, slideAround, dry, nav, colliders, surfaces, layerAt, solid, gallery, wind, fire, onPier, seaDirection, update };
 }
