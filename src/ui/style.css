@@ -1,0 +1,26 @@
+:root { --ink: #3d4a52; --paper: rgba(255, 250, 240, .78); --accent: #e08a4f; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #cfe6ee; font-family: "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; color: var(--ink); }
+#app, #app canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.hud { position: fixed; inset: 0; pointer-events: none; user-select: none; }
+.panel { background: var(--paper); backdrop-filter: blur(8px); border-radius: 14px; box-shadow: 0 4px 18px rgba(60, 70, 80, .12); }
+.title { position: absolute; left: 18px; top: 16px; padding: 10px 16px; }
+.title h1 { margin: 0; font-size: 18px; letter-spacing: .12em; font-weight: 600; }
+.title p { margin: 4px 0 0; font-size: 12px; opacity: .75; }
+.tools { position: absolute; right: 18px; top: 16px; padding: 6px; display: flex; gap: 4px; pointer-events: auto; }
+.tools button, .act { border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 13px; padding: 6px 10px; border-radius: 10px; cursor: pointer; }
+.tools button.on { background: rgba(224, 138, 79, .2); color: #9a5426; }
+.bottom { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.prompt { padding: 8px 16px; font-size: 14px; pointer-events: auto; cursor: pointer; white-space: nowrap; }
+.prompt kbd { font: inherit; font-size: 12px; background: #fff; border-radius: 6px; padding: 1px 6px; margin-right: 6px; box-shadow: 0 1px 0 rgba(0,0,0,.15); }
+.charge { min-width: 260px; padding: 10px 14px; font-size: 12px; white-space: nowrap; }
+.bar { height: 8px; border-radius: 4px; background: rgba(60,70,80,.12); overflow: hidden; margin-top: 6px; }
+.bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #7cc6c0, #f0c060, #e07a4f); }
+.skips { position: absolute; left: 50%; top: 16%; transform: translateX(-50%); font-size: 44px; font-weight: 700; color: #fff; text-shadow: 0 2px 12px rgba(30, 60, 90, .45); }
+.skips small { font-size: 18px; margin-left: 4px; }
+.toast { position: absolute; left: 50%; top: 27%; transform: translateX(-50%); padding: 8px 18px; font-size: 15px; transition: opacity .4s; }
+.hidden { display: none !important; }
+.fade { position: fixed; inset: 0; background: #2a2622; opacity: 0; pointer-events: none; transition: opacity .25s; }
+.loading { position: fixed; inset: 0; display: grid; place-items: center; background: #e9f2f2; font-size: 16px; letter-spacing: .1em; transition: opacity .6s; }
+.help { position: absolute; left: 18px; bottom: 18px; font-size: 12px; padding: 8px 12px; opacity: .85; line-height: 1.6; }
+@media (max-width: 700px) { .help { display: none; } }

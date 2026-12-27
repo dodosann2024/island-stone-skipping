@@ -1,0 +1,27 @@
+# 海岛打水漂
+
+基于 Vite + Three.js 的海岛漫游与打水漂小游戏。
+
+## 运行
+
+```bash
+npm install
+npm run dev
+npm run build
+```
+
+## 操作
+
+- WASD / 方向键：移动，Shift 小跑
+- 鼠标拖动：环视，滚轮：缩放
+- 空格（按住蓄力，松开投掷）：打水漂；蓄力时 A/D 瞄准、W/S 调整角度
+- E：互动（长椅、原木、躺椅、进出木屋、书桌椅、上床睡觉）
+
+## 结构
+
+- `src/config` 世界尺度
+- `src/world` 海岛、海面、木屋室内
+- `src/character` 角色骨骼、步态与镜头
+- `src/gameplay` 打水漂
+- `src/interactions` 家具交互
+- `src/ui`、`src/audio` 界面与程序化音效

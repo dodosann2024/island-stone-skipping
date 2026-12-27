@@ -1,0 +1,107 @@
+import * as THREE from 'three';
+import { idlePose } from './character/gait.js';
+
+// 验收钩子：全部走与真实游玩相同的姿态与锚点函数
+export function installQA(game) {
+  const { boy, island, cabin, furniture, skip, orbit, ocean, hud } = game;
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+
+  function clear(space = 'island') {
+    skip.cancel(); skip.fx.clear();
+    furniture.reset();
+    orbit.fixed = null;
+    game.setSpace(space);
+    ocean.setTime('morning'); hud.setTime('morning');
+    if (space === 'cabin') ocean.hemi.intensity = 0.9;
+    hud.toastEl.classList.add('hidden');
+    boy.setPose(idlePose(0));
+  }
+  function cam(pos, look) { orbit.fixed = { pos, look }; orbit.follow(look, 0, true); }
+  function settle(n = 2) { for (let i = 0; i < n; i++) game.step(1 / 60); game.render(); }
+  function use(id) { const it = furniture.get(id); furniture.enter(it, true); return it; }
+
+  const shots = {
+    overview() {
+      clear();
+      boy.place(0.4, island.getTerrainHeight(0.4, 9.0), 9.0, 0.3);
+      cam(V(14, 7.5, 25), V(0, 2.6, 1));
+      settle();
+    },
+    skipping() {
+      clear();
+      const z = island.pierRect.z1 - 0.35;
+      boy.place(0, island.getTerrainHeight(0, z), z, 0);
+      skip.begin();
+      skip.power = 0.6; skip.angle = 0.2;
+      skip.release();
+      skip.launch();
+      const hits = skip.events.filter((e) => e.type === 'skip');
+      const until = hits[2].t + 0.08;
+      while (skip.t < until) game.step(1 / 60);
+      const h = hits[1].p;
+      cam(V(-1.6, boy.position.y + 1.7, z - 2.8), V(0.15, 0.3, (z + h.z) / 2 + 0.3));
+      game.render();
+    },
+    barefoot_closeup() {
+      clear('cabin');
+      const it = furniture.get('bed');
+      boy.place(it.approach.x, it.approach.y, it.approach.z, it.f.yaw + Math.PI / 2);
+      furniture.enter(it);
+      while (furniture.active.i < 1) furniture.update(1 / 60);
+      furniture.active.t = 0;
+      const feet = it.approach.clone();
+      const mid = feet.clone().lerp(cabin.sandalAnchor, 0.5);
+      cam(mid.clone().add(V(0.75, 0.38, 0.55)), mid.clone().add(V(0, 0.06, 0)));
+      settle();
+    },
+    bed_sleep_closeup() {
+      clear('cabin');
+      use('bed');
+      const h = boy.rig.bonePos('Head').add(V(0, 0.1, -0.08));
+      cam(h.clone().add(V(0.18, 0.62, 0.32)), h);
+      settle();
+    },
+    bed_sleep_full() {
+      clear('cabin');
+      const it = use('bed');
+      const c = it.f.toWorld(V(0.3, 0.45, -0.1));
+      cam(it.f.toWorld(V(2.1, 1.9, 1.5)), c);
+      settle();
+    },
+    lounger() {
+      clear();
+      const it = use('lounger');
+      cam(it.f.toWorld(V(1.7, 1.15, 1.3)), it.f.toWorld(V(0, 0.45, 0)));
+      settle();
+    },
+    bench() {
+      clear();
+      const it = use('bench');
+      // 长椅与远处的篝火同框
+      const b = it.f.pos, c = island.campfire.holder.position;
+      const pos = b.clone().addScaledVector(b.clone().sub(c).setY(0).normalize(), 2.2).add(V(0, 1.0, 1.3));
+      cam(pos, b.clone().lerp(c, 0.18).add(V(0, 0.5, 0)));
+      settle();
+    },
+    campfire() {
+      clear();
+      const it = use('log');
+      cam(it.f.toWorld(V(2.3, 1.2, 1.9)), it.f.toWorld(V(0, 0.4, 0.8)));
+      settle();
+    },
+    chair() {
+      clear('cabin');
+      const it = use('chair');
+      cam(it.f.toWorld(V(-1.4, 1.1, -0.3)), it.f.toWorld(V(0, 0.5, 0.1)));
+      settle();
+    },
+  };
+
+  window.__ISLAND_QA__ = {
+    ready: true,
+    shots: Object.keys(shots),
+    shot(name) { game.paused = true; shots[name](); return name; },
+    resume() { clear(); game.paused = false; },
+    game,
+  };
+}
