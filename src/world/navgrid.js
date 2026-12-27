@@ -8,7 +8,7 @@ export function onPath(x, z) {
   return Math.abs(x - cx) < hw;
 }
 
-export function buildNav(heightAt, blocked, seed, { cell = 0.1, R = 13, zMax = 17, free = () => false, stairs = () => false, surface = null, solid = blocked, reach = 0.85 } = {}) {
+export function buildNav(heightAt, blocked, seed, { cell = 0.1, R = 13, zMax = 17, free = () => false, stairs = () => false, surface = null, solid = blocked, reach = 0.85, dry = (x, z, h) => h >= 0.03 } = {}) {
   const x0 = -R, z0 = -R;
   const nx = Math.round(2 * R / cell), nz = Math.round((zMax - z0) / cell);
   const H = new Float32Array(nx * nz);
@@ -17,8 +17,8 @@ export function buildNav(heightAt, blocked, seed, { cell = 0.1, R = 13, zMax = 1
   const k = 3; // 0.3m 基线
   for (let j = k; j < nz - k; j++) for (let i = k; i < nx - k; i++) {
     const c = j * nx + i, h = H[c];
-    if (h < 0.03) continue;
     const x = x0 + i * cell, z = z0 + j * cell;
+    if (!dry(x, z, h)) continue;
     if (blocked(x, z)) continue;
     if (onPath(x, z) || stairs(x, z)) { ok[c] = 2; continue; }
     if (free(x, z)) { ok[c] = 1; continue; }
@@ -53,8 +53,8 @@ export function buildNav(heightAt, blocked, seed, { cell = 0.1, R = 13, zMax = 1
   }
   for (let j = 3; j < nz - 3; j++) for (let i = 3; i < nx - 3; i++) {
     const c = j * nx + i, h = S[c];
-    if (h < 0.03) continue;
     const x = x0 + i * cell, z = z0 + j * cell;
+    if (!dry(x, z, h)) continue;
     if (solid(x, z)) continue;
     // 取左右/前后较平缓的一侧，避免台阶边缘被误判为陡坡
     const gx = Math.min(Math.abs(S[c + 1] - h), Math.abs(S[c - 1] - h)) / cell;

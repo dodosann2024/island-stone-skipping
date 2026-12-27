@@ -66,3 +66,39 @@ export function plankHeight(field, deckY) {
     return (out[k] * (1 - u) + out[k + 1] * u) * (1 - w) + (out[k + nx] * (1 - u) + out[k + nx + 1] * u) * w;
   };
 }
+
+// 栈桥两侧的桥身与桥台：按桥身网格的实际外沿生成碰撞盒，挡住从沙滩走进桥侧木梁
+export function pierSideColliders(pier, rect, deckY, groundAt) {
+  pier.updateMatrixWorld(true);
+  const v = new THREE.Vector3();
+  const bins = new Map();
+  const step = 0.25;
+  pier.traverse((o) => {
+    if (!o.isMesh) return;
+    const p = o.geometry.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld);
+      if (v.y > deckY + 0.1 || v.y < -0.1) continue;
+      const k = Math.floor(v.z / step);
+      const b = bins.get(k) || { x0: Infinity, x1: -Infinity };
+      b.x0 = Math.min(b.x0, v.x); b.x1 = Math.max(b.x1, v.x);
+      bins.set(k, b);
+    }
+  });
+  const out = [];
+  for (const [k, b] of bins) {
+    const z = (k + 0.5) * step;
+    if (z < rect.z0 - 0.2 || z > rect.z1) continue;
+    for (const sg of [-1, 1]) {
+      const edge = sg < 0 ? b.x0 : b.x1, inner = sg < 0 ? rect.x0 : rect.x1;
+      if ((edge - inner) * sg < 0.02) continue;
+      if (groundAt(edge + sg * 0.2, z) < 0.05) continue;
+      // 内沿向外让出身体半径，桥面上的行走不受影响
+      const from = inner + sg * 0.16;
+      if ((edge - from) * sg < 0.01) continue;
+      const x0 = Math.min(edge, from), x1 = Math.max(edge, from);
+      out.push({ type: 'box', x: (x0 + x1) / 2, z, yaw: 0, hx: (x1 - x0) / 2, hz: step / 2, ox: 0, oz: 0, tag: 'pierSide', standable: true, pad: 0.04 });
+    }
+  }
+  return out;
+}

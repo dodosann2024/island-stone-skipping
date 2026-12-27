@@ -37,7 +37,12 @@ export class CharacterController {
     this.bare = new Rig(a.bare);
     for (const r of [this.shod, this.bare]) {
       for (const m of r.meshes) tuneMaterial(m.material);
-      if (r.crown) tuneMaterial(r.crown.material);
+      if (r.crown) {
+        // 头发保留独立的发丝法线与柔和光泽
+        const m = r.crown.material;
+        m.metalness = 0; m.metalnessMap = null; m.roughness = 1;
+        if (m.normalScale) m.normalScale.set(0.9, 0.9);
+      }
       this.pivot.add(r.model);
     }
     this.rig = this.shod;
@@ -206,6 +211,13 @@ export class CharacterController {
     if (world.surfaceAt) {
       const sy = world.surfaceAt(this.position.x, this.position.z);
       if (Math.abs(sy - gy) < 0.3) gy += (sy - gy) * (1 - THREE.MathUtils.smoothstep(this.speed, 0.1, 0.6));
+    }
+    // 沙滩上以双脚落点中较高的一侧托住身体，避免脚掌陷进起伏的沙面
+    if (!this.air && world.isSand?.(this.position.x, this.position.z) && world.surfaceAt) {
+      let top = gy;
+      const cx = Math.cos(this.yaw), cz = Math.sin(this.yaw);
+      for (const k of [-0.07, 0.07]) top = Math.max(top, world.surfaceAt(this.position.x + cx * k, this.position.z - cz * k));
+      gy += Math.min(0.03, top - gy) * 0.5;
     }
     this.groundY = gy;
 

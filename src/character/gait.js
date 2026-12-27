@@ -158,8 +158,8 @@ export function jumpPose(t, vy, moving = 0) {
   pose.FootR = [mix(0.6, 0.45, tuck), 0, 0];
   // 双臂向外张开保持平衡
   const up = air * (1 - fall * 0.3);
-  pose.UpperArmL = [mix(-0.9, -0.55, air), 0, mix(0.2, 0.62, up)];
-  pose.UpperArmR = [mix(-0.9, -0.25, air), 0, -mix(0.2, 0.7, up)];
+  pose.UpperArmL = [mix(-0.7, -0.45, air), 0, mix(0.2, 0.55, up)];
+  pose.UpperArmR = [mix(-0.7, -0.22, air), 0, -mix(0.2, 0.6, up)];
   pose.ForearmL = [-0.75, 0, 0.35 * up];
   pose.ForearmR = [-0.6, 0, -0.4 * up];
   pose.HandL = [0, 0, 0.1];

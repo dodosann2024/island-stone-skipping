@@ -85,6 +85,9 @@ function sample(power) {
   return o;
 }
 
+// 静止时上臂已外展约 22°，再摆 50° 即约 72° 的总外展
+const ARM_LIMIT = 50 * D;
+
 // 组装整身姿态
 function build(k) {
   const pose = {};
@@ -137,7 +140,19 @@ function build(k) {
     const sh = R['UpperArm' + s].clone().sub(R.Chest).applyQuaternion(qC).add(pC);
     const target = V(t[0], t[1] - drop * (k.armDrop ?? 0.6), t[2]);
     const ik = twoBone(R['UpperArm' + s], R['Forearm' + s], R['Hand' + s], sh, target, V(...pole), V(0, 0, -1), qC);
-    pose['UpperArm' + s] = euler(qC.clone().invert().multiply(ik.q1));
+    // 上臂相对躯干的摆动限制在自然范围内，超出部分交给前臂补足
+    const inv = qC.clone().invert();
+    let up = inv.clone().multiply(ik.q1);
+    const ang = 2 * Math.acos(Math.min(1, Math.abs(up.w)));
+    if (ang > ARM_LIMIT) {
+      up = new THREE.Quaternion().slerp(up, ARM_LIMIT / ang);
+      const q1 = qC.clone().multiply(up);
+      const mid = R['Forearm' + s].clone().sub(R['UpperArm' + s]).applyQuaternion(q1).add(sh);
+      const r2 = R['Hand' + s].clone().sub(R['Forearm' + s]).normalize();
+      const q2 = new THREE.Quaternion().setFromUnitVectors(r2.applyQuaternion(q1), ik.end.clone().sub(mid).normalize()).multiply(q1);
+      ik.q1 = q1; ik.q2 = q2;
+    }
+    pose['UpperArm' + s] = euler(up);
     pose['Forearm' + s] = euler(ik.q1.clone().invert().multiply(ik.q2));
   }
   pose.HandR = k.handR || [0, 0, 0];
