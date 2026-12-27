@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { blendPose } from '../character/rig.js';
 import { glowTexture } from '../world/island.js';
+import { chargePose, whipPose, followPose } from '../character/throwPose.js';
+import { createPebble } from './pebble.js';
+import { SCALE } from '../config/scale.js';
 
 const G = 9.8;
 
@@ -58,54 +61,6 @@ export function simulate(origin, dir, power, angle, isWater, onEvent, minDist = 
   return { path, hits, skips, time: t };
 }
 
-
-function throwPose(k, phase) {
-  if (phase === 'charge') {
-    return {
-      offset: [0, -0.05 * k, -0.02 * k],
-      Pelvis: [0.1 * k, -0.45 * k, 0.05 * k],
-      Spine: [0.2 * k, -0.35 * k, -0.12 * k],
-      Chest: [0.08 * k, -0.3 * k, -0.05 * k],
-      Neck: [0, 0.3 * k, 0],
-      Head: [-0.18 * k, 0.7 * k, 0],
-      UpperArmR: [0.9 * k, -0.4 * k, -1.15 * k],
-      ForearmR: [-0.9 * k, 0, 0],
-      UpperArmL: [-0.9 * k, 0, 0.35 * k],
-      ForearmL: [-0.25 * k, 0, 0],
-      ThighL: [-0.4 * k, 0, 0.08], ShinL: [0.55 * k, 0, 0], FootL: [-0.15 * k, 0, 0],
-      ThighR: [0.05 * k, 0, -0.1], ShinR: [0.45 * k, 0, 0], FootR: [-0.5 * k, 0, 0],
-    };
-  }
-  if (phase === 'whip') {
-    return {
-      offset: [0, -0.06, 0.02],
-      Pelvis: [0.12, 0.1, 0],
-      Spine: [0.25, 0.05, -0.15],
-      Chest: [0.05, 0.1, -0.08],
-      Head: [-0.2, -0.15, 0],
-      UpperArmR: [-0.4, 0, -1.35],
-      ForearmR: [-0.1, 0, 0],
-      UpperArmL: [0.2, 0, 0.4],
-      ForearmL: [-0.4, 0, 0],
-      ThighL: [-0.45, 0, 0.08], ShinL: [0.6, 0, 0], FootL: [-0.15, 0, 0],
-      ThighR: [0.25, 0, -0.08], ShinR: [0.35, 0, 0], FootR: [-0.4, 0, 0],
-    };
-  }
-  return {
-    offset: [0, -0.04, 0.03],
-    Pelvis: [0.1, 0.4, 0],
-    Spine: [0.22, 0.4, 0.12],
-    Chest: [0.08, 0.35, 0.05],
-    Neck: [0, -0.3, 0],
-    Head: [-0.2, -0.7, 0],
-    UpperArmR: [-1.3, 0.5, -0.2],
-    ForearmR: [-0.2, 0, 0],
-    UpperArmL: [0.45, 0, 0.35],
-    ForearmL: [-0.3, 0, 0],
-    ThighL: [-0.35, 0, 0.06], ShinL: [0.45, 0, 0], FootL: [-0.1, 0, 0],
-    ThighR: [0.3, 0, -0.06], ShinR: [0.4, 0, 0], FootR: [-0.3, 0, 0],
-  };
-}
 
 const easeOut = (t) => 1 - Math.pow(1 - THREE.MathUtils.clamp(t, 0, 1), 3);
 
@@ -260,15 +215,17 @@ export class StoneSkipping {
     this.aimYaw = 0;
     this.best = Number(localStorage.getItem('island.best') || 0);
     this.fx = new WaterFX(scene);
-    const g = new THREE.SphereGeometry(0.09, 16, 8);
-    g.scale(1, 0.3, 0.8);
-    this.stone = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x4a4038, roughness: 0.4, emissive: 0x000000 }));
-    this.stone.castShadow = true;
+    this.stone = createPebble();
     this.stone.visible = false;
     scene.add(this.stone);
-    // 飞行拖尾
-    this.trailN = 16;
-    this.trail = new THREE.InstancedMesh(new THREE.SphereGeometry(0.03, 6, 4), new THREE.MeshBasicMaterial({ color: 0xfff4d8, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending }), this.trailN);
+    // 飞行时的细白拖尾与闪光，远处也看得清
+    this.glint = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: 0xffffff, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+    this.glint.scale.setScalar(0.11);
+    this.glint.visible = false;
+    scene.add(this.glint);
+    this.trailN = 6;
+    const seg = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true).translate(0, 0.5, 0);
+    this.trail = new THREE.InstancedMesh(seg, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, side: THREE.DoubleSide }), this.trailN);
     this.trail.frustumCulled = false; this.trail.visible = false;
     scene.add(this.trail);
 
@@ -357,22 +314,38 @@ export class StoneSkipping {
   }
 
   poseFor(pose) {
-    const k = 0.55 + this.power * 0.45;
+    const chargePower = this.power;
     if (this.state === 'charge') {
-      const c = throwPose(k, 'charge');
-      c.Spine[0] += Math.sin(this.t * 18) * 0.012 * this.power;
-      return blendPose(pose, c, easeOut(this.t * 4));
+      return blendPose(pose, chargePose(chargePower, this.t), easeOut(this.t * 6));
     }
     if (this.state === 'throw') {
-      const u = this.t / 0.1;
-      return blendPose(throwPose(k, 'charge'), throwPose(1, 'whip'), easeOut(u));
+      const u = THREE.MathUtils.clamp(this.t / this.throwTime, 0, 1);
+      return blendPose(chargePose(chargePower, 0), whipPose(chargePower), u * u * (3 - 2 * u));
     }
     if (this.state === 'fly') {
-      const follow = blendPose(throwPose(1, 'whip'), throwPose(1, 'release'), easeOut(this.t / 0.14));
+      const follow = blendPose(whipPose(chargePower), followPose(chargePower), easeOut(this.t / 0.1));
       return blendPose(follow, pose, THREE.MathUtils.smoothstep(this.t, 0.55, 1.3));
     }
-    if (this.state === 'done' && this.sim.time < 1.3) return blendPose(throwPose(1, 'release'), pose, THREE.MathUtils.smoothstep(this.sim.time + this.t, 0.55, 1.3));
+    if (this.state === 'done' && this.sim.time < 1.3) return blendPose(followPose(chargePower), pose, THREE.MathUtils.smoothstep(this.sim.time + this.t, 0.55, 1.3));
     return pose;
+  }
+
+  get throwTime() { return 0.16 - 0.07 * this.power; }
+
+  // 卵石捏在右手指尖内侧
+  holdStone() {
+    const hand = this.boy.rig.bones.HandR;
+    if (this.stone.parent !== hand) hand.add(this.stone);
+    const s = SCALE.child.modelScale;
+    this.stone.scale.setScalar(1 / s);
+    this.stone.position.set(-0.023, 0.085, 0.012);
+    this.stone.rotation.set(0, 0.3, Math.PI / 2);
+    this.stone.visible = true;
+  }
+
+  freeStone() {
+    if (this.stone.parent !== this.scene) this.scene.add(this.stone);
+    this.stone.scale.setScalar(1);
   }
 
   showArc(on) { this.arc.visible = this.arcGlow.visible = on; if (!on) this.marker.visible = false; }
@@ -432,8 +405,18 @@ export class StoneSkipping {
     this.state = 'fly';
     this.t = 0;
     this.count = 0;
+    // 从指尖平滑接入飞行轨迹
+    this.boy.root.updateMatrixWorld(true);
+    this.handOff = this.stone.parent !== this.scene ? this.stone.getWorldPosition(new THREE.Vector3()).sub(this.sim.path[0]) : new THREE.Vector3();
+    this.freeStone();
+    this.stone.position.copy(this.sim.path[0]).add(this.handOff);
+    this.glint.position.copy(this.stone.position);
+    const M0 = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (let k = 0; k < this.trailN; k++) this.trail.setMatrixAt(k, M0);
+    this.trail.instanceMatrix.needsUpdate = true;
     this.stone.visible = true;
     this.trail.visible = true;
+    this.glint.visible = true;
     this.hud.setSkips(0);
   }
 
@@ -449,20 +432,27 @@ export class StoneSkipping {
       this.angle = THREE.MathUtils.clamp(this.angle + angleInput * dt * 0.8, 0, 1);
       this.boy.yaw = this.baseYaw + this.aimYaw;
       this.preview();
-      this.stone.visible = true;
-      this.boy.rig.bonePos('HandR', this.stone.position);
+      this.holdStone();
+      // 手臂抬离身体后再露出石子
+      this.stone.visible = this.t > 0.12;
       this.hud.setCharge(this.power, this.angle, inSweet(this.power));
     } else if (this.state === 'throw') {
-      this.boy.rig.bonePos('HandR', this.stone.position);
-      if (this.t >= 0.1) this.launch();
+      this.holdStone();
+      if (this.t >= this.throwTime) this.launch();
     } else if (this.state === 'fly') {
       const i = Math.min(this.sim.path.length - 1, Math.floor(this.t * 120));
-      this.stone.position.copy(this.sim.path[i]);
+      const at = (j, out) => out.copy(this.sim.path[j]).addScaledVector(this.handOff, 1 - THREE.MathUtils.smoothstep(j / 120, 0, 0.12));
+      at(i, this.stone.position);
       this.stone.rotation.set(0.15, this.t * 40, 0);
-      const M = new THREE.Matrix4();
+      this.glint.position.copy(this.stone.position);
+      const M = new THREE.Matrix4(), q0 = new THREE.Vector3(), q1 = new THREE.Vector3(), dir = new THREE.Vector3(), qt = new THREE.Quaternion(), sc = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
       for (let k = 0; k < this.trailN; k++) {
-        const j = Math.max(0, i - (k + 1) * 2), s = (1 - k / this.trailN) * (i > 0 ? 1 : 0);
-        M.makeScale(s, s, s).setPosition(this.sim.path[j]);
+        at(Math.max(0, i - k), q0); at(Math.max(0, i - k - 1), q1);
+        dir.subVectors(q1, q0);
+        const len = dir.length();
+        const w = len > 1e-5 ? 0.007 * (1 - k / this.trailN) : 0;
+        qt.setFromUnitVectors(Y, len > 1e-5 ? dir.divideScalar(len) : Y);
+        M.compose(q0, qt, sc.set(w, len, w));
         this.trail.setMatrixAt(k, M);
       }
       this.trail.instanceMatrix.needsUpdate = true;
@@ -486,7 +476,7 @@ export class StoneSkipping {
 
   finish() {
     this.endPos = this.stone.position.clone();
-    this.stone.visible = this.trail.visible = false;
+    this.stone.visible = this.trail.visible = this.glint.visible = false;
     this.state = 'done';
     this.t = 0;
     const n = this.count;
@@ -502,7 +492,8 @@ export class StoneSkipping {
     this.state = 'idle';
     this.boy.override = null;
     this.showArc(false);
-    this.stone.visible = this.trail.visible = false;
+    this.freeStone();
+    this.stone.visible = this.trail.visible = this.glint.visible = false;
     this.hud.setCharge(null); this.hud.setSkips(null);
   }
 }

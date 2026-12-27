@@ -6,6 +6,7 @@ import { K, PORCH, CABIN_DOOR_X } from './cabinLayout.js';
 import { createLighthouseGallery } from './lighthouseGallery.js';
 import { buildNav, onPath } from './navgrid.js';
 import { createBeach } from './sand.js';
+import { findPierPosts, plankHeight } from './pier.js';
 
 const NAMES = ['island_base', 'coconut_palm', 'wooden_cabin_open', 'wooden_pier', 'lighthouse', 'bench', 'campfire', 'campfire_log', 'lounge_chair'];
 
@@ -161,6 +162,11 @@ export async function createIsland(scene) {
   pier.updateMatrixWorld(true);
   const pierField = new Heightfield(pier, { cell: 0.05 });
   const pierRect = { x0: -0.95, x1: 0.95, z0: pierZ - 3.75, z1: pierZ + 3.45 };
+  // 两侧全部系缆木桩：实心圆柱碰撞，额外留出腿脚摆动的余量
+  const pierPosts = findPierPosts(pier, deckY);
+  const postPad = 0.24;
+  for (const q of pierPosts) colliders.push({ type: 'circle', x: q.x, z: q.z, r: q.radius + postPad, topY: q.topY, tag: 'pierPost' });
+  const deckAt = plankHeight(pierField, deckY);
 
   const lighthouse = prop('lighthouse', { x: -2.0, z: -8.0, yaw: 0.25, sink: 0.25, foot: 0.6 });
   // 灯塔塔身实心；石基与下层台阶可跳上去
@@ -272,8 +278,7 @@ export async function createIsland(scene) {
       return g + (ramp(z) - g) * w;
     }
     if (onPier(x, z)) {
-      const d = pierField.at(x, z);
-      return Math.max(g, d > deckY - 0.2 ? Math.min(d, deckY + 0.05) : deckY);
+      return Math.max(g, deckAt(x, z));
     }
     return g;
   }
@@ -293,8 +298,8 @@ export async function createIsland(scene) {
   bench.holder.userData.standable = 'bench';
   surfaces.addBox({ x: bench.x, z: bench.z, yaw: bench.yaw, x0: -0.62, x1: 0.62, z0: -0.08, z1: 0.14, y: bench.holder.position.y + 0.35, tag: 'bench' });
   standable(lighthouse.holder, 'lighthouseBase', { maxY: lighthouse.holder.position.y + 2.1, accept: (x, z) => Math.hypot(x - lighthouse.x, z - lighthouse.z) > 1.0 });
-  // 栈桥边缘与桩顶
-  surfaces.addField(pierField, { tag: 'pier', accept: (x, z, y) => !onPier(x, z) && y > deckY - 0.12 && Math.abs(x) < 1.6 });
+  // 栈桥边缘可落脚；木桩顶面不作为落脚点
+  surfaces.addField(pierField, { tag: 'pier', cap: deckY + 0.06, accept: (x, z, y) => !onPier(x, z) && y > deckY - 0.12 && y < deckY + 0.1 && Math.abs(x) < 1.6 });
 
   const _s = {};
   function getTerrainHeight(x, z) { return surfaces.sample(x, z, Infinity, _s).y; }
@@ -322,6 +327,27 @@ export async function createIsland(scene) {
   }
 
   const solid = (x, z) => blocked(x, z, SCALE.child.radius, true);
+  // 撞上木桩时沿桩面切向滑开，并偏向桥面中央绕过去
+  function slideAround(fx, fz, x, z) {
+    for (const q of pierPosts) {
+      const R = q.radius + postPad + SCALE.child.radius + 0.002;
+      if (Math.hypot(x - q.x, z - q.z) >= R) continue;
+      const step = Math.hypot(x - fx, z - fz);
+      let nx = fx - q.x, nz = fz - q.z;
+      const nl = Math.hypot(nx, nz) || 1; nx /= nl; nz /= nl;
+      let tx = -nz, tz = nx;
+      const mx = x - fx, mz = z - fz;
+      let along = tx * mx + tz * mz;
+      // 正对木桩时朝桥中线一侧绕行
+      if (Math.abs(along) < step * 0.3) along = -Math.sign(q.x) * tx;
+      if (along < 0) { tx = -tx; tz = -tz; }
+      let sx = fx + tx * step - q.x, sz = fz + tz * step - q.z;
+      const sl = Math.hypot(sx, sz) || 1;
+      const rr = Math.max(R, sl);
+      return [q.x + sx / sl * rr, q.z + sz / sl * rr];
+    }
+    return null;
+  }
   const nav = buildNav(getTerrainHeight, (x, z) => blocked(x, z) || (layerAt(x, z) && !onStairs(x, z)), [0, 7.5], {
     free: (x, z) => onPier(x, z) || onPier(x, z + 0.3), stairs: onStairs, solid,
   });
@@ -340,6 +366,8 @@ export async function createIsland(scene) {
     const h0 = getTerrainHeight(fx, fz), h1 = getTerrainHeight(x, z);
     if (h1 < 0.03) return false;
     if (solid(x, z)) return false;
+    // 桥面上按精确碰撞判定，绕过木桩时不受粗网格限制
+    if (onPier(x, z) && onPier(fx, fz) && Math.abs(h1 - h0) < 0.15) return true;
     const stairs = onStairs(x, z) || onStairs(fx, fz);
     const path = onPath(x, z) || onPath(fx, fz) || stairs;
     const dh = h1 - h0;
@@ -373,6 +401,7 @@ export async function createIsland(scene) {
   function canAir(fx, fz, x, z, y, takeoff) {
     if (solid(x, z)) return false;
     const h1 = getTerrainHeight(x, z);
+    if (onPier(x, z) && onPier(fx, fz) && h1 <= y + 0.15) return true;
     if (h1 < 0.03) return false;
     if (!nav.at(x, z) && !nav.canStand(x, z)) {
       // 空中可以掠过狭窄的陡边
@@ -476,5 +505,5 @@ export async function createIsland(scene) {
     nav.climber = false;
   }
   const surfaceAt = (x, z) => (onPier(x, z) || layerAt(x, z) ? getTerrainHeight(x, z) : terrain.at(x, z));
-  return { group, base, terrain, beach, props, palms, isSand, pier, pierRect, deckY, cabinDoor, cabinLocal, campfire, log, bench, lounger, occludes, getTerrainHeight, baseHeight, surfaceAt, canWalk, canAir, onLanded, onGround, nav, colliders, surfaces, layerAt, solid, gallery, wind, fire, onPier, seaDirection, update };
+  return { group, base, terrain, beach, props, palms, isSand, pier, pierRect, pierPosts, deckY, cabinDoor, cabinLocal, campfire, log, bench, lounger, occludes, getTerrainHeight, baseHeight, surfaceAt, canWalk, canAir, onLanded, onGround, slideAround, nav, colliders, surfaces, layerAt, solid, gallery, wind, fire, onPier, seaDirection, update };
 }

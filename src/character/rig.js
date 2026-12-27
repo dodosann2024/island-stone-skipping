@@ -13,24 +13,6 @@ function isHat(x, y, z) {
   return y > BRIM.slope * z + BRIM.offset + BRIM.cut || (y > 0.72 && Math.hypot(x, z) > 0.165);
 }
 
-// 摘帽后补全头顶的发冠
-export function createHairCrown() {
-  const g = new THREE.SphereGeometry(1, 48, 24, 0, Math.PI * 2, 0, Math.PI * 0.62);
-  const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    const a = Math.atan2(z, x);
-    const lock = 1 + 0.018 * Math.sin(a * 14) * (1 - Math.max(y, 0));
-    const px = x * 0.142 * lock, pz = z * 0.136 * lock + 0.01;
-    const base = BRIM.slope * pz + BRIM.offset + BRIM.cut - 0.004;
-    p.setXYZ(i, px, base + y * 0.085, pz);
-  }
-  g.computeVertexNormals();
-  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x5a3418, roughness: 0.85 }));
-  m.castShadow = true; m.receiveShadow = true;
-  return m;
-}
-
 export class Rig {
   constructor(gltf) {
     this.model = gltf.scene;
@@ -39,6 +21,11 @@ export class Rig {
     this.meshes = [];
     this.model.traverse((o) => {
       if (o.isBone) this.bones[o.name] = o;
+      // Blender 重塑的摘帽发冠，蒙皮在 Head 上
+      if (o.isSkinnedMesh && o.name === 'HairCrown') {
+        this.crown = o; o.visible = false; o.castShadow = o.receiveShadow = true; o.frustumCulled = false;
+        return;
+      }
       if (o.isSkinnedMesh) { this.meshes.push(o); o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; }
     });
     for (const n of BONES) if (!this.bones[n]) throw new Error('缺少骨骼 ' + n);
@@ -61,10 +48,13 @@ export class Rig {
   splitHat() {
     const g = this.body.geometry, p = g.attributes.position, idx = g.index.array;
     const hat = [], body = [];
+    // 被新发冠替换掉的外翻后脑发片
+    const hide = new Set(this.crown?.userData.hide || []);
     for (let i = 0; i < idx.length; i += 3) {
       let x = 0, y = 0, z = 0;
       for (let k = 0; k < 3; k++) { const v = idx[i + k]; x += p.getX(v); y += p.getY(v); z += p.getZ(v); }
-      (isHat(x / 3, y / 3, z / 3) ? hat : body).push(idx[i], idx[i + 1], idx[i + 2]);
+      if (isHat(x / 3, y / 3, z / 3)) hat.push(idx[i], idx[i + 1], idx[i + 2]);
+      else if (!hide.has(i / 3)) body.push(idx[i], idx[i + 1], idx[i + 2]);
     }
     this.fullIndex = g.index;
     this.hatlessIndex = new THREE.BufferAttribute(new idx.constructor(body), 1);
@@ -74,17 +64,7 @@ export class Rig {
 
   setHat(on) {
     this.body.geometry.setIndex(on ? this.fullIndex : this.hatlessIndex);
-    if (!this.crown) {
-      this.crown = createHairCrown();
-      // 发冠在模型空间建模，换算到头骨局部空间
-      this.reset();
-      this.model.updateMatrixWorld(true);
-      const head = this.bones.Head;
-      const rel = new THREE.Matrix4().copy(head.matrixWorld).invert().multiply(this.model.matrixWorld);
-      this.crown.geometry.applyMatrix4(rel);
-      head.add(this.crown);
-    }
-    this.crown.visible = !on;
+    if (this.crown) this.crown.visible = !on;
   }
 
   // 每个骨骼主导的采样顶点，用于接触解算
@@ -118,8 +98,11 @@ export class Rig {
     }
     if (!hatOn && this.crown && (!filter || filter('Head'))) {
       const p = this.crown.geometry.attributes.position;
-      for (let i = 0; i < p.count; i += 7) {
-        const v = new THREE.Vector3().fromBufferAttribute(p, i).applyMatrix4(this.crown.matrixWorld);
+      this.crown.skeleton.update();
+      for (let i = 0; i < p.count; i += 23) {
+        const v = new THREE.Vector3();
+        this.crown.getVertexPosition(i, v);
+        this.crown.localToWorld(v);
         v.bone = 'Head';
         out.push(v);
       }

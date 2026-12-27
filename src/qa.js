@@ -43,7 +43,59 @@ export function installQA(game) {
       boy.update(1 / 60, d.normalize(), island, run);
     }
   };
+  const up = V(0, 1, 0);
+  const rel = (x, y, z) => boy.position.clone().add(V(x, y, z).applyAxisAngle(up, boy.yaw));
+  function chargeAt(power, back = 1.2) {
+    clear();
+    const z = island.pierRect.z1 - back;
+    boy.place(0, island.getTerrainHeight(0, z), z, 0);
+    skip.begin();
+    skip.t = power * 1.4;
+    game.step(0);
+    skip.showArc(false);
+    hud.setCharge(null);
+  }
   const shots = {
+    v5_head() {
+      clear('cabin');
+      const it = use('bed');
+      furniture.sleep(it, false);
+      furniture.active.i = 3; furniture.active.t = 0;
+      furniture.stage(it, it.edge);
+      settle(1);
+      furniture.stage(it, it.edge);
+      boy.root.updateMatrixWorld(true);
+      const h = boy.rig.bonePos('Head').add(V(0, 0.1, 0));
+      const yaw = boy.root.rotation.y + boy.pivot.rotation.y + 1.15;
+      cam(h.clone().add(V(Math.sin(yaw) * 0.85, 0.06, Math.cos(yaw) * 0.85)), h);
+      game.render(); hud.setPrompt(null);
+    },
+    v5_pier() {
+      clear();
+      const q = island.pierPosts[island.pierPosts.length - 2];
+      boy.place(0, island.getTerrainHeight(0, q.z), q.z, Math.sign(q.x) * Math.PI / 2);
+      for (let i = 0; i < 120; i++) boy.update(1 / 60, V(Math.sign(q.x), 0, 0), island, false);
+      for (let i = 0; i < 40; i++) boy.update(1 / 60, V(0, 0, 0), island, false);
+      const c = boy.position.clone().lerp(V(q.x, boy.position.y, q.z), 0.4).add(V(0, 0.45, 0));
+      cam(c.clone().add(V(-Math.sign(q.x) * 0.4, 0.45, -1.6)), c);
+      ocean.update(game.time, game.camera, boy.position);
+      game.render(); hud.setPrompt(null);
+    },
+    v5_low() { chargeAt(0.25); cam(rel(-1.45, 0.7, 0.45), rel(-0.05, 0.48, -0.03)); ocean.update(game.time, game.camera, boy.position); game.render(); hud.setPrompt(null); },
+    v5_high() { chargeAt(0.9); cam(rel(-1.3, 0.68, 0.42), rel(-0.1, 0.5, -0.06)); ocean.update(game.time, game.camera, boy.position); game.render(); hud.setPrompt(null); },
+    v5_follow() {
+      clear();
+      boy.place(-6.5, island.getTerrainHeight(-6.5, 9.6), 9.6, 0);
+      const was = skip.forced; skip.forced = true; skip.begin(); skip.forced = was;
+      skip.t = 0.85 * 1.4; game.step(0);
+      skip.release();
+      while (skip.state === 'throw') game.step(1 / 120);
+      while (skip.t < 0.1) game.step(1 / 120);
+      hud.setSkips(null);
+      cam(rel(-2.0, 1.15, 1.25), rel(-0.1, 0.42, 0.85));
+      ocean.update(game.time, game.camera, boy.position);
+      game.render(); hud.setPrompt(null);
+    },
     v4_porch() {
       clear();
       const s = island.cabinLocal(0.19, 0, 3.9), t = island.cabinLocal(0.19, 0, 2.0);

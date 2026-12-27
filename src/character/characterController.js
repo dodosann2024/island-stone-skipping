@@ -37,6 +37,7 @@ export class CharacterController {
     this.bare = new Rig(a.bare);
     for (const r of [this.shod, this.bare]) {
       for (const m of r.meshes) tuneMaterial(m.material);
+      if (r.crown) tuneMaterial(r.crown.material);
       this.pivot.add(r.model);
     }
     this.rig = this.shod;
@@ -175,8 +176,12 @@ export class CharacterController {
     if (step > 0) {
       const { x, z } = this.position;
       let moved = 0;
+      const around = world.slideAround?.(x, z, x + Math.sin(this.yaw) * step, z + Math.cos(this.yaw) * step);
+      if (around && (this.air && world.canAir ? world.canAir(x, z, around[0], around[1], this.position.y, this.takeoff) : world.canWalk(x, z, around[0], around[1]))) {
+        moved = step; this.position.x = around[0]; this.position.z = around[1];
+      }
       // 被挡住时沿障碍滑动；空中同样遵守可行走范围
-      for (const a of [0, 0.5, -0.5, 1.0, -1.0, 1.35, -1.35]) {
+      for (const a of moved ? [] : [0, 0.5, -0.5, 1.0, -1.0, 1.35, -1.35]) {
         const s = step * Math.cos(a * 0.6), dx = Math.sin(this.yaw + a), dz = Math.cos(this.yaw + a);
         const nx = x + dx * s, nz = z + dz * s;
         const ok = this.air && world.canAir
