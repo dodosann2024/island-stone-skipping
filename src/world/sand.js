@@ -45,10 +45,32 @@ function enhanceSand(m, seabed = false) {
         float cleanK = ${seabed ? '0.' : '(1. - smoothstep(.12, .3, vSandW.y)) * (1. - smoothstep(1.6, 3.2, -sd))'};
         sandC = mix(sandC, cleanSand * .97, cleanK);
         sandC *= .9 + .18 * macro;
-        sandC *= 1. + (grain - .5) * .1 * sNear + (grain2 - .5) * .14 * sNear;
+        sandC *= 1. + (grain - .5) * .16 * sNear + (grain2 - .5) * .18 * sNear;
+        // 细沙颗粒与微石子
+        float fine = sNoise(sp * 180.) ;
+        sandC *= 1. + (fine - .5) * .12 * sNear;
+        vec2 pc = sp * 22.;
+        vec2 pi = floor(pc), pf = fract(pc) - .5;
+        float ph = sHash(pi + 17.);
+        vec2 po = (vec2(sHash(pi + 3.1), sHash(pi + 7.7)) - .5) * .5;
+        float peb = (1. - smoothstep(.08, .16, length(pf - po))) * step(.9, ph) * sNear;
+        sandC = mix(sandC, mix(vec3(.32, .28, .24), vec3(.85, .78, .68), fract(ph * 37.)), peb * .55);
+        float speck = step(.985, sHash(floor(sp * 140.) + 5.)) * sNear;
+        sandC *= 1. - speck * .25;
         sandC *= .88 + .2 * ripple * ripM;
         sandM = max(sandM, cleanK * flat_);
         diffuseColor.rgb = mix(base, sandC, sandM);
+        // 草地微纹理与斑驳光影
+        float grassM = ${seabed ? '0.' : 'smoothstep(-.06, .0, base.g - base.r) * smoothstep(.0, .04, base.g - base.b) * smoothstep(.35, .6, vSandW.y) * smoothstep(.5, .8, normalize(vSandN).y)'};
+        float gN1 = sNoise(sp * 38.);
+        float gN2 = sNoise(sp * 95. + 11.);
+        float blades = sNoise(vec2(sp.x * 140., sp.y * 60.)) * .5 + sNoise(vec2(sp.x * 60., sp.y * 140.) + 4.) * .5;
+        float dapple = sNoise(sp * 1.4 + 2.) * .6 + sNoise(sp * 4.1) * .4;
+        vec3 gC = base * (.78 + .42 * dapple);
+        gC *= 1. + ((gN1 - .5) * .35 + (gN2 - .5) * .3 + (blades - .5) * .45) * sNear;
+        gC = mix(gC, gC * vec3(1.12, 1.08, .78), smoothstep(.55, .8, dapple) * .5);
+        gC = mix(gC, gC * vec3(.8, .95, .85), smoothstep(.45, .2, dapple) * .5);
+        diffuseColor.rgb = mix(diffuseColor.rgb, gC, grassM);
 
         // 湿沙带与冲滩浪
         float sw = swashAt(sp);
@@ -80,6 +102,13 @@ function enhanceSand(m, seabed = false) {
           vec3 wn = normalize(sN + vec3(-gN.x, 0., -gN.y) * sandM * (1. - wash * .8) * (1. - wet * .4));
           vec3 vn = normalize((viewMatrix * vec4(wn, 0.)).xyz);
           normal = normalize(mix(normal, vn, max(sandM * .85, edgeS)));
+          if (grassM > .01) {
+            vec2 gq = sp * 45.;
+            float q0 = sNoise(gq);
+            vec2 gd = vec2(sNoise(gq + vec2(.4, 0.)) - q0, sNoise(gq + vec2(0., .4)) - q0) * .9 * sNear;
+            vec3 gn = normalize(sN + vec3(-gd.x, 0., -gd.y));
+            normal = normalize(mix(normal, normalize((viewMatrix * vec4(gn, 0.)).xyz), grassM * .7));
+          }
         }
       `)
       .replace('#include <opaque_fragment>', `

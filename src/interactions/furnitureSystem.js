@@ -378,9 +378,9 @@ export class FurnitureSystem {
     b.hatProp.visible = on;
     if (on) {
       b.sandals.position.copy(c.sandalAnchor);
-      b.sandals.rotation.set(0, (c.bedSide || 1) * Math.PI / 2 + 0.2, 0);
+      b.sandals.rotation.set(0, (c.yaw || 0) + (c.bedSide || 1) * Math.PI / 2 + 0.2, 0);
       b.hatProp.position.copy(c.hatAnchor);
-      b.hatProp.rotation.set(0, 0.4, 0);
+      b.hatProp.rotation.set(0, (c.yaw || 0) + 0.4, 0);
     }
   }
 
@@ -388,6 +388,7 @@ export class FurnitureSystem {
     let best = null, bd = 1.1;
     for (const it of this.items) {
       if (it.space !== space) continue;
+      if (Math.abs(it.approach.y - this.boy.position.y) > 0.6) continue;
       const d = Math.hypot(it.approach.x - this.boy.position.x, it.approach.z - this.boy.position.z);
       if (d < bd) { bd = d; best = it; }
     }

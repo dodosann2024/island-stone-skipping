@@ -12,7 +12,8 @@ import { createAtmosphere } from './world/atmosphere.js';
 import { TouchControls } from './ui/touchControls.js';
 import { createFootprints } from './world/footprints.js';
 import { createDust } from './world/dust.js';
-import { gaitDuty } from './character/gait.js';
+import { createFoliage } from './world/foliage.js';
+import { gaitDuty, gaitPose } from './character/gait.js';
 
 const loading = document.createElement('div');
 loading.className = 'loading';
@@ -37,12 +38,13 @@ async function boot() {
 
   const [island, boy] = await Promise.all([createIsland(scene), CharacterController.create(scene)]);
   const ocean = createOcean(scene, renderer);
-  const cabin = createCabinInterior(scene);
+  const cabin = createCabinInterior(scene, island.props.wooden_cabin);
+  const foliage = createFoliage(island);
   const atmo = createAtmosphere(island);
   const prints = createFootprints(island);
   const dust = createDust(island);
 
-  const game = { renderer, scene, camera, orbit, island, ocean, cabin, atmo, prints, dust, boy, audio, space: 'island', time: 0, paused: false };
+  const game = { renderer, scene, camera, orbit, island, ocean, cabin, foliage, atmo, prints, dust, boy, audio, space: 'island', time: 0, paused: false };
   const hud = new Hud({
     times: TIME_PRESETS,
     onTime: (k) => game.setTime(k),
@@ -55,7 +57,7 @@ async function boot() {
   game.hud = hud;
   game.setTime = (k) => {
     ocean.setTime(k); atmo.setTime(k); prints.setTime(k); dust.setTime(k); hud.setTime(k);
-    if (game.space === 'cabin') { ocean.hemi.intensity = 0.9; ocean.hemi.color.set(0xfff0dc); ocean.hemi.groundColor.set(0x8a6a50); }
+    cabin.setTime(k);
     if (game.skip) game.skip.fx.tint.set(k === 'dusk' ? 0xffd8b0 : 0xffffff);
   };
   hud.setTime(ocean.time);
@@ -63,8 +65,9 @@ async function boot() {
   const skip = game.skip = new StoneSkipping({ scene, boy, island, hud, audio });
   const foot = new THREE.Vector3();
   boy.onStep = (side) => {
-    audio.step(game.space === 'cabin' || island.onPier(boy.position.x, boy.position.z));
-    if (game.space !== 'island' || boy.gaitAmt < 0.3) return;
+    const lay = island.layerAt(boy.position.x, boy.position.z);
+    audio.step(game.space !== 'island' || island.onPier(boy.position.x, boy.position.z) || !!lay);
+    if (game.space !== 'island' || boy.gaitAmt < 0.3 || lay) return;
     // 落脚点：按当前步态相位推算脚掌位置
     const duty = gaitDuty(boy.jog);
     const ahead = boy.stride * duty * 0.5 * boy.gaitAmt + 0.02;
@@ -79,47 +82,78 @@ async function boot() {
   };
   boy.onLand = () => {
     const p = boy.position;
-    audio.step(game.space === 'cabin' || island.onPier(p.x, p.z));
-    if (game.space === 'island') dust.burst(p.x, p.z);
+    const lay = island.layerAt(p.x, p.z);
+    audio.step(game.space !== 'island' || island.onPier(p.x, p.z) || !!lay);
+    if (game.space === 'island' && !lay) dust.burst(p.x, p.z);
   };
 
-  game.world = () => (game.space === 'cabin' ? cabin : island);
+  const gallery = island.gallery;
+  game.world = () => (game.space === 'cabin' ? cabin : game.space === 'lighthouse' ? gallery : island);
 
-  game.setSpace = (space) => {
+  game.setSpace = (space, smooth = false) => {
+    const prev = game.space;
     game.space = space;
-    const inside = space === 'cabin';
-    cabin.room.visible = inside;
-    island.group.visible = !inside;
-    ocean.water.visible = !inside;
-    ocean.sun.visible = !inside;
-    scene.fog.near = inside ? 1000 : 60; scene.fog.far = inside ? 2000 : 260;
-    scene.background = inside ? new THREE.Color(0x3a2e26) : null;
-    ocean.sky.visible = !inside;
-    ocean.hemi.intensity = inside ? 0.9 : TIME_PRESETS[ocean.time].hemiI;
-    orbit.clamp = inside ? (p) => cabin.clampCamera(p) : (p) => { const g = island.getTerrainHeight(p.x, p.z); p.y = Math.max(p.y, Math.max(g, 0) + 0.3); };
-    orbit.occlude = inside ? null : (p, from) => island.occludes(p, from);
-    if (inside) { ocean.hemi.color.set(0xfff0dc); ocean.hemi.groundColor.set(0x8a6a50); }
-    else { ocean.hemi.color.set(TIME_PRESETS[ocean.time].hemiSky); ocean.hemi.groundColor.set(TIME_PRESETS[ocean.time].hemiGround); }
-    if (inside) { boy.place(cabin.entry.x, cabin.entry.y, cabin.entry.z, Math.PI); orbit.yaw = 0.35; orbit.dist = 2.4; orbit.pitch = 0.4; }
-    else { const d = island.cabinDoor; boy.place(d.x, d.y, d.z, island.props.wooden_cabin.yaw); orbit.yaw = boy.yaw - Math.PI * 0.45; orbit.dist = 4.2; orbit.pitch = 0.32; }
-    orbit.follow(boy.position.clone().add(new THREE.Vector3(0, 0.7, 0)), 0, true);
+    game.camTween = null;
+    if (!smooth) { game.doorWalk = null; game.busy = false; cabin.setDoor(0); }
+    island.nav.climber = false;
+    const inside = space === 'cabin', tower = space === 'lighthouse';
+    orbit.clamp = inside ? (p) => cabin.clampCamera(p) : tower ? null : (p) => { const g = island.getTerrainHeight(p.x, p.z); p.y = Math.max(p.y, Math.max(g, 0) + 0.3); };
+    orbit.occlude = inside ? null : tower ? (p) => gallery.occludes(p) : (p, from) => island.occludes(p, from);
+    const cam0 = { yaw: orbit.yaw, dist: orbit.dist, pitch: orbit.pitch };
+    let want;
+    if (inside) {
+      boy.place(cabin.entry.x, cabin.entry.y, cabin.entry.z, cabin.yaw + Math.PI);
+      // 镜头放在房间内侧回望门口，避免被前墙挤到男孩头顶
+      want = { yaw: cabin.yaw + Math.PI - 0.35, dist: 2.2, pitch: 0.42 };
+    } else if (tower) {
+      boy.place(gallery.top.x, gallery.top.y, gallery.top.z, gallery.doorYaw + 0.35);
+      want = { yaw: gallery.doorYaw + 0.35 + 1.25, dist: 3.0, pitch: 0.3 };
+    } else if (prev === 'lighthouse') {
+      const e = gallery.entry;
+      boy.place(e.x, e.y, e.z, gallery.doorYaw);
+      want = { yaw: boy.yaw - Math.PI * 0.5, dist: 4.2, pitch: 0.32 };
+    } else {
+      const d = island.cabinDoor;
+      boy.place(d.x, d.y, d.z, cabin.yaw);
+      want = { yaw: boy.yaw + 0.35, dist: 3.6, pitch: 0.3 };
+    }
+    if (smooth) {
+      want.yaw = cam0.yaw + Math.atan2(Math.sin(want.yaw - cam0.yaw), Math.cos(want.yaw - cam0.yaw));
+      game.camTween = { from: cam0, to: want, t: 0 };
+    } else {
+      Object.assign(orbit, want);
+      orbit.follow(boy.position.clone().add(new THREE.Vector3(0, 0.7, 0)), 0, true);
+    }
   };
 
+  // 木屋进出：无黑屏，男孩穿过门口，镜头平滑跟随
   const transition = (space) => {
     if (game.busy) return;
-    game.busy = true; hud.setFade(true);
-    setTimeout(() => { game.setSpace(space); hud.setFade(false); game.busy = false; }, 260);
+    const tower = space === 'lighthouse' || game.space === 'lighthouse';
+    game.busy = true;
+    if (tower) {
+      hud.setFade(true);
+      setTimeout(() => { game.setSpace(space); hud.setFade(false); game.busy = false; }, 220);
+      return;
+    }
+    const from = boy.position.clone();
+    const to = (space === 'cabin' ? cabin.entry : island.cabinDoor).clone();
+    const via = space === 'cabin' ? [island.cabinDoor.clone(), to] : [cabin.exit.clone(), to];
+    game.doorWalk = { path: [from, ...via], space, t: 0 };
   };
+  game.transition = transition;
 
   game.context = () => {
     if (game.busy) return null;
     if (furniture.active) return furniture.active.i === furniture.active.seq.length - 1 ? { key: 'E', text: furniture.active.it.kind === 'bed' ? '起床' : '起身', fn: () => furniture.exit() } : null;
     if (skip.busy) return null;
     const p = boy.position;
+    if (game.space === 'cabin' && Math.hypot(p.x - cabin.exit.x, p.z - cabin.exit.z) < 0.6) return { key: 'E', text: '走出木屋', fn: () => transition('island') };
     const it = furniture.nearest(game.space);
     if (it) return { key: 'E', text: it.label, fn: () => furniture.enter(it) };
-    if (game.space === 'island' && Math.hypot(p.x - island.cabinDoor.x, p.z - island.cabinDoor.z) < 1.0) return { key: 'E', text: '进入木屋', fn: () => transition('cabin') };
-    if (game.space === 'cabin' && Math.hypot(p.x - cabin.exit.x, p.z - cabin.exit.z) < 0.8) return { key: 'E', text: '走出木屋', fn: () => transition('island') };
+    if (game.space === 'lighthouse') return Math.hypot(p.x - gallery.exit.x, p.z - gallery.exit.z) < 0.75 ? { key: 'E', text: '下灯塔', fn: () => transition('island') } : null;
+    if (game.space === 'island' && Math.hypot(p.x - island.cabinDoor.x, p.z - island.cabinDoor.z) < 1.1 && Math.abs(p.y - island.cabinDoor.y) < 0.3) return { key: 'E', text: '进入木屋', fn: () => transition('cabin') };
+    if (game.space === 'island' && Math.hypot(p.x - gallery.entry.x, p.z - gallery.entry.z) < 1.5) return { key: 'E', text: '登塔观景', fn: () => transition('lighthouse') };
     if (game.space === 'island' && skip.zone()) return { key: 'F', text: '按住蓄力打水漂', fn: () => { if (skip.begin()) setTimeout(() => skip.release(), 900); } };
     return null;
   };
@@ -179,7 +213,32 @@ async function boot() {
     }
     skip.update(dt, skip.state === 'charge' ? -side : 0, skip.state === 'charge' ? fwd : 0);
     const run = !!k('ShiftLeft', 'ShiftRight') || Math.hypot(touch.x, touch.y) >= 0.65;
-    boy.update(dt, move, game.world(), run);
+    if (game.doorWalk) {
+      const w = game.doorWalk;
+      w.t = Math.min(1, w.t + dt / 1.1);
+      const [a, b, c] = w.path;
+      const l0 = a.distanceTo(b), l1 = b.distanceTo(c), L = l0 + l1 || 1;
+      const u = THREE.MathUtils.smoothstep(w.t, 0.12, 1);
+      const s = u * L;
+      const [p0, p1, f] = s < l0 ? [a, b, s / (l0 || 1)] : [b, c, (s - l0) / (l1 || 1)];
+      const pos = p0.clone().lerp(p1, f);
+      const heading = Math.atan2(p1.x - p0.x, p1.z - p0.z);
+      boy.place(pos.x, pos.y, pos.z, heading);
+      boy.phase = (boy.phase + dt * 2.4) % 1;
+      boy.setPose(gaitPose(boy.phase, 0.36, 0.3 + 0.7 * Math.sin(Math.PI * u), 0));
+      cabin.setDoor(THREE.MathUtils.smoothstep(w.t, 0, 0.3));
+      if (w.t >= 1) { game.doorWalk = null; game.setSpace(w.space, true); game.busy = false; }
+    } else {
+      if (cabin.doorOpen > 0) cabin.setDoor(Math.max(0, cabin.doorOpen - dt * 2.2));
+      boy.update(dt, move, game.world(), run);
+    }
+    if (game.camTween) {
+      const c = game.camTween;
+      c.t = Math.min(1, c.t + dt / 0.8);
+      const u = c.t * c.t * (3 - 2 * c.t);
+      for (const k of ['yaw', 'dist', 'pitch']) orbit[k] = c.from[k] + (c.to[k] - c.from[k]) * u;
+      if (c.t >= 1) game.camTween = null;
+    }
     furniture.update(dt);
     island.update(game.time);
     atmo.update(game.time);

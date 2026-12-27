@@ -1,3 +1,4 @@
+import { K } from './cabinLayout.js';
 import * as THREE from 'three';
 import { glowTexture } from './island.js';
 
@@ -86,39 +87,14 @@ export function createAtmosphere(island) {
   core.scale.setScalar(3.2);
   group.add(core);
 
-  // 木屋暖窗
+  // 木屋门廊灯笼
   const C = island.props.wooden_cabin;
-  const wc = document.createElement('canvas'); wc.width = wc.height = 64;
-  const wg = wc.getContext('2d');
-  const gr = wg.createRadialGradient(32, 36, 2, 32, 32, 40);
-  gr.addColorStop(0, '#ffe0a0'); gr.addColorStop(0.6, '#ff9a40'); gr.addColorStop(1, '#c85a20');
-  wg.fillStyle = gr; wg.fillRect(0, 0, 64, 64);
-  wg.fillStyle = '#000'; wg.fillRect(29, 0, 6, 64); wg.fillRect(0, 29, 64, 6);
-  const wt = new THREE.CanvasTexture(wc); wt.colorSpace = THREE.SRGBColorSpace;
-  const winMat = new THREE.MeshBasicMaterial({ map: wt, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
   const haloMat = new THREE.SpriteMaterial({ map: tex, color: 0xffa040, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
-  const windows = [
-    // [x, y, z, w, h, ry]
-    [-0.07, 3.46, 1.12, 0.44, 0.36, 0],
-    [-0.515, 1.75, 1.05, 0.32, 0.33, 0],
-    [0.69, 1.74, 1.03, 0.43, 0.46, 0],
-    [-1.66, 1.77, -0.57, 0.66, 0.58, -Math.PI / 2],
-    [1.57, 1.77, -0.58, 0.66, 0.58, Math.PI / 2],
-  ];
-  for (const [x, y, z, w, h, ry] of windows) {
-    const pane = new THREE.Mesh(new THREE.PlaneGeometry(w, h), winMat);
-    pane.position.set(x, y, z); pane.rotation.y = ry;
-    C.holder.add(pane);
-    const halo = new THREE.Sprite(haloMat);
-    halo.position.set(x + Math.sin(ry) * 0.12, y, z + Math.cos(ry) * 0.12);
-    halo.scale.setScalar(Math.max(w, h) * 2.6);
-    C.holder.add(halo);
-  }
   const lantern = new THREE.Sprite(haloMat);
-  lantern.position.set(-1.216, 1.9, 1.2); lantern.scale.setScalar(0.9);
+  lantern.position.set(-1.216 * K, 1.9 * K, 1.2 * K); lantern.scale.setScalar(0.9);
   C.holder.add(lantern);
   const porchLight = new THREE.PointLight(0xffa850, 0, 6, 1.5);
-  porchLight.position.set(0.1, 1.8, 1.9);
+  porchLight.position.set(0.1 * K, 1.8 * K, 1.9 * K);
   C.holder.add(porchLight);
 
   // 黄昏萤火虫：在椰子树、木屋门廊和草地周围缓缓飘浮
@@ -152,7 +128,6 @@ export function createAtmosphere(island) {
     fireflies.visible = dusk > 0;
     bm.uniforms.uA.value = dusk * 0.85;
     beacon.visible = core.visible = dusk > 0;
-    winMat.opacity = dusk * 0.7;
     haloMat.opacity = dusk * 0.5;
     porchLight.intensity = dusk * 4;
     island.fire.dusk = dusk;

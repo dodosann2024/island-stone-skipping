@@ -36,7 +36,84 @@ export function installQA(game) {
   }
   const camera = () => game.camera;
 
+  const walkTo = (tx, tz, n, run = false) => {
+    for (let i = 0; i < n; i++) {
+      const d = V(tx - boy.position.x, 0, tz - boy.position.z);
+      if (d.length() < 0.05) break;
+      boy.update(1 / 60, d.normalize(), island, run);
+    }
+  };
   const shots = {
+    v4_porch() {
+      clear();
+      const s = island.cabinLocal(0.19, 0, 3.9), t = island.cabinLocal(0.19, 0, 2.0);
+      boy.place(s.x, island.getTerrainHeight(s.x, s.z), s.z, cabin.yaw + Math.PI);
+      walkTo(t.x, t.z, 240);
+      for (let i = 0; i < 40; i++) boy.update(1 / 60, V(0, 0, 0), island, false);
+      boy.place(boy.position.x, boy.position.y, boy.position.z, cabin.yaw + 0.3);
+      for (let i = 0; i < 30; i++) boy.update(1 / 60, V(0, 0, 0), island, false);
+      cam(island.cabinLocal(1.6, 2.3, 6.4), island.cabinLocal(0.1, 1.2, 2.1));
+      ocean.update(game.time, game.camera, boy.position);
+      game.render(); hud.setPrompt(null);
+    },
+    v4_jump() {
+      clear();
+      const L = island.log, tx = L.x, tz = L.z;
+      const fx = tx + Math.sin(L.yaw) * 0.75, fz = tz + Math.cos(L.yaw) * 0.75;
+      boy.place(fx, island.getTerrainHeight(fx, fz), fz, L.yaw + Math.PI);
+      boy.speed = 1.0; boy.jump();
+      for (let i = 0; i < 100; i++) {
+        const d = V(tx - boy.position.x, 0, tz - boy.position.z);
+        boy.update(1 / 60, d.length() > 0.05 ? d.normalize() : V(0, 0, 0), island, false);
+      }
+      boy.place(boy.position.x, boy.position.y, boy.position.z, L.yaw + 0.5);
+      for (let i = 0; i < 30; i++) boy.update(1 / 60, V(0, 0, 0), island, false);
+      const p = boy.position.clone();
+      cam(p.clone().add(V(0.9, 0.75, 2.3)), p.clone().add(V(0, 0.3, 0)));
+      ocean.update(game.time, game.camera, p);
+      game.render(); hud.setPrompt(null);
+    },
+    v4_inside() {
+      clear('cabin');
+      const b = cabin.toWorld(V(0.05, 0, 1.25));
+      boy.place(b.x, b.y, b.z, cabin.yaw + 0.7);
+      game.camera.fov = 60; game.camera.updateProjectionMatrix();
+      cam(cabin.toWorld(V(1.5, 1.4, 0.6)), cabin.toWorld(V(0.6, 1.2, 1.87)));
+      settle(); hud.setPrompt(null);
+    },
+    v4_outside() {
+      clear();
+      game.camera.fov = 55; game.camera.updateProjectionMatrix();
+      cam(cabin.toWorld(V(-3.0, 1.8, 0.6)), cabin.toWorld(V(0.0, 0.7, -0.6)));
+      settle(); hud.setPrompt(null);
+    },
+    v4_lighthouse() {
+      clear('lighthouse');
+      const G = island.gallery;
+      const p = G.at(1.25, 0.6);
+      boy.place(p.x, p.y, p.z, G.doorYaw + 0.6);
+      const c = G.at(3.6, 1.5); c.y += 1.7;
+      const l = p.clone().add(V(0.6, 0.2, 1.2));
+      cam(c, l);
+      settle(); hud.setPrompt(null);
+    },
+    v4_grass() {
+      clear();
+      const T = island.terrain;
+      cam(V(1.2, T.at(1.2, 2.6) + 0.75, 2.6), V(3.2, T.at(3.2, 4.6) - 0.2, 4.8));
+      settle(); hud.setPrompt(null);
+    },
+    v4_walk() {
+      clear();
+      const m = travel(-6.4, 8.6, 1, 0, 60, false);
+      for (let i = 0; i < 80 && Math.abs(boy.phase - 0.04) > 0.015; i++) {
+        game.time += 1 / 120; boy.update(1 / 120, m, island, false); game.prints.update(game.time);
+      }
+      const p = boy.position.clone();
+      cam(p.clone().add(V(0.7, 0.65, 1.7)), p.clone().add(V(0, 0.55, 0)));
+      ocean.update(game.time, game.camera, p);
+      game.render(); hud.setPrompt(null);
+    },
     v3_shore() {
       clear();
       boy.place(0, island.getTerrainHeight(0, 6), 6, 0);
@@ -80,7 +157,7 @@ export function installQA(game) {
     v3_cabin() {
       clear('cabin');
       game.camera.fov = 78; game.camera.updateProjectionMatrix();
-      cam(V(1.75, 61.85, -1.75), V(-1.1, 61.75, 1.6));
+      cam(cabin.toWorld(V(1.5, 1.8, -1.6)), cabin.toWorld(V(-0.8, 1.4, 1.6)));
       settle();
       hud.setPrompt(null);
     },
@@ -125,14 +202,14 @@ export function installQA(game) {
       clear('cabin');
       use('bed');
       game.camera.fov = 64; game.camera.updateProjectionMatrix();
-      cam(V(-0.6, 62.0, 1.85), V(0.6, 60.7, -1.2));
+      cam(cabin.toWorld(V(-0.5, 1.9, 1.6)), cabin.toWorld(V(0.6, 0.7, -1.0)));
       settle();
     },
     cabin_paintings() {
       clear('cabin');
       use('bed');
       game.camera.fov = 66; game.camera.updateProjectionMatrix();
-      cam(V(0.0, 61.7, 1.9), V(0.0, 61.2, -1.2));
+      cam(cabin.toWorld(V(0.0, 1.6, 1.6)), cabin.toWorld(V(0.0, 1.2, -1.2)));
       settle();
       hud.setPrompt(null);
     },
@@ -182,21 +259,22 @@ export function installQA(game) {
       furniture.active.t = 0;
       const feet = it.approach.clone();
       const mid = feet.clone().lerp(cabin.sandalAnchor, 0.5);
-      cam(mid.clone().add(V(0.75 * cabin.bedSide, 0.38, 0.55)), mid.clone().add(V(0, 0.06, 0)));
+      cam(mid.clone().add(V(0.75 * cabin.bedSide, 0.38, 0.55).applyAxisAngle(V(0, 1, 0), cabin.yaw)), mid.clone().add(V(0, 0.06, 0)));
       settle();
     },
     bed_sleep_closeup() {
       clear('cabin');
       use('bed');
-      const h = boy.rig.bonePos('Head').add(V(0, 0.1, -0.08));
-      cam(h.clone().add(V(0.18, 0.62, 0.32)), h);
+      const up = V(0, 1, 0);
+      const h = boy.rig.bonePos('Head').add(V(0, 0.1, -0.08).applyAxisAngle(up, cabin.yaw));
+      cam(h.clone().add(V(0.18, 0.62, 0.32).applyAxisAngle(up, cabin.yaw)), h);
       settle();
     },
     bed_sleep_full() {
       clear('cabin');
       const it = use('bed');
       const c = it.f.toWorld(V(0.3, 0.45, -0.1));
-      cam(it.f.toWorld(V(2.1 * cabin.bedSide, 1.9, 1.5)), c);
+      cam(it.f.toWorld(V(1.9 * cabin.bedSide, 1.8, 1.4)), c);
       settle();
     },
     lounger() {

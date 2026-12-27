@@ -4,7 +4,7 @@ import { loadModel, loadTexture } from '../world/assets.js';
 import { Rig, blendPose, BRIM } from './rig.js';
 import { gaitPose, gaitStride, aliveIdle, standOnSlope, jumpPose, landPose } from './gait.js';
 
-const JUMP_V = 4.6, GRAVITY = 14;
+const JUMP_V = 5.0, GRAVITY = 14;
 
 function tuneMaterial(m) {
   m.metalness = 0;
@@ -149,7 +149,7 @@ export class CharacterController {
   // 请求跳跃；落地前 0.1 秒内按下也会被缓存
   jump() { if (!this.locked) this.jumpBuffer = 0.1; }
   get airborne() { return this.air; }
-  resetJump() { this.air = false; this.vy = 0; this.airT = 0; this.landT = 1; this.jumpBuffer = 0; this.coyote = 0.1; this.airBlend = 0; this.groundY = this.position.y; }
+  resetJump() { this.air = false; this.vy = 0; this.airT = 0; this.landT = 1; this.jumpBuffer = 0; this.coyote = 0.1; this.airBlend = 0; this.groundY = this.position.y; this.takeoff = this.position.y; }
 
   // 移动：input 为世界空间方向
   update(dt, move, world, run) {
@@ -160,7 +160,8 @@ export class CharacterController {
     if (!this.air) {
       this.speed += (target - this.speed) * (1 - Math.exp(-dt * (target > this.speed ? 7 : 9)));
       if (this.speed < 0.02 && !target) this.speed = 0;
-    } else if (target) this.speed += (target - this.speed) * (1 - Math.exp(-dt * 2.5));
+    } else if (target) this.speed += (Math.max(target, 1.3) - this.speed) * (1 - Math.exp(-dt * 5));
+    else this.speed *= Math.exp(-dt * 4);
     if (target) {
       const want = Math.atan2(move.x, move.z);
       let d = want - this.yaw;
@@ -178,7 +179,10 @@ export class CharacterController {
       for (const a of [0, 0.5, -0.5, 1.0, -1.0, 1.35, -1.35]) {
         const s = step * Math.cos(a * 0.6), dx = Math.sin(this.yaw + a), dz = Math.cos(this.yaw + a);
         const nx = x + dx * s, nz = z + dz * s;
-        if (world.canWalk(x, z, nx, nz) && (!this.air || world.getTerrainHeight(nx, nz) < this.position.y + 0.12)) {
+        const ok = this.air && world.canAir
+          ? world.canAir(x, z, nx, nz, this.position.y, this.takeoff)
+          : world.canWalk(x, z, nx, nz) && (!this.air || world.getTerrainHeight(nx, nz) < this.position.y + 0.12);
+        if (ok) {
           moved = s;
           this.position.x = nx; this.position.z = nz;
           break;
@@ -202,23 +206,29 @@ export class CharacterController {
 
     // 跳跃物理：土狼时间 + 输入缓存
     if (this.jumpBuffer > 0 && this.coyote > 0 && !this.override) {
-      this.air = true; this.vy = JUMP_V; this.airT = 0; this.jumpBuffer = 0; this.coyote = 0;
+      this.air = true; this.vy = world.jumpV || JUMP_V; this.airT = 0; this.jumpBuffer = 0; this.coyote = 0; this.takeoff = this.position.y;
       this.onJump?.();
     }
     this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
+    // 走出高台边缘时自然下落
+    if (!this.air && world.canAir && gy < this.position.y - 0.3) {
+      this.air = true; this.vy = 0; this.airT = 0.15; this.coyote = 0.1; this.takeoff = this.position.y;
+    }
     if (this.air) {
       this.airT += dt;
       this.coyote = Math.max(0, this.coyote - dt);
       this.vy -= GRAVITY * dt;
       this.position.y += this.vy * dt;
-      if (this.vy <= 0 && this.position.y <= gy) {
+      if ((this.vy <= 0 || this.position.y < gy - 0.05) && this.position.y <= gy) {
         this.position.y = gy;
         this.air = false; this.vy = 0; this.landT = 0; this.coyote = 0.1;
+        world.onLanded?.(this.position.x, this.position.z, this.takeoff);
         this.onLand?.();
       }
     } else {
       this.coyote = 0.1;
       this.landT += dt;
+      world.onGround?.(this.position.x, this.position.z);
       this.position.y += (gy - this.position.y) * Math.min(1, dt * 18);
       if (Math.abs(gy - this.position.y) > 0.5) this.position.y = gy;
     }
@@ -232,7 +242,7 @@ export class CharacterController {
     const rel = (side, d) => {
       const k = side === 'L' ? 0.07 : -0.07;
       const h = surf(this.position.x + fx * d + fz * k, this.position.z + fz * d - fx * k);
-      return THREE.MathUtils.clamp(h - this.position.y, -0.1, 0.1);
+      return THREE.MathUtils.clamp(h - this.position.y, -0.05, 0.05);
     };
     // 站定片刻后才开始好奇张望
     this.idleT = this.speed > 0.05 || this.override || this.air ? 0 : (this.idleT || 0) + dt;

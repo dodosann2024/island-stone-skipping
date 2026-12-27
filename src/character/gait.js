@@ -12,11 +12,11 @@ const mix = (a, b, t) => a + (b - a) * t;
 
 // 走路与跑步的步幅、支撑占比
 export const gaitDuty = (run) => mix(0.6, 0.36, run);
-export const gaitStride = (run) => mix(0.38, 0.64, run);
+export const gaitStride = (run) => mix(0.34, 0.64, run);
 
 function legIK(dz, dy) {
   // dz 向前，dy 向下（髋到踝）
-  const maxR = (THIGH + SHIN) * 0.985;
+  const maxR = (THIGH + SHIN) * 0.996;
   const d = Math.min(Math.max(Math.hypot(dz, dy), 0.07), maxR);
   const base = Math.atan2(dz, dy);
   const a = Math.acos(Math.min(1, Math.max(-1, (THIGH * THIGH + d * d - SHIN * SHIN) / (2 * THIGH * d))));
@@ -42,15 +42,15 @@ function footTrack(p, duty, reach, run) {
     const u = p / duty;
     const z = reach * (0.5 - u);
     // 脚跟触地 → 全脚掌 → 蹬离
-    const heel = (1 - smooth(u / 0.18)) * mix(-0.22, -0.08, run);
+    const heel = (1 - smooth(u / 0.18)) * mix(-0.14, -0.08, run);
     const off = smooth((u - mix(0.62, 0.5, run)) / mix(0.38, 0.5, run));
-    return { z, lift: off * mix(0.018, 0.03, run), pitch: heel + off * mix(0.42, 0.6, run) };
+    return { z, lift: off * mix(0.008, 0.03, run), pitch: heel + off * mix(0.26, 0.6, run) };
   }
   const u = (p - duty) / (1 - duty);
   // 走路：柔和抬脚前摆
   const wz = reach * (-0.5 + smooth(u));
-  const wl = Math.sin(Math.PI * Math.pow(u, 0.85)) * 0.055 + 0.018 * (1 - smooth(u / 0.3));
-  const wp = mix(0.42, -0.22, smooth((u - 0.1) / 0.85));
+  const wl = Math.sin(Math.PI * Math.pow(u, 0.8)) * 0.012 + 0.006 * (1 - smooth(u / 0.3));
+  const wp = mix(0.26, -0.14, smooth((u - 0.1) / 0.85));
   // 跑步：后脚跟向上踢起 → 前膝高抬 → 向前伸出落地
   const rz = reach * (-0.5 + smooth((u - 0.15) / 0.75)) + 0.05 * Math.sin(Math.PI * smooth((u - 0.35) / 0.65));
   const kick = Math.sin(Math.PI * Math.min(1, u / 0.62)) ;
@@ -73,26 +73,35 @@ export function gaitPose(phase, stride, amount, jog = 0, ground = null) {
     const t = footTrack((phase + off) % 1, duty, reach, run);
     tracks[side] = t;
     const z = t.z * A;
-    feet[side] = !ground ? 0 : typeof ground === 'function' ? ground(side, z) : ground[side];
+    const gh = !ground ? 0 : typeof ground === 'function' ? ground(side, z) : ground[side];
+    // 行走时只轻微贴合地面起伏，避免膝盖被地形噪声压弯
+    feet[side] = Math.max(-0.01, Math.min(0.01, gh)) * 0.3;
   }
   const low = Math.min(0, feet.L, feet.R);
   // 走路：支撑中期最高；跑步：腾空期最高、着地时下沉
   const c2 = Math.cos((phase - duty * 0.5) * TAU * 2);
-  const walkBob = 0.006 * c2;
+  // 走路：支撑腿基本伸直，骨盆随步幅自然起伏约 2cm
+  const legL = (THIGH + SHIN) * 0.99;
+  let need = 0;
+  for (const [side, off] of [['L', 0], ['R', 0.5]]) {
+    if ((phase + off) % 1 >= duty) continue;
+    const z = tracks[side].z * A;
+    need = Math.max(need, (HIP - ANKLE) - Math.sqrt(Math.max(0, legL * legL - z * z)));
+  }
+  const walkY = -Math.min(0.018, Math.max(0.002, need));
   const runBob = -0.022 * c2;
-  const drop = mix(0.02, 0.026, run);
-  const pelvisY = low + (-drop + mix(walkBob, runBob, run)) * A;
+  const pelvisY = low + mix(walkY, -0.026 + runBob, run) * A;
   const sway = Math.cos((phase - duty * 0.5) * TAU) * mix(0.01, 0.006, run) * A;
   pose.offset = [sway, pelvisY, 0];
 
   // 左脚在前时左髋前送，肩部反向扭转
   const ph = Math.cos(phase * TAU);
-  const twist = ph * mix(0.1, 0.2, run) * A;
-  const lean = mix(0.06, 0.36, run) * A; // 跑步前倾约 17°
-  const roll = Math.cos((phase - duty * 0.5) * TAU) * mix(0.035, 0.03, run) * A;
-  pose.Pelvis = [lean * 0.45, -twist * 0.55, roll];
-  pose.Spine = [lean * 0.35, twist * 0.6, -roll * 0.6];
-  pose.Chest = [lean * 0.2 + c2 * 0.012 * run * A, twist * 0.85, -roll * 0.4];
+  const twist = ph * mix(0.07, 0.2, run) * A;
+  const lean = mix(0.045, 0.3, run) * A; // 走路约 2.5°，跑步约 15°
+  const roll = Math.cos((phase - duty * 0.5) * TAU) * mix(0.02, 0.03, run) * A;
+  pose.Pelvis = [lean * 0.45, -twist * mix(1, 0.55, run), roll];
+  pose.Spine = [lean * 0.35, twist * mix(0.9, 0.6, run), -roll * 0.6];
+  pose.Chest = [lean * 0.2 + c2 * 0.012 * run * A, twist * mix(0.9, 0.85, run), -roll * 0.4];
   pose.Neck = [-lean * 0.25, -twist * 0.45, 0];
   pose.Head = [-lean * 0.3 - c2 * 0.02 * run * A, -twist * 0.4, 0];
 
@@ -114,14 +123,14 @@ export function gaitPose(phase, stride, amount, jog = 0, ground = null) {
       T[0] = nt - pel; K[0] = nk; F[0] = -(nt + nk) + pitch;
     }
     // 手臂与同侧腿反向摆动
-    const s = Math.cos(p * TAU - 0.25);
-    const amp = mix(0.4, 0.78, run) * A;
-    const bias = mix(0.02, 0.05, run) * A;
-    pose['UpperArm' + side] = [s * amp + bias - lean * 0.2, 0, (mix(-0.13, -0.02, run) ) * sg];
-    // 走路屈肘约 18°，跑步屈肘约 80°
-    const elbow = mix(0.31 + 0.08 * -s, 1.4 + 0.12 * -s, run);
-    pose['Forearm' + side] = [-mix(0.1, elbow, A), 0, -mix(0.04, 0.18, run) * sg * A];
-    pose['Hand' + side] = [0.05 * A, 0, 0];
+    const s = Math.cos(p * TAU - mix(0.35, 0.25, run));
+    const amp = mix(0.31, 0.78, run) * A;
+    const bias = mix(0.0, 0.05, run) * A;
+    pose['UpperArm' + side] = [s * amp + bias - lean * mix(1, 0.2, run), 0, (mix(-0.14, -0.02, run)) * sg];
+    // 走路屈肘约 13°，跑步屈肘约 80°
+    const elbow = mix(0.22 + 0.04 * -s, 1.4 + 0.12 * -s, run);
+    pose['Forearm' + side] = [-mix(0.1, elbow, A), 0, -mix(0.0, 0.18, run) * sg * A];
+    pose['Hand' + side] = [mix(0.02, 0.05, run) * A, 0, 0];
   }
   return pose;
 }
@@ -179,6 +188,8 @@ export function landPose(k) {
 // 站立时双脚贴合不平地面
 export function standOnSlope(pose, L, R) {
   if (Math.abs(L) < 0.01 && Math.abs(R) < 0.01) return pose;
+  // 起伏较大时只适度屈膝，避免单腿折起
+  L = Math.max(-0.02, Math.min(0.02, L)); R = Math.max(-0.02, Math.min(0.02, R));
   const low = Math.min(0, L, R);
   pose.offset = [0, low, 0];
   for (const [side, h] of [['L', L], ['R', R]]) {

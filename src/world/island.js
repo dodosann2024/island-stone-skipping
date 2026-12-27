@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { SCALE } from '../config/scale.js';
 import { loadModel, styleObject } from './assets.js';
-import { Heightfield } from './heightfield.js';
+import { Heightfield, SurfaceStack } from './heightfield.js';
+import { K, PORCH, CABIN_DOOR_X } from './cabinLayout.js';
+import { createLighthouseGallery } from './lighthouseGallery.js';
 import { buildNav, onPath } from './navgrid.js';
 import { createBeach } from './sand.js';
 
-const NAMES = ['island_base', 'coconut_palm', 'wooden_cabin', 'wooden_pier', 'lighthouse', 'bench', 'campfire', 'campfire_log', 'lounge_chair'];
+const NAMES = ['island_base', 'coconut_palm', 'wooden_cabin_open', 'wooden_pier', 'lighthouse', 'bench', 'campfire', 'campfire_log', 'lounge_chair'];
 
 function softDot(inner = 'rgba(255,255,255,1)') {
   const c = document.createElement('canvas');
@@ -145,7 +147,7 @@ export async function createIsland(scene) {
     props[name] = p;
     return p;
   }
-  const boxCollider = (p, hx, hz, ox = 0, oz = 0) => colliders.push({ type: 'box', x: p.x, z: p.z, yaw: p.yaw, hx, hz, ox, oz });
+  const boxCollider = (p, hx, hz, ox = 0, oz = 0, extra = {}) => colliders.push({ type: 'box', x: p.x, z: p.z, yaw: p.yaw, hx, hz, ox, oz, ...extra });
 
   // 木栈桥
   const pierInner = styleObject(gltfs.wooden_pier.scene);
@@ -161,19 +163,38 @@ export async function createIsland(scene) {
   const pierRect = { x0: -0.95, x1: 0.95, z0: pierZ - 3.75, z1: pierZ + 3.45 };
 
   const lighthouse = prop('lighthouse', { x: -2.0, z: -8.0, yaw: 0.25, sink: 0.25, foot: 0.6 });
-  colliders.push({ type: 'circle', x: -2.0, z: -8.0, r: 1.9 });
+  // 灯塔塔身实心；石基与下层台阶可跳上去
+  colliders.push({ type: 'circle', x: -2.0, z: -8.0, r: 1.12 });
 
-  const cabin = prop('wooden_cabin', { x: 6.0, z: 1.0, yaw: -0.38, scale: SCALE.cabin.exteriorScale, sink: 0.08, foot: 0.75 });
-  // 抬高木屋，让门廊露出草坡，并用石基补齐低处缝隙
-  cabin.holder.position.y += 0.32;
+  const cabin = prop('wooden_cabin_open', { x: 6.0, z: 0.9, yaw: -0.5, scale: SCALE.cabin.exteriorScale, sink: 0.08, foot: 0.75 });
+  props.wooden_cabin = cabin;
+  cabin.holder.name = 'wooden_cabin';
+  const cabinLocal = (x, y, z) => new THREE.Vector3(x, y, z).applyMatrix4(cabin.holder.matrixWorld);
+  // 抬高木屋，让门廊露出草坡、最下一级台阶贴地
   cabin.holder.updateMatrixWorld(true);
-  const plinth = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.8, 3.6), new THREE.MeshStandardMaterial({ color: 0x7d776c, roughness: 1 }));
-  plinth.position.set(-0.05, -0.2, -0.55);
+  const foot = cabinLocal(0.16 * K, 0, 2.8 * K);
+  cabin.holder.position.y = terrain.at(foot.x, foot.z) - 0.1;
+  cabin.holder.updateMatrixWorld(true);
+  const sc = document.createElement('canvas'); sc.width = 512; sc.height = 256;
+  const sg = sc.getContext('2d'); sg.fillStyle = '#5c574e'; sg.fillRect(0, 0, 512, 256);
+  for (let r = 0; r < 4; r++) for (let x = -(r % 2) * 40; x < 512; x += 80) {
+    const v = 120 + ((x * 7 + r * 31) % 30);
+    sg.fillStyle = `rgb(${v},${v - 6},${v - 16})`; sg.beginPath(); sg.roundRect(x + 4, r * 64 + 4, 72, 56, 18); sg.fill();
+  }
+  const st = new THREE.CanvasTexture(sc); st.colorSpace = THREE.SRGBColorSpace; st.wrapS = st.wrapT = THREE.RepeatWrapping; st.repeat.set(3, 1);
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(3.5 * K, 1.4, 3.62 * K), new THREE.MeshStandardMaterial({ map: st, roughness: 1 }));
+  plinth.position.set(-0.03 * K, -0.6, -0.66 * K);
   plinth.receiveShadow = true;
   cabin.holder.add(plinth);
-  boxCollider(cabin, 1.8, 2.35, 0, -0.05);
-  const cabinDoor = new THREE.Vector3(0.15, 0, 2.95).applyMatrix4(cabin.holder.matrixWorld);
-  cabinDoor.y = terrain.at(cabinDoor.x, cabinDoor.z);
+  const porchPlinth = new THREE.Mesh(new THREE.BoxGeometry(2.6 * K, 1.2, 0.95 * K), plinth.material);
+  porchPlinth.position.set(-0.18 * K, -0.5, 1.58 * K);
+  porchPlinth.receiveShadow = true;
+  cabin.holder.add(porchPlinth);
+  // 外观模型是单面壳，双面渲染避免从室内看到背面空洞
+  cabin.inner.traverse((o) => { if (o.isMesh) o.material.side = THREE.DoubleSide; });
+  for (const [x0, x1, z0, z1] of PORCH.walls) boxCollider(cabin, (x1 - x0) / 2, (z1 - z0) / 2, (x0 + x1) / 2, (z0 + z1) / 2);
+  const cabinY = cabin.holder.position.y;
+  const cabinDoor = cabinLocal(CABIN_DOOR_X, PORCH.deck.y, 1.5 * K);
 
   const campfire = prop('campfire', { x: -4.4, z: 7.2, scale: 0.74, sink: 0.02, foot: 0.7 });
   colliders.push({ type: 'circle', x: campfire.x, z: campfire.z, r: 0.7 });
@@ -197,17 +218,18 @@ export async function createIsland(scene) {
   const logX = -5.9, logZ = 6.2;
   const logYaw = Math.atan2(campfire.x - logX, campfire.z - logZ);
   const log = prop('campfire_log', { x: logX, z: logZ, yaw: logYaw, scale: [0.76, 0.66, 0.66], sink: 0.01 });
-  boxCollider(log, log.size.x / 2, log.size.z / 2);
+  boxCollider(log, log.size.x / 2, log.size.z / 2, 0, 0, { standable: true });
 
   const bench = prop('bench', { x: 2.6, z: 7.4, yaw: -0.15, scale: [SCALE.bench.width / 2.0, SCALE.bench.height / 1.206, SCALE.bench.depth / 0.948], sink: 0.005 });
-  boxCollider(bench, bench.size.x / 2, bench.size.z / 2);
+  boxCollider(bench, bench.size.x / 2, bench.size.z / 2, 0, 0, { standable: true });
+  boxCollider(bench, bench.size.x / 2, 0.03, 0, -0.13, { low: true }); // 椅背
   const L = SCALE.lounger;
   const lounger = prop('lounge_chair', { x: 5.6, z: 7.0, yaw: -0.3, scale: [L.width / 1.052, L.height / 1.276, L.length / 1.65], sink: 0.005 });
   boxCollider(lounger, lounger.size.x / 2, lounger.size.z / 2);
 
   // 椰子树：以树干根部为锚点
   const wind = { value: 0 };
-  const palms = [[8.6, 4.6, 1.0, 0.5], [8.6, -1.8, 0.92, 2.1], [-8.2, 4.8, 1.02, -0.8], [-7.4, -0.4, 0.9, 1.5], [3.6, -5.4, 0.95, -2.2], [-6.4, -5.6, 0.86, 0.9]];
+  const palms = [[9.6, 5.6, 0.95, 0.5], [9.3, -3.0, 0.9, 2.1], [-8.2, 4.8, 1.02, -0.8], [-7.4, -0.4, 0.9, 1.5], [3.6, -5.4, 0.95, -2.2], [-6.4, -5.6, 0.86, 0.9]];
   styleObject(gltfs.coconut_palm.scene);
   const palmHolders = [];
   for (const [x, z, s, yaw] of palms) {
@@ -243,7 +265,7 @@ export async function createIsland(scene) {
   }
   function ramp(z) { const f = THREE.MathUtils.clamp((z + 7.5) / 0.1, 0, stairH.length - 1.001), i = Math.floor(f); return stairH[i] + (stairH[i + 1] - stairH[i]) * (f - i); }
 
-  function getTerrainHeight(x, z) {
+  function baseHeight(x, z) {
     const g = terrain.at(x, z);
     if (z < -0.4 && z > -6.8 && onPath(x, z)) {
       const w = THREE.MathUtils.smoothstep(-z, 0.4, 0.9) * (1 - THREE.MathUtils.smoothstep(-z, 6.2, 6.8));
@@ -256,36 +278,124 @@ export async function createIsland(scene) {
     return g;
   }
 
-  function blocked(x, z, r = SCALE.child.radius) {
+  // 多层可站立表面
+  const surfaces = new SurfaceStack(baseHeight);
+  const cbox = (b, tag, walk) => surfaces.addBox({ x: cabin.x, z: cabin.z, yaw: cabin.yaw, x0: b.x0, x1: b.x1, z0: b.z0, z1: b.z1, y: cabinY + b.y, tag, walk });
+  cbox(PORCH.deck, 'porch', true);
+  for (const s of PORCH.steps) cbox(s, 'steps', true);
+  const standable = (obj, tag, o = {}) => {
+    obj.userData.standable = tag;
+    const f = new Heightfield(obj, { cell: 0.04, floor: -5, maxY: o.maxY ?? Infinity });
+    return surfaces.addField(f, { tag, accept: o.accept, cap: o.cap });
+  };
+  standable(log.holder, 'log');
+  // 长椅：座面可站，椅背不作为落脚点
+  bench.holder.userData.standable = 'bench';
+  surfaces.addBox({ x: bench.x, z: bench.z, yaw: bench.yaw, x0: -0.62, x1: 0.62, z0: -0.08, z1: 0.14, y: bench.holder.position.y + 0.35, tag: 'bench' });
+  standable(lighthouse.holder, 'lighthouseBase', { maxY: lighthouse.holder.position.y + 2.1, accept: (x, z) => Math.hypot(x - lighthouse.x, z - lighthouse.z) > 1.0 });
+  // 栈桥边缘与桩顶
+  surfaces.addField(pierField, { tag: 'pier', accept: (x, z, y) => !onPier(x, z) && y > deckY - 0.12 && Math.abs(x) < 1.6 });
+
+  const _s = {};
+  function getTerrainHeight(x, z) { return surfaces.sample(x, z, Infinity, _s).y; }
+  const layerAt = (x, z) => surfaces.sample(x, z, Infinity, _s).layer;
+  const cco = Math.cos(cabin.yaw), csi = Math.sin(cabin.yaw);
+  const apron = (x, z) => {
+    const dx = x - cabin.x, dz = z - cabin.z, lx = dx * cco - dz * csi, lz = dx * csi + dz * cco;
+    return lx > -0.9 * K && lx < 1.2 * K && lz > 2.6 * K && lz < 3.4 * K;
+  };
+  const onStairs = (x, z) => { const L = layerAt(x, z); return L ? L.walk : apron(x, z); };
+
+  function blocked(x, z, r = SCALE.child.radius, solidOnly = false) {
     for (const c of colliders) {
+      if (solidOnly && c.standable) continue;
       if (c.type === 'circle') {
         if (Math.hypot(x - c.x, z - c.z) < c.r + r) return true;
       } else {
         const dx = x - c.x, dz = z - c.z, co = Math.cos(c.yaw), si = Math.sin(c.yaw);
         const lx = dx * co - dz * si - c.ox, lz = dx * si + dz * co - c.oz;
-        if (Math.abs(lx) < c.hx + r && Math.abs(lz) < c.hz + r) return true;
+        const rr = c.low ? Math.min(r, 0.06) : r;
+        if (Math.abs(lx) < c.hx + rr && Math.abs(lz) < c.hz + rr) return true;
       }
     }
     return false;
   }
 
-  const nav = buildNav(getTerrainHeight, (x, z) => blocked(x, z), [0, 7.5], { free: (x, z) => onPier(x, z) || onPier(x, z + 0.3) });
+  const solid = (x, z) => blocked(x, z, SCALE.child.radius, true);
+  const nav = buildNav(getTerrainHeight, (x, z) => blocked(x, z) || (layerAt(x, z) && !onStairs(x, z)), [0, 7.5], {
+    free: (x, z) => onPier(x, z) || onPier(x, z + 0.3), stairs: onStairs, solid,
+  });
+  const REACH = 0.85;
+  // 身体半径内的最高表面，防止脚边穿进台阶或石块
+  function footTop(x, z) {
+    let h = getTerrainHeight(x, z);
+    for (let i = 0; i < 6; i++) {
+      const a = i / 6 * Math.PI * 2;
+      const v = getTerrainHeight(x + Math.cos(a) * 0.1, z + Math.sin(a) * 0.1);
+      if (v > h) h = v;
+    }
+    return h;
+  }
   function canWalk(fx, fz, x, z) {
     const h0 = getTerrainHeight(fx, fz), h1 = getTerrainHeight(x, z);
     if (h1 < 0.03) return false;
-    const path = onPath(x, z) || onPath(fx, fz);
-    if (Math.abs(h1 - h0) > (path ? 0.55 : SCALE.step + 0.06)) return false;
-    if (!nav.at(x, z)) return false;
-    return !blocked(x, z);
+    if (solid(x, z)) return false;
+    const stairs = onStairs(x, z) || onStairs(fx, fz);
+    const path = onPath(x, z) || onPath(fx, fz) || stairs;
+    const dh = h1 - h0;
+    const stepUp = stairs ? 0.26 : path ? 0.55 : SCALE.step + 0.06;
+    if (dh > stepUp) return false;
+    const L1 = layerAt(x, z), L0 = layerAt(fx, fz);
+    // 道具表面只能跳上去
+    if (L1 && !L1.walk && (!L0 || L0 !== L1) && dh > 0.05) return false;
+    if (blocked(x, z) && !(L0 && L1 === L0) && !(L0 && !L1) && !blocked(fx, fz)) return false;
+    if (nav.at(x, z)) return dh > -(path ? 0.55 : 0.3) || ((!!L0 || !nav.at(fx, fz) || nav.climber) && dh > -2.5);
+    // 站在攀上的高处：可以在顶面走动，也可以走下去
+    const fromNav = nav.at(fx, fz);
+    const free = !fromNav || !!L0 || blocked(fx, fz) || nav.climber;
+    if (!nav.canStand(x, z)) {
+      // 陡峭边缘：允许向下迈过，落到下方可站立处
+      if (!free) return false;
+      if (!nav.canStand(fx, fz) && nav.nearStand(x, z) && dh < 0.1) return true;
+      if (dh > 0.04 || dh < -2.5) return false;
+      const dx = x - fx, dz = z - fz, l = Math.hypot(dx, dz) || 1;
+      for (const t of [0.1, 0.2, 0.3, 0.4, 0.5]) {
+        const ax = x + dx / l * t, az = z + dz / l * t;
+        if (solid(ax, az)) return false;
+        if (nav.canStand(ax, az)) { const ah = getTerrainHeight(ax, az); return ah > 0.03 && ah <= h0 + 0.2 && ah > h0 - 2.5; }
+      }
+      return false;
+    }
+    if (!free && !stairs) return false;
+    return dh > -2.5;
+  }
+  // 空中移动：可越过不高于脚底 +0.15 的障碍，并落在合理的高处
+  function canAir(fx, fz, x, z, y, takeoff) {
+    if (solid(x, z)) return false;
+    const h1 = getTerrainHeight(x, z);
+    if (h1 < 0.03) return false;
+    if (!nav.at(x, z) && !nav.canStand(x, z)) {
+      // 空中可以掠过狭窄的陡边
+      if (h1 > y + 0.05 || h1 < takeoff - 2.5 || blocked(x, z)) return false;
+      return nav.nearStand(x, z);
+    }
+    if (h1 > y + 0.15) return false;
+    if (h1 > takeoff + REACH) return false;
+    // 道具碰撞盒边缘：身体不能擦进道具
+    if (blocked(x, z) && footTop(x, z) > y + 0.15) return false;
+    if (h1 < takeoff - (nav.climber ? 2.5 : 1.6)) return false;
+    // 道具碰撞盒内部若没有可站立的面，不允许穿进去
+    if (blocked(x, z, 0) && !layerAt(x, z) && !blocked(fx, fz, 0)) return false;
+    return true;
   }
 
-  const inLighthouse = (p) => { const ly = p.y - lighthouse.holder.position.y; return ly > -1 && ly < 8.3 && Math.hypot(p.x - lighthouse.x, p.z - lighthouse.z) < (ly < 2 ? 2.0 : 1.4); };
+  const inLighthouse = (p) => { const ly = p.y - lighthouse.holder.position.y; return ly > -1 && ly < 8.3 && Math.hypot(p.x - lighthouse.x, p.z - lighthouse.z) < (ly < 2 ? 1.9 : ly > 5.4 && ly < 6.6 ? 1.9 : 1.2); };
   const inCabin = (p) => {
     const cy = p.y - cabin.holder.position.y;
-    if (cy <= -1 || cy >= 4.8) return false;
+    if (cy <= -1 || cy >= 4.8 * K) return false;
     const dx = p.x - cabin.x, dz = p.z - cabin.z, co = Math.cos(cabin.yaw), si = Math.sin(cabin.yaw);
-    const lx = dx * co - dz * si, lz = dx * si + dz * co, roof = cy > 2.4;
-    return Math.abs(lx) < (roof ? 2.25 : 2.0) && lz > (roof ? -2.95 : -2.6) && lz < (roof ? 2.5 : 2.3);
+    const lx = (dx * co - dz * si) / K, lz = (dx * si + dz * co) / K, roof = cy / K > 2.2;
+    return Math.abs(lx) < (roof ? 2.2 : 1.95) && lz > (roof ? -2.9 : -2.55) && lz < (roof ? 2.45 : 1.25);
   };
   // 椰子树干的实际弯曲中心线（模型局部坐标，每 0.5m 一档：x, z, 半径）
   const TRUNK = [[0.02, 0, 0.42], [0.01, -0.11, 0.33], [-0.02, -0.33, 0.27], [-0.07, -0.48, 0.24], [-0.13, -0.6, 0.22], [-0.19, -0.62, 0.2], [-0.26, -0.58, 0.19], [-0.4, -0.5, 0.3], [-0.3, -0.5, 0.4], [-0.2, -0.46, 0.4]];
@@ -343,11 +453,28 @@ export async function createIsland(scene) {
     return best;
   }
 
+  const gallery = createLighthouseGallery(lighthouse, group, (x, z) => getTerrainHeight(x, z), (x, z) => !!nav.at(x, z));
+
   function update(t) {
     wind.value = t;
     fire.update(t);
     lamp.material.opacity = 0.4 + Math.sin(t * 1.5) * 0.1;
   }
 
-  return { group, terrain, beach, props, palms, isSand, pier, pierRect, deckY, cabinDoor, campfire, log, bench, lounger, occludes, getTerrainHeight, surfaceAt: (x, z) => (onPier(x, z) ? getTerrainHeight(x, z) : terrain.at(x, z)), canWalk, nav, colliders, fire, onPier, seaDirection, update };
+  // 跳上高处后，在回到平地前允许在相邻的高台面之间走动
+  function onLanded(x, z, takeoff) {
+    if (!nav.at(x, z) || getTerrainHeight(x, z) > takeoff + 0.15) {
+      if (!nav.climber) nav.climbBase = takeoff;
+      nav.climber = true;
+    }
+  }
+  function onGround(x, z) {
+    if (!nav.climber || !nav.at(x, z)) return;
+    if (getTerrainHeight(x, z) < nav.climbBase + 0.12) { nav.climber = false; return; }
+    // 周围都是平地时恢复普通行走
+    for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; if (!nav.at(x + Math.cos(a) * 0.6, z + Math.sin(a) * 0.6)) return; }
+    nav.climber = false;
+  }
+  const surfaceAt = (x, z) => (onPier(x, z) || layerAt(x, z) ? getTerrainHeight(x, z) : terrain.at(x, z));
+  return { group, base, terrain, beach, props, palms, isSand, pier, pierRect, deckY, cabinDoor, cabinLocal, campfire, log, bench, lounger, occludes, getTerrainHeight, baseHeight, surfaceAt, canWalk, canAir, onLanded, onGround, nav, colliders, surfaces, layerAt, solid, gallery, wind, fire, onPier, seaDirection, update };
 }
