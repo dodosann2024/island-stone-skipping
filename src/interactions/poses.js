@@ -15,13 +15,14 @@ export function sitPose(lean = -0.08) {
 }
 
 // 坐着时的呼吸与轻轻晃脚
-export function seatedLife(base, t) {
+export function seatedLife(base, t, planted = false) {
   const p = { ...base };
   const br = Math.sin(t * 1.7);
   const add = (n, x, y = 0, z = 0) => { const v = base[n] || [0, 0, 0]; p[n] = [v[0] + x, (v[1] || 0) + y, (v[2] || 0) + z, v[3] || 0]; };
   add('Chest', -br * 0.02);
   add('Spine', br * 0.008);
   add('Head', br * 0.01, Math.sin(t * 0.4) * 0.1);
+  if (planted) return p;
   const sw = Math.sin(t * 2.1);
   add('ShinL', -0.12 * Math.max(0, sw) - 0.02);
   add('ShinR', -0.12 * Math.max(0, -sw) - 0.02);
@@ -55,7 +56,7 @@ export function crossLegPose() {
 // 仰卧
 export function supinePose() {
   const p = { Neck: [0.12, 0, 0], Head: [0.08, 0, 0] };
-  sym(p, 'UpperArm', 0, 0, -0.2);
+  sym(p, 'UpperArm', 0, 0, -0.12);
   sym(p, 'Forearm', -0.15, 0, 0);
   sym(p, 'Thigh', -0.04, 0, 0.02);
   sym(p, 'Shin', 0.06, 0, 0);

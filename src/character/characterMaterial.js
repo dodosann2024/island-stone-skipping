@@ -1,56 +1,41 @@
 import * as THREE from 'three';
+import { brushTexture } from '../world/gouache.js';
 
-// 角色哑光材质。roughnessMap 通道：R 高光强度，G 粗糙度，B 绒光强度
-function applyRegions(shader) {
-  shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>',
-    THREE.ShaderChunk.lights_physical_fragment
-      .replace('float specularIntensityFactor = specularIntensity;',
-        'float specularIntensityFactor = specularIntensity * texelRoughness.r;')
-      .replace('material.sheenColor = sheenColor;',
-        'material.sheenColor = sheenColor * texelRoughness.b * mix(vec3(1.0), diffuseColor.rgb * 1.6, 0.55);'));
-}
-
-export function matteMaterial(src, { sheen = 0xf2b49a, sheenRoughness = 0.88, normal = 0.45 } = {}) {
-  const m = new THREE.MeshPhysicalMaterial({
-    name: src.name,
-    map: src.map,
-    color: src.color,
-    normalMap: src.normalMap,
-    roughnessMap: src.roughnessMap,
-    roughness: 1,
-    metalness: 0,
-    specularIntensity: 1,
-    clearcoat: 0,
-    sheen: 1,
-    sheenRoughness,
-    sheenColor: new THREE.Color(sheen),
-    envMapIntensity: 0.28,
-    side: src.side,
-    transparent: src.transparent,
-    opacity: src.opacity,
-    alphaTest: src.alphaTest,
-  });
-  m.normalScale.set(normal, normal);
-  if (m.map) m.map.anisotropy = 4;
-  m.onBeforeCompile = applyRegions;
-  m.customProgramCacheKey = () => 'boy-matte-v7';
-  return m;
-}
-
-export function cloneMatte(src) {
-  const m = src.clone();
-  m.onBeforeCompile = applyRegions;
-  m.customProgramCacheKey = () => 'boy-matte-v7';
+// 角色哑光水粉材质：顶点色 + 柔和包裹光 + 冷紫暗部 + 细微笔触
+export function gouacheCharacter(src, { face = null, key = 'body' } = {}) {
+  const m = new THREE.MeshLambertMaterial({ name: src.name, vertexColors: true, side: THREE.DoubleSide });
+  const brush = brushTexture();
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uBrush = { value: brush };
+    if (face) sh.uniforms.uFace = face;
+    sh.vertexShader = 'varying vec3 vBind; varying vec3 vBindN;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvBind = position; vBindN = normal;');
+    sh.fragmentShader = 'uniform sampler2D uBrush; varying vec3 vBind; varying vec3 vBindN;\n' + (face ? 'uniform sampler2D uFace;\n' : '') + sh.fragmentShader
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec3 bw = abs(normalize(vBindN)); bw /= (bw.x + bw.y + bw.z + 1e-4);
+        float br = texture2D(uBrush, vBind.zy * 5.0).r * bw.x + texture2D(uBrush, vBind.xz * 5.0).r * bw.y + texture2D(uBrush, vBind.xy * 5.0).r * bw.z;
+        diffuseColor.rgb *= 0.93 + br * 0.14;
+        ${face ? `
+        vec2 fuv = vec2((vBind.x + 0.1) / 0.2, (1.405 - vBind.y) / 0.2);
+        if (fuv.x > 0.0 && fuv.x < 1.0 && fuv.y > 0.0 && fuv.y < 1.0) {
+          vec4 fc = texture2D(uFace, fuv);
+          float fk = fc.a * smoothstep(0.03, 0.06, vBind.z);
+          diffuseColor.rgb = mix(diffuseColor.rgb, fc.rgb, fk);
+        }` : ''}`)
+      .replace('#include <lights_lambert_pars_fragment>', THREE.ShaderChunk.lights_lambert_pars_fragment.replace(
+        'vec3 irradiance = dotNL * directLight.color;',
+        'float wrapL = saturate(dot(geometryNormal, directLight.direction) * 0.62 + 0.38);\n vec3 irradiance = smoothstep(0.0, 1.0, wrapL) * directLight.color * 0.92;'))
+      .replace('#include <opaque_fragment>', `
+        float lum = dot(outgoingLight, vec3(0.299, 0.587, 0.114));
+        float alb = max(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)), 0.02);
+        float shade = 1.0 - smoothstep(0.25, 0.9, lum / alb);
+        outgoingLight = mix(outgoingLight, outgoingLight * vec3(0.92, 0.9, 1.12), shade * 0.6);
+        outgoingLight = mix(outgoingLight, diffuseColor.rgb * 0.55, 0.12);
+        #include <opaque_fragment>`);
+  };
+  m.customProgramCacheKey = () => 'boy-gouache-v19-' + key;
   return m;
 }
 
 export function leatherMaterial(src) {
-  const m = new THREE.MeshPhysicalMaterial({
-    name: src.name, map: src.map, color: src.color, normalMap: src.normalMap,
-    roughness: 0.76, metalness: 0, specularIntensity: 0.3, clearcoat: 0,
-    sheen: 0.1, sheenRoughness: 0.85, sheenColor: new THREE.Color(0xc89a70),
-    envMapIntensity: 0.28, side: src.side,
-  });
-  m.normalScale.set(0.45, 0.45);
-  return m;
+  return new THREE.MeshLambertMaterial({ name: src.name, map: src.map, color: src.color, side: src.side });
 }

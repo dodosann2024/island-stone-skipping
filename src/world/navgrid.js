@@ -62,7 +62,7 @@ export function buildNav(heightAt, blocked, seed, { cell = 0.1, R = 13, zMax = 1
     const gx = Math.min(Math.abs(S[c + 1] - h), Math.abs(S[c - 1] - h)) / cell;
     const gz = Math.min(Math.abs(S[c + nx] - h), Math.abs(S[c - nx] - h)) / cell;
     const ny = 1 / Math.sqrt(1 + gx * gx + gz * gz);
-    if (ny > 0.6) flat[c] = 1;
+    if (ny > 0.72) flat[c] = 1;
   }
   // 从可行走区域向外扩展，跨越窄缝（最多 0.5m）
   const cq = [];

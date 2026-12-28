@@ -427,8 +427,21 @@ export async function createIsland(scene) {
     return false;
   }
   const expansion = createExpansion({ group, terrain, colliders, wind });
-  const nav = buildNav(getTerrainHeight, (x, z) => blocked(x, z) || (layerAt(x, z) && !onStairs(x, z)) || rockNear(x, z), [0, 7.5], {
-    free: (x, z) => onPier(x, z) || onPier(x, z + 0.3) || onDock(x, z), stairs: (x, z) => onStairs(x, z) || (onDock(x, z, 0.25) && Math.abs(getTerrainHeight(x, z) - DOCK.y) < 0.2), solid, dry, bounds: WORLD_BOUNDS,
+  // 泻湖岩块的实体高度场：身体胶囊不能穿进这些装饰岩石
+  const rockField = new Heightfield(expansion.grotto.rockMesh, { cell: 0.1, floor: -5, maxY: GROTTO.water + 3.2 });
+  const rockTop = (x, z) => rockField.at(x, z);
+  const inRock = (x, z, h = getTerrainHeight(x, z)) => {
+    if (x < rockField.x0 || z < rockField.z0 || x > rockField.x0 + rockField.nx * rockField.cell || z > rockField.z0 + rockField.nz * rockField.cell) return false;
+    return rockTop(x, z) > h + 0.22;
+  };
+  const rockBlocked = (x, z) => {
+    const h = getTerrainHeight(x, z);
+    if (inRock(x, z, h)) return true;
+    for (let i = 0; i < 6; i++) { const a = i * 1.0472; if (inRock(x + Math.cos(a) * 0.14, z + Math.sin(a) * 0.14, h)) return true; }
+    return false;
+  };
+  const nav = buildNav(getTerrainHeight, (x, z) => blocked(x, z) || (layerAt(x, z) && !onStairs(x, z)) || rockNear(x, z) || rockBlocked(x, z), [0, 7.5], {
+    free: (x, z) => onPier(x, z) || onPier(x, z + 0.3) || onDock(x, z), stairs: (x, z) => onStairs(x, z) || (onDock(x, z, 0.25) && Math.abs(getTerrainHeight(x, z) - DOCK.y) < 0.2), solid: (x, z) => solid(x, z) || rockBlocked(x, z), dry, bounds: WORLD_BOUNDS,
   });
   const REACH = 0.85;
   // 身体半径内的最高表面，防止脚边穿进台阶或石块
@@ -441,8 +454,49 @@ export async function createIsland(scene) {
     }
     return h;
   }
+  // 身体胶囊与周围岩壁的侵入量：半径内高出脚底的地形越多，侵入越深
+  const BODY_R = 0.2;
+  const DIRS = Array.from({ length: 12 }, (_, i) => [Math.cos(i / 12 * Math.PI * 2), Math.sin(i / 12 * Math.PI * 2)]);
+  const exempt = (x, z) => onPier(x, z) || onDock(x, z, 0.2) || onPath(x, z) || onPath(x + 0.3, z) || onPath(x - 0.3, z) || onStairs(x, z);
+  function intrusion(x, z, y, out) {
+    let sum = 0, px = 0, pz = 0;
+    for (const [dx, dz] of DIRS) {
+      for (const r of [0.1, BODY_R]) {
+        const sx = x + dx * r, sz = z + dz * r;
+        const t = Math.max(terrain.at(sx, sz), rockTop(sx, sz));
+        // 允许缓坡：离身体越远，可容忍的抬升越高
+        const over = t - y - (0.1 + r * 0.8);
+        if (over > 0) { const w = Math.min(over, 0.6) * (r < BODY_R ? 1.5 : 1); sum += w; px -= dx * w; pz -= dz * w; }
+      }
+    }
+    if (out) { out[0] = px; out[1] = pz; }
+    return sum;
+  }
+  const _in = [0, 0];
+  function pushOut(x, z, airY) {
+    if (exempt(x, z) || layerAt(x, z)) return null;
+    const y = airY ?? getTerrainHeight(x, z);
+    const s = intrusion(x, z, y, _in);
+    if (s < 0.02) return null;
+    const l = Math.hypot(_in[0], _in[1]);
+    if (l < 1e-4) return null;
+    const m = Math.min(0.12, 0.02 + s * 0.1);
+    const nx = x + _in[0] / l * m, nz = z + _in[1] / l * m;
+    const h1 = getTerrainHeight(nx, nz);
+    if (!dry(nx, nz, h1) || blocked(nx, nz) || Math.abs(h1 - getTerrainHeight(x, z)) > 0.3) return null;
+    if (intrusion(nx, nz, airY ?? h1) >= s) return null;
+    return [nx - x, nz - z];
+  }
+  function wallHit(fx, fz, x, z, y0, y1) {
+    if (exempt(x, z) || exempt(fx, fz) || layerAt(x, z) || layerAt(fx, fz)) return false;
+    const a = intrusion(x, z, y1);
+    if (a < 0.05) return false;
+    return a > intrusion(fx, fz, y0) + 0.005;
+  }
   function canWalk(fx, fz, x, z) {
     const h0 = getTerrainHeight(fx, fz), h1 = getTerrainHeight(x, z);
+    if (inRock(x, z, h1) && !inRock(fx, fz, h0)) return false;
+    if (wallHit(fx, fz, x, z, h0, h1)) return false;
     if (!dry(x, z, h1) && (dry(fx, fz, h0) || h1 <= h0)) return false;
     if (solid(x, z)) return false;
     // 桥面上按精确碰撞判定，绕过木桩时不受粗网格限制
@@ -479,6 +533,8 @@ export async function createIsland(scene) {
   // 空中移动：可越过不高于脚底 +0.15 的障碍，并落在合理的高处
   function canAir(fx, fz, x, z, y, takeoff) {
     if (solid(x, z)) return false;
+    if (inRock(x, z, y) && !inRock(fx, fz, y)) return false;
+    if (wallHit(fx, fz, x, z, y, y)) return false;
     const h1 = getTerrainHeight(x, z);
     if (onPier(x, z) && onPier(fx, fz) && h1 <= y + 0.15) return true;
     if (!dry(x, z, h1)) return false;
@@ -588,5 +644,5 @@ export async function createIsland(scene) {
     nav.climber = false;
   }
   const surfaceAt = (x, z) => (onPier(x, z) || onDock(x, z) || layerAt(x, z) ? getTerrainHeight(x, z) : terrain.at(x, z));
-  return { group, base, terrain, expansion, coreTerrain, ext, colorAt, worldBounds: WORLD_BOUNDS, beach, props, palms, palmHolders, isSand, pier, pierRect, pierPosts, deckY, cabinDoor, cabinLocal, campfire, log, bench, lounger, sideTable, lamp, occludes, getTerrainHeight, baseHeight, surfaceAt, canWalk, canAir, onLanded, onGround, slideAround, dry, nav, colliders, surfaces, layerAt, solid, gallery, wind, fire, onPier, seaDirection, update };
+  return { group, base, terrain, expansion, coreTerrain, ext, colorAt, worldBounds: WORLD_BOUNDS, beach, props, palms, palmHolders, isSand, pier, pierRect, pierPosts, deckY, cabinDoor, cabinLocal, campfire, log, bench, lounger, sideTable, lamp, occludes, getTerrainHeight, baseHeight, surfaceAt, pushOut, intrusion, rockField, canWalk, canAir, onLanded, onGround, slideAround, dry, nav, colliders, surfaces, layerAt, solid, gallery, wind, fire, onPier, seaDirection, update };
 }

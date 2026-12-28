@@ -108,3 +108,4 @@ button.j-cell, button.j-bottle { cursor: pointer; }
   .postcard { padding: 18px 20px 14px; }
   .pc-body p { font-size: 14px; }
 }
+.stick.sprint .knob { background: rgba(255, 196, 120, .85); }

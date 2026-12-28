@@ -1,150 +1,111 @@
 import * as THREE from 'three';
-import { SCALE } from '../config/scale.js';
-import { loadModel, loadTexture } from '../world/assets.js';
-import { Rig, blendPose, BRIM } from './rig.js';
-import { matteMaterial, cloneMatte, leatherMaterial } from './characterMaterial.js';
-import { gaitPose, gaitStride, gaitContact, settlePose, aliveIdle, standOnSlope, jumpPose, landPose, pickupPose, warmPose, reachPose } from './gait.js';
+import { loadModel } from '../world/assets.js';
+import { Rig, RIG_REST, solveLimb, rigQuat } from './rig.js';
+import { gouacheCharacter, leatherMaterial } from './characterMaterial.js';
 import { Expressions } from './expressions.js';
+import { Animator } from './animator.js';
+import { GAITS, ANKLE_H } from './clips.js';
 
-const JUMP_V = 5.0, GRAVITY = 14;
+const JUMP_V = 5.6, GRAVITY = 15;
+const LEG_LEN = RIG_REST.LeftUpLeg.distanceTo(RIG_REST.LeftLeg) + RIG_REST.LeftLeg.distanceTo(RIG_REST.LeftFoot);
+const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _v = new THREE.Vector3(), _m = new THREE.Matrix4();
+const UP = new THREE.Vector3(0, 1, 0);
+const HEEL = new THREE.Vector3(0, -ANKLE_H, -0.05), BALL = new THREE.Vector3(0, -ANKLE_H, 0.1);
+const _e2 = new THREE.Euler(), _qy = new THREE.Quaternion();
+export function refOf(ankle, fq) {
+  _e2.setFromQuaternion(fq, 'YXZ');
+  const piv = _e2.x > 0 ? BALL : HEEL;
+  _qy.setFromAxisAngle(UP, _e2.y);
+  return ankle.clone().add(piv.clone().applyQuaternion(fq)).sub(piv.clone().applyQuaternion(_qy));
+}
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const damp = (a, b, r, dt) => a + (b - a) * (1 - Math.exp(-dt * r));
 
 export class CharacterController {
   static async create(scene) {
-    const [shod, bare, sandals, sleepMap, sleepNormal, sleepRM, faceAtlas] = await Promise.all([
-      loadModel('straw_hat_boy_rigged'), loadModel('character_barefoot_welded'), loadModel('sandals_pair_opt'),
-      loadTexture('straw_hat_boy_sleeping_basecolor.png'),
-      loadTexture('straw_hat_boy_sleeping_normal.png', false),
-      loadTexture('straw_hat_boy_sleeping_rm.png', false),
-      loadTexture('boy_face_atlas.png'),
-    ]);
-    return new CharacterController(scene, { shod, bare, sandals, sleepMap, sleepNormal, sleepRM, faceAtlas });
+    const [model, sandals] = await Promise.all([loadModel('island_boy_v19'), loadModel('sandals_pair_opt')]);
+    return new CharacterController(scene, { model, sandals });
   }
 
   constructor(scene, a) {
     this.scene = scene;
     this.root = new THREE.Group();
     this.root.name = 'boy';
-    this.pivot = new THREE.Group(); // 以骨盆为中心的姿态枢轴
+    this.pivot = new THREE.Group();
     this.root.add(this.pivot);
     scene.add(this.root);
 
-    this.shod = new Rig(a.shod);
-    this.bare = new Rig(a.bare);
-    for (const r of [this.shod, this.bare]) {
-      for (const m of r.meshes) m.material = matteMaterial(m.material);
-      if (r.crown) r.crown.material = matteMaterial(r.crown.material, { sheen: 0xb87a50, sheenRoughness: 0.8, normal: 0.7 });
-      this.pivot.add(r.model);
-    }
-    this.rig = this.shod;
-    this.bare.model.visible = false;
-
-    // 独立的闭眼材质
-    this.awakeMaterial = this.bare.body.material;
-    this.sleepMaterial = cloneMatte(this.awakeMaterial);
-    this.sleepMaterial.name = 'sleepMaterial';
-    this.sleepMaterial.map = a.sleepMap;
-    this.sleepMaterial.normalMap = a.sleepNormal;
-    this.sleepMaterial.roughnessMap = a.sleepRM;
-    this.sleepMaterial.needsUpdate = true;
-    this.face = new Expressions(a.faceAtlas);
-    this.face.attach(this.shod.body.material);
-    this.face.attach(this.awakeMaterial);
+    this.rig = new Rig(a.model);
+    this.face = new Expressions();
+    const bodyMat = gouacheCharacter(this.rig.body.material);
+    for (const m of this.rig.meshes) m.material = m.name === 'Face' ? gouacheCharacter(m.material, { face: this.face.uniform, key: 'face' }) : bodyMat;
+    this.pivot.add(this.rig.model);
+    this.anim = new Animator(this.rig);
     this.gesture = null;
     this.lookTarget = null;
     this.look = { yaw: 0, pitch: 0, w: 0 };
-
 
     this.hatProp = this.makeHatProp();
     scene.add(this.hatProp);
 
     this.sandals = a.sandals.scene;
     const sb = new THREE.Box3().setFromObject(this.sandals);
-    const len = sb.max.z - sb.min.z;
-    this.sandals.scale.setScalar(0.19 / len);
+    this.sandals.scale.setScalar(0.24 / (sb.max.z - sb.min.z));
     this.sandals.traverse((o) => { if (o.isMesh) { o.material = leatherMaterial(o.material); o.castShadow = o.receiveShadow = true; } });
     this.sandals.visible = false;
     scene.add(this.sandals);
 
     this.position = new THREE.Vector3();
+    this.velocity = new THREE.Vector3();
     this.yaw = 0;
     this.speed = 0;
-    this.phase = 0;
     this.gaitAmt = 0;
     this.jog = 0;
     this.locked = false;
     this.pose = {};
-    this.override = null; // 投掷等临时姿态
+    this.override = null;
     this.onStep = null;
     this.time = 0;
-    this.stride = gaitStride(0);
+    this.hatOn = true;
     this.resetGait();
     this.resetJump();
   }
 
+  get phase() { return this.anim.phase; }
+  set phase(v) { this.anim.phase = v; }
+  get stride() { return this.anim.stride; }
+
   makeHatProp() {
-    const g = this.shod.body.geometry, s = SCALE.child.modelScale;
-    const tris = this.shod.hatTris;
-    const map = new Map(), pos = [], nor = [], uv = [], idx = [];
-    for (const t of tris) {
-      let k = map.get(t);
-      if (k === undefined) {
-        k = pos.length / 3; map.set(t, k);
-        pos.push(g.attributes.position.getX(t) * s, g.attributes.position.getY(t) * s, g.attributes.position.getZ(t) * s);
-        nor.push(g.attributes.normal.getX(t), g.attributes.normal.getY(t), g.attributes.normal.getZ(t));
-        uv.push(g.attributes.uv.getX(t), g.attributes.uv.getY(t));
-      }
-      idx.push(k);
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    geo.setIndex(idx);
-    // 放平帽檐
-    geo.rotateX(Math.atan(BRIM.slope));
+    const src = this.rig.parts.Hat;
+    const geo = src.geometry.clone();
+    geo.deleteAttribute('skinIndex'); geo.deleteAttribute('skinWeight');
     geo.computeBoundingBox();
-    const bb = geo.boundingBox, c = bb.getCenter(new THREE.Vector3());
-    geo.translate(-c.x, -bb.min.y, -c.z);
-    const m = cloneMatte(this.shod.body.material);
-    m.side = THREE.DoubleSide;
-    const mesh = new THREE.Mesh(geo, m);
+    const c = geo.boundingBox.getCenter(new THREE.Vector3());
+    geo.translate(-c.x, -c.y, -c.z);
+    geo.rotateX(7 * Math.PI / 180);
+    geo.computeBoundingBox();
+    geo.translate(0, -geo.boundingBox.min.y, 0);
+    const mesh = new THREE.Mesh(geo, src.material);
     mesh.castShadow = mesh.receiveShadow = true;
-    // 帽内衬，遮住切口
-    const liner = new THREE.Mesh(new THREE.CircleGeometry(0.15 * s, 32).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x8a6a40, roughness: 1, side: THREE.DoubleSide }));
-    liner.position.y = 0.012;
-    mesh.add(liner);
     mesh.visible = false;
     return mesh;
   }
 
-  setBarefoot(on) {
-    const next = on ? this.bare : this.shod;
-    if (next === this.rig) return;
-    this.rig.model.visible = false;
-    next.model.visible = true;
-    this.rig = next;
-    this.rig.applyPose(this.pose);
-  }
-  setHatWorn(on) {
-    this.bare.setHat(on);
-    this.shod.setHat(on);
-    this.hatOn = on;
-    if (this.rig && this.pose) this.rig.applyPose(this.pose);
-  }
-  setEyesClosed(on) {
-    this.bare.body.material = on ? this.sleepMaterial : this.awakeMaterial;
-  }
+  setBarefoot(on) { this.rig.setBarefoot(on); }
+  setHatWorn(on) { this.rig.setHat(on); this.hatOn = on; }
+  setEyesClosed(on) { this.face.setClosed(on); }
   get hatWorn() { return this.hatOn !== false; }
 
-  setPose(pose) { this.pose = pose; this.rig.applyPose(pose); }
+  setPose(pose) { this._pose = pose; this.rig.applyPose(pose); this.external = true; }
+  get pose() { return this.external || this.override ? this._pose : this.rig.readPose(); }
+  set pose(v) { this._pose = v; }
 
   place(x, y, z, yaw = this.yaw) {
     this.position.set(x, y, z);
     this.yaw = yaw;
-    this.lastYaw = yaw;
-    this.turnRate = 0;
-    this.feet = { L: null, R: null };
+    this.yawVel = 0;
     this.resetJump();
+    this.resetFeet();
     this.root.position.copy(this.position);
     this.root.rotation.set(0, yaw, 0);
     this.pivot.position.set(0, 0, 0);
@@ -152,114 +113,89 @@ export class CharacterController {
     this.root.updateMatrixWorld(true);
   }
 
+  resetFeet() {
+    this.feet = { Left: { lock: null, off: new THREE.Vector3(), g: 0, n: UP.clone() }, Right: { lock: null, off: new THREE.Vector3(), g: 0, n: UP.clone() } };
+    this.hipDrop = 0;
+  }
   resetGait() {
-    this.motion = { locked: true, accel: 0, bank: 0, dip: 0, nod: 0, tilt: 0, look: 0, slope: 0, gather: 1, lock: {} };
-    this.gather = 0; this.slopeS = 0; this.footG = { L: 0, R: 0 };
-    this.turnRate = 0; this.accelS = 0; this.settle = 0; this.settleV = 0; this.wasMoving = false; this.peak = 0;
-    this.feet = { L: null, R: null }; this.brake = 0;
-    this.head = { p: 0, pv: 0, r: 0, rv: 0, y: 0, yv: 0, lastY: 0 };
-    this.gaitSpeed = 0; this.lastYaw = this.yaw;
+    this.anim.reset();
+    this.resetFeet();
+    this.bank = 0; this.yawVel = 0; this.lean = 0; this.turnRate = 0; this.speedVel = 0;
+    this.velocity.set(0, 0, 0);
   }
 
-  // 请求跳跃；落地前 0.1 秒内按下也会被缓存
-  jump() { if (!this.locked) this.jumpBuffer = 0.1; }
-  get airborne() { return this.air; }
-  resetJump() { this.air = false; this.vy = 0; this.airT = 0; this.landT = 1; this.jumpBuffer = 0; this.coyote = 0.1; this.airBlend = 0; this.groundY = this.position.y; this.takeoff = this.position.y; }
+  jump() { if (!this.locked) this.jumpBuffer = 0.12; }
+  get airborne() { return this.air || this.windup > 0; }
+  resetJump() { this.air = false; this.vy = 0; this.airT = 0; this.landT = 1; this.jumpBuffer = 0; this.coyote = 0.1; this.windup = 0; this.groundY = this.position.y; this.takeoff = this.position.y; }
 
-  // 移动：input 为世界空间方向
-  update(dt, move, world, run) {
+  // mode: 'walk' | 'jog' | 'sprint'；兼容旧的布尔参数（false 走，true 慢跑）
+  update(dt, move, world, mode) {
     this.time += dt;
     if (this.locked) return;
+    if (typeof mode !== 'string') mode = mode ? 'jog' : 'walk';
     const mag = Math.min(1, move.length());
-    const target = mag > 0.05 ? (run ? 2.1 : 0.74 * Math.max(0.5, Math.min(1, mag / 0.6))) : 0;
+    const top = mode === 'sprint' ? GAITS.Sprint.speed : mode === 'jog' ? GAITS.Jog.speed : GAITS.Walk.speed;
+    const target = mag > 0.05 ? top * (mode === 'walk' ? THREE.MathUtils.clamp(mag / 0.5, 0.45, 1) : 1) : 0;
     const prevSpeed = this.speed;
-    if (!this.air) {
-      // 起步稍缓、停下柔和减速
-      const rate = target > this.speed ? (run ? 3.6 : 5) : target ? 4 : 6;
-      this.speed += (target - this.speed) * (1 - Math.exp(-dt * rate));
-      if (!target) this.speed = Math.max(0, this.speed - dt * 0.35);
-      if (this.speed < 0.03 && !target) this.speed = 0;
-    } else if (target) this.speed += (Math.max(target, 1.3) - this.speed) * (1 - Math.exp(-dt * 5));
-    else this.speed *= Math.exp(-dt * 4);
+
+    // 转向：带角速度上限的平滑转身
+    let turnErr = 0;
     if (target) {
-      const want = Math.atan2(move.x, move.z);
-      let d = want - this.yaw;
-      d = Math.atan2(Math.sin(d), Math.cos(d));
-      this.yaw += d * (1 - Math.exp(-dt * (this.air ? 5 : 9.5)));
-    }
-    // 走跑混合由平滑后的速度驱动，停下时随减速自然回到走路
+      turnErr = wrap(Math.atan2(move.x, move.z) - this.yaw);
+      const maxRate = this.air ? 4 : THREE.MathUtils.lerp(11, 7.5, THREE.MathUtils.smoothstep(this.speed, 1.5, 5.5));
+      const want = THREE.MathUtils.clamp(turnErr * 10, -maxRate, maxRate);
+      this.yawVel = damp(this.yawVel, want, 18, dt);
+    } else this.yawVel = damp(this.yawVel, 0, 14, dt);
+    if (this.override) this.yawVel = 0;
+    this.yaw += this.yawVel * dt;
+
+    // 加减速：约 0.2–0.3 秒的平滑斜坡
+    let goal = target;
+    if (target && Math.abs(turnErr) > 1.6 && this.speed > 1) goal *= 0.55;
     if (!this.air) {
-      this.gaitSpeed += (this.speed - this.gaitSpeed) * (1 - Math.exp(-dt * 10));
-      const bySpeed = THREE.MathUtils.smoothstep(this.gaitSpeed, 0.8, 1.85);
-      const wantRun = run && target ? Math.max(bySpeed, 0.15 * THREE.MathUtils.smoothstep(this.speed, 0.4, 1.0)) : bySpeed;
-      this.jog += (wantRun - this.jog) * (1 - Math.exp(-dt * 5));
-      const wantAmt = this.speed > 0.04 || target ? THREE.MathUtils.smoothstep(this.speed, 0.03, 0.55) : 0;
-      this.gaitAmt += (wantAmt - this.gaitAmt) * (1 - Math.exp(-dt * (wantAmt > this.gaitAmt ? 8 : 7)));
-      if (this.gaitAmt < 0.002 && !wantAmt) this.gaitAmt = 0;
-      // 收步：减速时双脚逐渐并回身体下方
-      const wantG = target ? THREE.MathUtils.smoothstep(this.speed, 0.02, 0.4) : THREE.MathUtils.smoothstep(this.speed, 0.05, 0.5);
-      this.gather += (wantG - this.gather) * (1 - Math.exp(-dt * (wantG > this.gather ? 10 : 6)));
-      if (this.gather < 0.002 && !wantG) this.gather = 0;
-      this.motion.gather = this.gather;
-    }
-    // 有效步幅随速度伸缩，相位与脚的落点共用同一个步幅，支撑脚不打滑
-    const len = THREE.MathUtils.lerp(0.7, 1, THREE.MathUtils.smoothstep(this.gaitSpeed, 0.15, 0.7));
-    // 上坡时步子略收短
-    this.stride = gaitStride(this.jog) * len * (1 - Math.max(0, this.slopeS) * 0.4);
+      const acc = goal > this.speed ? Math.max(goal, 2) / 0.22 : Math.max(this.speed, 2) / 0.28;
+      const d = goal - this.speed;
+      const want = THREE.MathUtils.clamp(d * 9, -acc, acc);
+      this.speedVel = damp(this.speedVel, want, 20, dt);
+      this.speed = Math.max(0, this.speed + this.speedVel * dt);
+      if (!goal && this.speed < 0.04) { this.speed = 0; this.speedVel = 0; }
+    } else if (target) this.speed = damp(this.speed, Math.max(target, 2), 3, dt);
+    else this.speed *= Math.exp(-dt * 1.5);
+
+    const ox = this.position.x, oz = this.position.z;
     const step = this.speed * dt;
-    if (step > 0) {
-      const { x, z } = this.position;
-      let moved = 0;
-      const around = world.slideAround?.(x, z, x + Math.sin(this.yaw) * step, z + Math.cos(this.yaw) * step);
-      if (around && (this.air && world.canAir ? world.canAir(x, z, around[0], around[1], this.position.y, this.takeoff) : world.canWalk(x, z, around[0], around[1]))) {
-        moved = step; this.position.x = around[0]; this.position.z = around[1];
-      }
-      // 被挡住时沿障碍滑动；空中同样遵守可行走范围
-      for (const a of moved ? [] : [0, 0.5, -0.5, 1.0, -1.0, 1.35, -1.35]) {
-        const s = step * Math.cos(a * 0.6), dx = Math.sin(this.yaw + a), dz = Math.cos(this.yaw + a);
-        const nx = x + dx * s, nz = z + dz * s;
-        const ok = this.air && world.canAir
-          ? world.canAir(x, z, nx, nz, this.position.y, this.takeoff)
-          : world.canWalk(x, z, nx, nz) && (!this.air || world.getTerrainHeight(nx, nz) < this.position.y + 0.12);
-        if (ok) {
-          moved = s;
-          this.position.x = nx; this.position.z = nz;
-          break;
-        }
-      }
-      this.blocked = moved === 0;
-      if (this.blocked) this.speed *= 0.8;
-      if (!this.air) {
-        const prev = this.phase;
-        const ds = Math.hypot(this.position.x - x, this.position.z - z);
-        this.phase = (this.phase + ds / this.stride) % 1;
-        if ((prev < 0.5 && this.phase >= 0.5) || this.phase < prev) this.onStep?.(this.phase < prev ? 'L' : 'R');
+    if (step > 0) this.moveBy(step, world);
+    const moved = Math.hypot(this.position.x - ox, this.position.z - oz);
+    if (dt > 0) this.velocity.set((this.position.x - ox) / dt, 0, (this.position.z - oz) / dt);
+
+    // 身体离岩壁保持胶囊间距
+    if (world.pushOut) {
+      const r = world.pushOut(this.position.x, this.position.z, this.air ? this.position.y : null);
+      if (r) {
+        const k = Math.min(1, dt * 20);
+        const nx = this.position.x + r[0] * k, nz = this.position.z + r[1] * k;
+        if (!world.solid?.(nx, nz)) { this.position.x = nx; this.position.z = nz; }
       }
     }
-    let gy = world.getTerrainHeight(this.position.x, this.position.z);
-    // 停下时落到脚下真实台阶面，避免悬空或陷进石阶
-    if (world.surfaceAt) {
-      const sy = world.surfaceAt(this.position.x, this.position.z);
-      if (Math.abs(sy - gy) < 0.3) gy += (sy - gy) * (1 - THREE.MathUtils.smoothstep(this.speed, 0.1, 0.6));
-    }
-    // 沙滩上以双脚落点中较高的一侧托住身体，避免脚掌陷进起伏的沙面
-    if (!this.air && world.isSand?.(this.position.x, this.position.z) && world.surfaceAt) {
-      let top = gy;
-      const cx = Math.cos(this.yaw), cz = Math.sin(this.yaw);
-      for (const k of [-0.07, 0.07]) top = Math.max(top, world.surfaceAt(this.position.x + cx * k, this.position.z - cz * k));
-      gy += Math.min(0.03, top - gy) * 0.5;
-    }
+
+    const gy = world.getTerrainHeight(this.position.x, this.position.z);
     this.groundY = gy;
 
-    // 跳跃物理：土狼时间 + 输入缓存
-    if (this.jumpBuffer > 0 && this.coyote > 0 && !this.override) {
-      this.air = true; this.vy = world.jumpV || JUMP_V; this.airT = 0; this.jumpBuffer = 0; this.coyote = 0; this.takeoff = this.position.y;
-      this.onJump?.();
+    // 跳跃：先短暂下蹲蓄力再离地
+    if (this.jumpBuffer > 0 && !this.air && !this.windup && !this.override) {
+      this.windup = 1e-4; this.jumpBuffer = 0;
+      this.anim.time.JumpStart = 0;
+    } else if (this.jumpBuffer > 0 && this.air && this.coyote > 0 && !this.override) {
+      this.launch(world);
     }
     this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
-    // 走出高台边缘时自然下落
-    if (!this.air && world.canAir && gy < this.position.y - 0.3) {
-      this.air = true; this.vy = 0; this.airT = 0.15; this.coyote = 0.1; this.takeoff = this.position.y;
+    if (this.windup) {
+      this.windup += dt;
+      this.anim.time.JumpStart = this.windup * 1.5;
+      if (this.windup > 0.09) { this.windup = 0; this.launch(world); }
+    }
+    if (!this.air && world.canAir && gy < this.position.y - 0.35) {
+      this.air = true; this.vy = 0; this.airT = 0.15; this.coyote = 0.1; this.takeoff = this.position.y; this.windup = 0;
     }
     if (this.air) {
       this.airT += dt;
@@ -269,6 +205,7 @@ export class CharacterController {
       if ((this.vy <= 0 || this.position.y < gy - 0.05) && this.position.y <= gy) {
         this.position.y = gy;
         this.air = false; this.vy = 0; this.landT = 0; this.coyote = 0.1;
+        this.resetFeet();
         world.onLanded?.(this.position.x, this.position.z, this.takeoff);
         this.onLand?.();
       }
@@ -276,157 +213,206 @@ export class CharacterController {
       this.coyote = 0.1;
       this.landT += dt;
       world.onGround?.(this.position.x, this.position.z);
-      this.position.y += (gy - this.position.y) * Math.min(1, dt * 18);
+      this.position.y = damp(this.position.y, gy, gy > this.position.y ? 22 : 16, dt);
       if (Math.abs(gy - this.position.y) > 0.5) this.position.y = gy;
+      this.position.y = Math.max(this.position.y, gy - 0.1);
     }
     this.root.position.copy(this.position);
     this.root.rotation.set(0, this.yaw, 0);
 
-    // 停下时把迈出的那只脚收完，不让它停在半空
-    if (!this.air && !target && this.gather > 0.01 && this.speed < 0.35) {
-      const half = (this.phase * 2) % 1;
-      const close = Math.max(0, 1.4 - this.speed / this.stride) * dt * (1 - this.speed / 0.35);
-      if (half > 0.02) this.phase = (this.phase + Math.min(close, (1 - half) / 2 + 0.001)) % 1;
+    this.animate(dt, moved, prevSpeed, world);
+  }
+
+  launch(world) {
+    this.air = true; this.vy = world.jumpV || JUMP_V; this.airT = 0; this.jumpBuffer = 0; this.coyote = 0; this.takeoff = this.position.y;
+    this.onJump?.();
+  }
+
+  moveBy(step, world) {
+    const { x, z } = this.position;
+    const ok = (nx, nz) => (this.air && world.canAir
+      ? world.canAir(x, z, nx, nz, this.position.y, this.takeoff)
+      : world.canWalk(x, z, nx, nz) && (!this.air || world.getTerrainHeight(nx, nz) < this.position.y + 0.12));
+    const around = world.slideAround?.(x, z, x + Math.sin(this.yaw) * step, z + Math.cos(this.yaw) * step);
+    if (around && ok(around[0], around[1])) { this.position.x = around[0]; this.position.z = around[1]; this.blocked = false; return; }
+    for (const a of [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05, 1.35, -1.35]) {
+      const s = step * Math.cos(a * 0.7);
+      const nx = x + Math.sin(this.yaw + a) * s, nz = z + Math.cos(this.yaw + a) * s;
+      if (ok(nx, nz)) { this.position.x = nx; this.position.z = nz; this.blocked = false; return; }
     }
-    {
-      const fx0 = Math.sin(this.yaw), fz0 = Math.cos(this.yaw), d = 0.3;
-      const hA = world.getTerrainHeight(this.position.x + fx0 * d, this.position.z + fz0 * d);
-      const hB = world.getTerrainHeight(this.position.x - fx0 * d, this.position.z - fz0 * d);
-      const raw = Math.atan2(hA - hB, 2 * d);
-      // 台阶或断崖边缘不算作坡度
-      const sl = this.air || Math.abs(raw) > 0.45 ? 0 : THREE.MathUtils.clamp(raw, -0.22, 0.22);
-      this.slopeS += (sl - this.slopeS) * (1 - Math.exp(-dt * 5));
-      this.motion.slope = this.slopeS;
-    }
-    this.updateMotion(dt, prevSpeed, target);
-    // 左右脚按各自落点贴合坡面与台阶
-    const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
-    const surf = world.surfaceAt || world.getTerrainHeight;
-    const rel = (side, d) => {
-      const k = side === 'L' ? 0.07 : -0.07;
-      const h = surf(this.position.x + fx * d + fz * k, this.position.z + fz * d - fx * k);
-      return THREE.MathUtils.clamp(h - this.position.y, -0.05, 0.05);
-    };
-    // 站定片刻后才开始好奇张望
-    this.idleT = this.speed > 0.05 || this.override || this.air ? 0 : (this.idleT || 0) + dt;
-    this.lookAmt = (this.lookAmt || 0) + ((this.idleT > 1.2 ? 1 : 0) - (this.lookAmt || 0)) * Math.min(1, dt * 3);
-    let pose = standOnSlope(aliveIdle(this.time, this.lookAmt * (1 - this.look.w * 0.8)), this.air ? 0 : rel('L', 0), this.air ? 0 : rel('R', 0));
-    this.lockFeet();
-    if (this.settle > 0.001) {
-      const sl = this.air ? 0 : rel('L', 0), sr = this.air ? 0 : rel('R', 0);
-      const sloped = Math.abs(sl) >= 0.004 || Math.abs(sr) >= 0.004;
-      const gnd = sloped ? { L: THREE.MathUtils.clamp(sl, -0.02, 0.02), R: THREE.MathUtils.clamp(sr, -0.02, 0.02) } : null;
-      pose = settlePose(pose, this.settle, gnd);
-    }
-    const live = Math.max(this.gaitAmt, this.gather);
-    if (live > 0.002) {
-      // 脚下高度平滑跟随，跨过台阶边缘时腿不会突然一跳
-      const kg = 1 - Math.exp(-dt * 14);
-      for (const sd of ['L', 'R']) {
-        const c = gaitContact(sd, this.phase, this.stride * this.gather, this.jog);
-        const ahead = c.stance ? c.z : this.stride * this.gather * c.duty * 0.3;
-        this.footG[sd] += ((this.air ? 0 : rel(sd, ahead)) - this.footG[sd]) * kg;
-      }
-      const gp = gaitPose(this.phase, this.stride, this.gaitAmt, this.jog, this.air ? null : this.footG, this.motion);
-      this.springHead(dt, gp);
-      pose = blendPose(pose, gp, THREE.MathUtils.smoothstep(live, 0, 0.25));
-    }
-    this.applyLook(pose, dt);
-    if (this.air) this.lastAir = jumpPose(this.airT, this.vy, this.gaitAmt);
-    this.airBlend += ((this.air ? 1 : 0) - this.airBlend) * (1 - Math.exp(-dt * (this.air ? 22 : 16)));
-    if (this.lastAir && this.airBlend > 0.01) pose = blendPose(pose, this.lastAir, this.airBlend);
-    if (!this.air && this.landT < 0.3) {
-      const u = this.landT / 0.3;
-      const k = Math.sin(Math.min(1, u * 3.5) * Math.PI / 2) * (1 - THREE.MathUtils.smoothstep(u, 0.25, 1));
-      pose = blendPose(pose, landPose(k), Math.min(1, k * 1.4) * (1 - this.gaitAmt * 0.45));
-    }
+    this.blocked = true;
+    this.speed *= 0.8;
+  }
+
+  animate(dt, moved, prevSpeed, world) {
+    const A = this.anim;
+    // 动作层
+    A.fade('JumpStart', this.windup ? 1 : 0, dt, this.windup ? 40 : 18);
+    if (this.air) A.time.Airborne = (this.airT * 0.9) % A.clips.Airborne.duration;
+    A.fade('Airborne', this.air ? 1 : 0, dt, this.air ? 16 : 22);
+    const landing = !this.air && this.landT < A.clips.Land.duration;
+    if (landing) A.time.Land = this.landT;
+    const landW = landing ? (1 - THREE.MathUtils.smoothstep(this.landT, 0.18, 0.36)) * (1 - 0.55 * THREE.MathUtils.smoothstep(this.speed, 1, 3.5)) : 0;
+    A.layer.Land = landing && this.landT < 0.03 ? Math.max(A.layer.Land || 0, landW * 0.8) : damp(A.layer.Land || 0, landW, 30, dt);
+
+    let gname = null, gw = 0;
     if (this.gesture) {
       const g = this.gesture;
       g.t += dt;
       const u = g.t / g.dur;
-      if (u >= 1 || this.override || this.air || this.speed > 0.4) this.gesture = null;
+      if (u >= 1 || this.override || this.air || this.speed > 0.6) this.gesture = null;
       else {
+        gname = g.kind === 'pickup' ? 'Pickup' : g.kind === 'warm' ? 'Warm' : 'Reach';
         const k = THREE.MathUtils.smoothstep(u, 0, g.kind === 'pickup' ? 0.35 : 0.15) * (1 - THREE.MathUtils.smoothstep(u, g.kind === 'pickup' ? 0.5 : 0.8, 1));
-        const fn = g.kind === 'pickup' ? pickupPose : g.kind === 'warm' ? warmPose : reachPose;
-        pose = blendPose(pose, fn(k, this.time), Math.min(1, k * 3));
+        if (gname === 'Pickup') { A.time.Pickup = k; gw = Math.min(1, k * 4); }
+        else { A.time[gname] = g.t % A.clips[gname].duration; gw = k; }
       }
     }
-    if (this.override) pose = this.override(pose, dt) || pose;
-    this.setPose(pose);
-  }
+    for (const n of ['Pickup', 'Warm', 'Reach']) A.layer[n] = n === gname ? gw : damp(A.layer[n] || 0, 0, 15, dt);
 
-  // 支撑脚锁定在世界坐标上，转弯和变速时也不打滑
-  lockFeet() {
-    const L = this.motion.lock;
-    const cs = Math.cos(this.yaw), sn = Math.sin(this.yaw);
-    const g = this.gather;
-    for (const side of ['L', 'R']) {
-      const c = gaitContact(side, this.phase, this.stride * g, this.jog);
-      let f = this.feet[side];
-      if (this.air || g < 0.05) { this.feet[side] = null; L[side] = null; continue; }
-      if (c.stance && (!f || !f.down)) {
-        f = this.feet[side] = { down: true, x: this.position.x + c.x * cs + c.z * sn, z: this.position.z - c.x * sn + c.z * cs, yaw: this.yaw, off: { x: 0, z: 0, yaw: 0 } };
+    // 陡坡与台阶上收短步幅
+    const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
+    const slope = Math.abs(world.getTerrainHeight(this.position.x + fx * 0.4, this.position.z + fz * 0.4) - world.getTerrainHeight(this.position.x - fx * 0.4, this.position.z - fz * 0.4)) / 0.8;
+    this.slope = damp(this.slope || 0, Math.min(1, slope), 6, dt);
+    A.strideK = 1 - 0.4 * THREE.MathUtils.smoothstep(this.slope, 0.15, 0.7);
+    // 停下时把迈出的脚收完
+    let dist = this.air ? 0 : moved;
+    if (!this.air && this.speed < 0.5 && A.w.Idle < 0.98 && A.w.Idle > 0.3) dist += dt * 0.6;
+    const prev = A.update(dt, this.air ? this.speed : this.speed, dist);
+    this.gaitAmt = 1 - A.w.Idle;
+    this.jog = A.w.Jog + A.w.Sprint;
+    this.sprint = A.w.Sprint;
+    if (!this.air && this.gaitAmt > 0.3) {
+      if (prev < 0.5 && A.phase >= 0.5) this.onStep?.('R');
+      else if (A.phase < prev) this.onStep?.('L');
+    }
+
+    this.idleT = this.speed > 0.05 || this.override || this.air ? 0 : (this.idleT || 0) + dt;
+    const R = this.rig, B = R.bones;
+
+    // 转弯侧倾与起步前倾（叠加在动画之上）
+    this.turnRate = damp(this.turnRate, this.override ? 0 : this.yawVel, 8, dt);
+    const bankWant = -0.2 * Math.tanh(this.turnRate * this.speed * 0.09) * (this.air ? 0.3 : 1);
+    this.bank = damp(this.bank, bankWant, 7, dt);
+    const acc = dt > 0 ? (this.speed - prevSpeed) / dt : 0;
+    this.lean = damp(this.lean, THREE.MathUtils.clamp(acc * 0.012, -0.08, 0.1), 6, dt);
+    if (Math.abs(this.bank) > 1e-3 || Math.abs(this.lean) > 1e-3) {
+      B.Hips.quaternion.premultiply(rigQuat([this.lean * 0.4, 0, this.bank * 0.55], _q));
+      B.Spine.quaternion.multiply(rigQuat([this.lean * 0.6, 0, this.bank * 0.45], _q));
+      B.Head.quaternion.multiply(rigQuat([0, THREE.MathUtils.clamp(this.turnRate * 0.06, -0.3, 0.3), -this.bank * 0.6], _q));
+      // 转弯时内侧脚略向外踩
+      const tb = Math.abs(this.bank);
+      if (tb > 0.02) {
+        const inner = this.bank < 0 ? 'Left' : 'Right';
+        B[inner + 'UpLeg'].quaternion.multiply(rigQuat([0, 0, (inner === 'Left' ? 1 : -1) * tb * 0.25], _q));
       }
-      if (!f) { L[side] = null; continue; }
-      if (c.stance) {
-        const dx = f.x - this.position.x, dz = f.z - this.position.z;
-        const lx = dx * cs - dz * sn, lz = dx * sn + dz * cs;
-        let ox = lx - c.x, oz = lz - c.z;
-        // 偏离过大时柔和放行，避免腿被拽直
-        const d = Math.hypot(ox, oz), max = 0.035;
-        if (d > max) {
-          ox *= max / d; oz *= max / d;
-          const nx = c.x + ox, nz = c.z + oz;
-          f.x = this.position.x + nx * cs + nz * sn; f.z = this.position.z - nx * sn + nz * cs;
-        }
-        let dyaw = f.yaw - this.yaw; dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
-        f.raw = { x: ox, z: oz, yaw: THREE.MathUtils.clamp(dyaw, -0.3, 0.3) };
-      } else f.down = false;
-      const w = THREE.MathUtils.smoothstep(g, 0.05, 0.9);
-      f.off = { x: f.raw.x * w, z: f.raw.z * w, yaw: f.raw.yaw * w };
-      L[side] = f.off;
     }
+    this.applyLook(dt);
+
+    this.root.updateMatrixWorld(true);
+    if (!this.air && !this.override) this.footIK(dt, world);
+    else { this.hipDrop = damp(this.hipDrop, 0, 10, dt); for (const f of Object.values(this.feet)) f.lock = null; }
+
+    if (this.override) {
+      const base = R.readPose();
+      const pose = this.override(base, dt) || base;
+      this.pose = pose;
+      R.applyPose(pose);
+      this.root.updateMatrixWorld(true);
+      if (!this.air) this.footIK(dt, world, true);
+    } else this.external = false;
   }
 
-  // 头部保持平稳，只在转弯时稍稍先望向转弯方向
-  springHead(dt) {
-    if (dt <= 0) return;
-    const H = this.head, M = this.motion;
-    const want = THREE.MathUtils.clamp(this.turnRate * 0.05, -0.22, 0.22);
-    H.y += (want - H.y) * (1 - Math.exp(-dt * 6));
-    M.nod = 0;
-    M.tilt = 0;
-    M.look = H.y * this.gaitAmt;
-  }
-
-  // 起步前倾、转弯侧倾与停步回稳
-  updateMotion(dt, prevSpeed, target) {
-    const M = this.motion;
-    if (dt <= 0) return;
-    let dy = this.yaw - this.lastYaw;
-    dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-    this.lastYaw = this.yaw;
-    const rate = this.override || this.speed < 0.1 ? 0 : THREE.MathUtils.clamp(dy / dt, -6, 6);
-    this.turnRate += (rate - this.turnRate) * (1 - Math.exp(-dt * 7));
-    const acc = THREE.MathUtils.clamp((this.speed - prevSpeed) / dt, -10, 10);
-    this.accelS += (acc - this.accelS) * (1 - Math.exp(-dt * 6));
-    if (target && this.speed > 0.3) { this.wasMoving = true; this.peak = Math.max(this.peak, this.speed); }
-    if (this.wasMoving && !target && this.speed < 0.35) {
-      this.settleV = 6 + 8 * THREE.MathUtils.clamp(this.peak / 2.1, 0, 1);
-      this.wasMoving = false; this.peak = 0;
+  // 动画之后的双脚地形 IK：射线取地面高度与法线，下沉骨盆，两段式 IK，支撑脚锁定
+  footIK(dt, world, still = false) {
+    const R = this.rig, B = R.bones, A = this.anim;
+    const surf = world.surfaceAt || world.getTerrainHeight;
+    _m.copy(this.root.matrixWorld).invert();
+    const toLocal = (v) => v.applyMatrix4(_m);
+    const rootQ = this.root.quaternion;
+    const invRoot = _q2.copy(rootQ).invert();
+    const info = [];
+    const moving = A.w.Idle < 0.85 && !still && !this.gesture && !this.windup && this.landT > 0.3;
+    for (const S of ['Left', 'Right']) {
+      const f = this.feet[S];
+      const F = B[S + 'Foot'];
+      const w = F.getWorldPosition(new THREE.Vector3());
+      const fq = F.getWorldQuaternion(new THREE.Quaternion()).premultiply(invRoot);
+      const l = toLocal(w.clone());
+      if (moving) l.z *= A.strideK ?? 1;
+      const planted = moving ? A.stance(S) : true;
+      // 支撑脚世界锁定
+      if (moving && planted) {
+        // 锁定脚掌的着地基准点：由踝关节与脚掌朝向反推平放时的落点
+        const ref = refOf(l, fq);
+        const c = this.root.localToWorld(ref.clone());
+        if (!f.lock) f.lock = { x: c.x, z: c.z };
+        const lw = toLocal(new THREE.Vector3(f.lock.x, c.y, f.lock.z));
+        const dx = lw.x - ref.x, dz = lw.z - ref.z, d = Math.hypot(dx, dz);
+        if (d > 0.2) { f.off.set(dx * 0.2 / d, 0, dz * 0.2 / d); const cw = this.root.localToWorld(ref.clone().add(f.off)); f.lock.x = cw.x; f.lock.z = cw.z; }
+        else f.off.set(dx, 0, dz);
+      } else {
+        f.lock = null;
+        f.off.multiplyScalar(Math.exp(-dt * 12));
+      }
+      l.x += f.off.x; l.z += f.off.z;
+      const wx = this.root.localToWorld(l.clone());
+      // 向下射线：取脚下可行走表面
+      let g = surf(wx.x, wx.z);
+      const rel = g - this.position.y;
+      const gRel = Math.abs(rel) > 0.55 ? 0 : THREE.MathUtils.clamp(rel, -0.35, 0.35);
+      f.g = damp(f.g, gRel, planted ? 30 : 14, dt);
+      // 表面法线
+      const e = 0.06;
+      const hx = surf(wx.x + e, wx.z) - surf(wx.x - e, wx.z), hz = surf(wx.x, wx.z + e) - surf(wx.x, wx.z - e);
+      const n = new THREE.Vector3(-hx / (2 * e), 1, -hz / (2 * e));
+      if (Math.abs(hx) > 0.08 || Math.abs(hz) > 0.08) n.set(0, 1, 0);
+      n.normalize().applyQuaternion(invRoot);
+      f.n.lerp(n, 1 - Math.exp(-dt * 12)).normalize();
+      info.push({ S, f, l, fq, planted });
     }
-    if (target && this.speed > 0.5) { this.settle *= Math.exp(-dt * 10); this.settleV *= Math.exp(-dt * 10); }
-    // 临界阻尼，轻轻一沉后平稳回正，不来回弹
-    const n = Math.ceil(dt / (1 / 120));
-    for (let i = 0; i < n; i++) { const h = dt / n; this.settleV += (-90 * this.settle - 19 * this.settleV) * h; this.settle += this.settleV * h; }
-    if (Math.abs(this.settle) < 0.0005 && Math.abs(this.settleV) < 0.005) { this.settle = 0; this.settleV = 0; }
-    // 向左转（yaw 增大）时身体向左侧倾，即负的 Z 旋转
-    const bank = -0.21 * Math.tanh(this.turnRate * this.speed * 0.22);
-    M.bank += (bank - M.bank) * (1 - Math.exp(-dt * 6));
-    // 起步时顺势前倾，减速时只略微收直
-    const lean = this.accelS > 0 ? Math.min(0.09, this.accelS * 0.018) : Math.max(-0.04, this.accelS * 0.006);
-    M.accel += (lean * this.gaitAmt - M.accel) * (1 - Math.exp(-dt * 8));
-    M.dip = Math.max(0, this.settle) * 0.012;
+    // 骨盆下沉，让较低的脚够到地面
+    let drop = Math.min(0, info[0].f.g, info[1].f.g);
+    const hips = B.Hips;
+    const hq = hips.quaternion.clone();
+    const hp = hips.position.clone();
+    for (const it of info) {
+      const T = B[it.S + 'UpLeg'];
+      const hip = T.position.clone().applyQuaternion(hq).add(hp);
+      const tgt = it.l.clone(); tgt.y += it.f.g;
+      const horiz = Math.hypot(tgt.x - hip.x, tgt.z - hip.z);
+      const reach = LEG_LEN * 0.985;
+      const maxUp = Math.sqrt(Math.max(0, reach * reach - horiz * horiz));
+      const need = (tgt.y + maxUp) - hip.y;
+      if (it.planted && need < drop) drop = Math.max(-0.35, need);
+    }
+    this.hipDrop = damp(this.hipDrop, drop, 14, dt);
+    hips.position.y += this.hipDrop;
+    const hqInv = hq.clone().invert();
+    for (const it of info) {
+      const S = it.S, s = S === 'Left' ? 1 : -1;
+      const T = B[S + 'UpLeg'], K = B[S + 'Leg'], F = B[S + 'Foot'];
+      const hip = T.position.clone().applyQuaternion(hq).add(hips.position);
+      // 保留动画中的膝盖朝向
+      const knee = K.position.clone().applyQuaternion(T.quaternion).applyQuaternion(hq);
+      const mid = it.l.clone().sub(hip).normalize();
+      const pole = knee.clone().addScaledVector(mid, -knee.dot(mid));
+      if (pole.lengthSq() < 1e-4) pole.set(s * 0.05, 0, 1);
+      pole.normalize().add(_v.set(s * 0.05, 0, 0.6));
+      const tgt = it.l.clone();
+      tgt.y += it.f.g;
+      // 摆动脚也不得低于地面
+      const minY = it.f.g + ANKLE_H * 0.9;
+      if (tgt.y < minY) tgt.y = minY;
+      const ik = solveLimb(RIG_REST[S + 'UpLeg'], RIG_REST[S + 'Leg'], RIG_REST[S + 'Foot'], hip, tgt, pole, new THREE.Vector3(0, 0, 1));
+      T.quaternion.copy(hqInv).multiply(ik.q1);
+      K.quaternion.copy(ik.q1).invert().multiply(ik.q2);
+      const tilt = new THREE.Quaternion().setFromUnitVectors(UP, it.f.n);
+      const contact = it.planted ? 1 : 1 - THREE.MathUtils.smoothstep(it.l.y - ANKLE_H, 0.02, 0.12);
+      const fq = new THREE.Quaternion().slerp(tilt, contact * 0.85).multiply(it.fq);
+      F.quaternion.copy(ik.q2).invert().multiply(fq);
+    }
+    this.root.updateMatrixWorld(true);
   }
 
   act(kind, dur, face = null) {
@@ -435,17 +421,15 @@ export class CharacterController {
     this.gesture = { kind, dur, t: 0 };
   }
 
-  // 头部微微转向附近的螃蟹、宝物或海面
-  applyLook(pose, dt) {
+  applyLook(dt) {
     const L = this.look, t = this.lookTarget;
     let yaw = 0, pitch = 0, w = 0;
     if (t && !this.override && !this.air && !this.gesture) {
       const dx = t.x - this.position.x, dz = t.z - this.position.z;
-      let d = Math.atan2(dx, dz) - this.yaw;
-      d = Math.atan2(Math.sin(d), Math.cos(d));
+      const d = wrap(Math.atan2(dx, dz) - this.yaw);
       if (Math.abs(d) < 1.9) {
         yaw = THREE.MathUtils.clamp(d, -0.75, 0.75);
-        pitch = THREE.MathUtils.clamp(Math.atan2(this.position.y + 0.85 - t.y, Math.max(0.4, Math.hypot(dx, dz))), -0.25, 0.4);
+        pitch = THREE.MathUtils.clamp(Math.atan2(this.position.y + 1.3 - t.y, Math.max(0.4, Math.hypot(dx, dz))), -0.25, 0.4);
         w = 1;
       }
     }
@@ -453,11 +437,20 @@ export class CharacterController {
     L.w += (w - L.w) * k;
     if (w) { L.yaw += (yaw - L.yaw) * k; L.pitch += (pitch - L.pitch) * k; }
     if (L.w < 0.01) return;
-    const add = (n, x, y) => { const r = pose[n] || [0, 0, 0]; pose[n] = [r[0] + x, r[1] + y, r[2], r[3] || 0]; };
-    add('Chest', 0, L.yaw * 0.15 * L.w);
-    add('Neck', L.pitch * 0.4 * L.w, L.yaw * 0.35 * L.w);
-    add('Head', L.pitch * 0.6 * L.w, L.yaw * 0.5 * L.w);
+    const B = this.rig.bones;
+    B.Chest.quaternion.multiply(rigQuat([0, L.yaw * 0.15 * L.w, 0], _q));
+    B.Neck.quaternion.multiply(rigQuat([L.pitch * 0.4 * L.w, L.yaw * 0.35 * L.w, 0], _q));
+    B.Head.quaternion.multiply(rigQuat([L.pitch * 0.6 * L.w, L.yaw * 0.5 * L.w, 0], _q));
   }
+}
+
+// 临界阻尼弹簧（SmoothDamp）
+const _la = new THREE.Vector3(), _goal = new THREE.Vector3();
+function springTo(cur, vel, goal, a, smooth, dt) {
+  const o = 2 / smooth, x = o * dt, e = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
+  const ch = cur[a] - goal[a], tmp = (vel[a] + o * ch) * dt;
+  vel[a] = (vel[a] - o * tmp) * e;
+  cur[a] = goal[a] + (ch + tmp) * e;
 }
 
 export class OrbitCamera {
@@ -465,7 +458,7 @@ export class OrbitCamera {
     this.camera = camera;
     this.yaw = 0;
     this.pitch = 0.32;
-    this.dist = 4.2;
+    this.dist = 4.6;
     this.target = new THREE.Vector3();
     this.fixed = null;
     this.clamp = null;
@@ -489,14 +482,25 @@ export class OrbitCamera {
     window.addEventListener('pointercancel', end);
     dom.addEventListener('wheel', (e) => { e.preventDefault(); this.dist = THREE.MathUtils.clamp(this.dist * (1 + Math.sign(e.deltaY) * 0.1), 1.4, 14); }, { passive: false });
   }
-  follow(p, dt, snap = false) {
+  // 临界阻尼弹簧跟随：水平轻滞后并略向前看，竖直更柔和，镜头朝向不随角色转身硬切
+  follow(p, dt, snap = false, vel = null) {
     if (this.fixed) {
       this.camera.position.copy(this.fixed.pos);
       this.camera.lookAt(this.fixed.look);
       return;
     }
-    const k = snap ? 1 : 1 - Math.exp(-dt * 8);
-    this.target.lerp(p, k);
+    const v = this.vel || (this.vel = new THREE.Vector3());
+    const la = this.ahead || (this.ahead = new THREE.Vector3());
+    if (snap || this.target.distanceToSquared(p) > 64) {
+      this.target.copy(p); v.set(0, 0, 0); la.set(0, 0, 0);
+    } else if (dt > 0) {
+      const want = vel ? _la.set(vel.x, 0, vel.z).multiplyScalar(0.12).clampLength(0, 0.6) : _la.set(0, 0, 0);
+      la.lerp(want, 1 - Math.exp(-dt * 3));
+      const goal = _goal.copy(p).add(la);
+      springTo(this.target, v, goal, 'x', 0.11, dt);
+      springTo(this.target, v, goal, 'z', 0.11, dt);
+      springTo(this.target, v, goal, 'y', 0.22, dt);
+    }
     const dirAt = (yaw, pitch) => { const c = Math.cos(pitch); return new THREE.Vector3(Math.sin(yaw) * c, Math.sin(pitch), Math.cos(yaw) * c); };
     let dir = dirAt(this.yaw, this.pitch);
     let d = this.dist;

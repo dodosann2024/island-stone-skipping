@@ -12,11 +12,13 @@ export class TouchControls {
     const move = (e) => {
       let dx = e.clientX - cx, dy = e.clientY - cy;
       const l = Math.hypot(dx, dy);
+      this.sprint = l > R * 1.7;
+      stick.classList.toggle('sprint', this.sprint);
       if (l > R) { dx *= R / l; dy *= R / l; }
       this.x = dx / R; this.y = -dy / R;
       knob.style.transform = `translate(${dx}px, ${dy}px)`;
     };
-    const stop = (e) => { if (e.pointerId !== id) return; id = null; this.x = this.y = 0; knob.style.transform = ''; };
+    const stop = (e) => { if (e.pointerId !== id) return; id = null; this.x = this.y = 0; this.sprint = false; stick.classList.remove('sprint'); knob.style.transform = ''; };
     stick.addEventListener('pointerdown', (e) => {
       e.preventDefault(); e.stopPropagation(); onWake();
       if (id !== null) return;
@@ -57,7 +59,7 @@ export class TouchControls {
     addEventListener('pointercancel', up);
     this.thr.addEventListener('lostpointercapture', up);
     this.reset = () => {
-      id = null; this.x = this.y = 0; knob.style.transform = '';
+      id = null; this.x = this.y = 0; this.sprint = false; stick.classList.remove('sprint'); knob.style.transform = '';
       if (tid !== null) { tid = null; this.thr.classList.remove('down'); onThrowEnd(); }
     };
     addEventListener('blur', this.reset);

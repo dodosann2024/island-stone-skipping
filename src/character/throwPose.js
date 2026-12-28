@@ -1,23 +1,14 @@
 import * as THREE from 'three';
-import { SCALE } from '../config/scale.js';
+import { RIG_REST } from './rig.js';
 
-const S = SCALE.child.modelScale;
 const D = Math.PI / 180;
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const mix = (a, b, t) => a + (b - a) * t;
 const clamp01 = (t) => Math.min(1, Math.max(0, t));
 const smooth = (t) => { t = clamp01(t); return t * t * (3 - 2 * t); };
 
-// 静止骨架（米，角色空间：+X 左手侧，+Z 朝前）
-const R = {
-  Pelvis: V(0, 0.305, -0.01), Spine: V(0, 0.39, -0.008), Chest: V(0, 0.485, -0.005),
-  UpperArmR: V(-0.095, 0.56, -0.01), ForearmR: V(-0.138, 0.455, -0.016), HandR: V(-0.16, 0.36, -0.006),
-  ThighR: V(-0.062, 0.305, -0.012), ShinR: V(-0.065, 0.185, -0.022), FootR: V(-0.07, 0.072, -0.024),
-};
-for (const k of Object.keys(R)) {
-  R[k].multiplyScalar(S);
-  if (k.endsWith('R')) R[k.slice(0, -1) + 'L'] = V(-R[k].x, R[k].y, R[k].z);
-}
+const R = RIG_REST;
+const K = 2.0; // 新骨架腿长约为旧骨架的两倍
 
 const quat = (e) => new THREE.Quaternion().setFromEuler(new THREE.Euler(e[0], e[1], e[2], 'YXZ'));
 const euler = (q) => { const e = new THREE.Euler().setFromQuaternion(q, 'YXZ'); return [e.x, e.y, e.z]; };
@@ -107,7 +98,8 @@ function arm(pose, s, sg, up, bend, flex, toChest) {
 }
 
 // 组装整身姿态
-function build(k) {
+function build(k0) {
+  const k = { ...k0, spread: k0.spread * K, stride: k0.stride * K, shiftZ: (k0.shiftZ || 0) * K, heel: (k0.heel || 0) * K };
   const pose = {};
   const coil = k.coil * D, lean = k.lean * D, dip = k.dip * D;
   // 屈膝决定髋部下沉
@@ -149,7 +141,7 @@ function build(k) {
     const ik = twoBone(R['Thigh' + s], R['Shin' + s], R['Foot' + s], hip, foot, pole, V(0, 0, 1));
     pose['Thigh' + s] = euler(qP.clone().invert().multiply(ik.q1));
     pose['Shin' + s] = euler(ik.q1.clone().invert().multiply(ik.q2));
-    const fq = new THREE.Quaternion().setFromEuler(new THREE.Euler(s === 'R' && k.heel ? k.heel * 8 : 0, sg * 0.1, 0, 'YXZ'));
+    const fq = new THREE.Quaternion().setFromEuler(new THREE.Euler(s === 'R' && k.heel ? k.heel * 4 : 0, sg * 0.1, 0, 'YXZ'));
     pose['Foot' + s] = euler(ik.q2.clone().invert().multiply(fq));
   }
 

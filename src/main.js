@@ -15,7 +15,7 @@ import { createDust } from './world/dust.js';
 import { createFoliage } from './world/foliage.js';
 import { createDecor } from './world/decor.js';
 import { createPost } from './world/post.js';
-import { gaitDuty, gaitFront, gaitPose } from './character/gait.js';
+import { gaitPose } from './character/gait.js';
 import { createBeachLife } from './world/beachLife.js';
 import { Exploration } from './gameplay/exploration.js';
 import { onDock } from './world/expansionLayout.js';
@@ -77,16 +77,15 @@ async function boot() {
     const lay = island.layerAt(boy.position.x, boy.position.z);
     audio.step(game.space !== 'island' || island.onPier(boy.position.x, boy.position.z) || onDock(boy.position.x, boy.position.z) || !!lay);
     if (game.space !== 'island' || boy.gaitAmt < 0.3 || lay) return;
-    // 落脚点：按当前步态相位推算脚掌位置
-    const duty = gaitDuty(boy.jog);
-    const ahead = boy.stride * duty * gaitFront(boy.jog) + 0.02;
-    const k = side === 'L' ? 0.08 : -0.08, fx = Math.sin(boy.yaw), fz = Math.cos(boy.yaw);
-    foot.set(boy.position.x + fx * ahead + fz * k, 0, boy.position.z + fz * ahead - fx * k);
-    prints.add(foot.x, foot.z, boy.yaw, side);
+    const fx = Math.sin(boy.yaw), fz = Math.cos(boy.yaw);
+    boy.root.updateMatrixWorld(true);
+    boy.rig.bonePos('Foot' + side, foot);
+    prints.add(foot.x + fx * 0.05, foot.z + fz * 0.05, boy.yaw, side);
     if (boy.jog > 0.45) {
-      // 蹬地的后脚扬起细沙
-      const back = -boy.stride * duty * (1 - gaitFront(boy.jog)) - 0.04;
-      dust.puff(boy.position.x + fx * back - fz * k, boy.position.z + fz * back + fx * k, -fx, -fz, 4, boy.jog);
+      // 蹬地的后脚扬起细沙，冲刺时更明显
+      const o = boy.rig.bonePos('Foot' + (side === 'L' ? 'R' : 'L'));
+      const sp = boy.sprint > 0.4, wood = island.onPier(o.x, o.z) || onDock(o.x, o.z);
+      if (!wood) dust.puff(o.x, o.z, -fx, -fz, sp ? 6 : 3, sp ? 1.3 : 0.7, sp);
     }
   };
   boy.onLand = () => {
@@ -131,7 +130,7 @@ async function boot() {
       game.camTween = { from: cam0, to: want, t: 0 };
     } else {
       Object.assign(orbit, want);
-      orbit.follow(boy.position.clone().add(new THREE.Vector3(0, 0.7, 0)), 0, true);
+      orbit.follow(boy.position.clone().add(new THREE.Vector3(0, 1.05, 0)), 0, true);
     }
   };
 
@@ -230,7 +229,11 @@ async function boot() {
       if (move.length() > 1) move.normalize();
     }
     skip.update(dt, skip.state === 'charge' ? -side : 0, skip.state === 'charge' ? fwd : 0);
-    const run = !!k('ShiftLeft', 'ShiftRight') || Math.hypot(touch.x, touch.y) >= 0.65;
+    // 默认慢跑，Shift 冲刺，C 慢走；触屏摇杆轻推慢走、推满慢跑、推出摇杆外圈冲刺
+    const tm = Math.hypot(touch.x, touch.y);
+    let run = k('ShiftLeft', 'ShiftRight') ? 'sprint' : k('KeyC', 'ControlLeft') ? 'walk' : 'jog';
+    if (tm > 0) run = touch.sprint ? 'sprint' : tm < 0.55 ? 'walk' : 'jog';
+    if (game.space !== 'island' && run !== 'sprint') run = 'walk';
     if (game.doorWalk) {
       const w = game.doorWalk;
       w.t = Math.min(1, w.t + dt / 1.1);
@@ -242,8 +245,8 @@ async function boot() {
       const pos = p0.clone().lerp(p1, f);
       const heading = Math.atan2(p1.x - p0.x, p1.z - p0.z);
       boy.place(pos.x, pos.y, pos.z, heading);
-      boy.phase = (boy.phase + dt * 2.4) % 1;
-      boy.setPose(gaitPose(boy.phase, 0.36, 0.3 + 0.7 * Math.sin(Math.PI * u), 0));
+      boy.phase = (boy.phase + dt * 1.1) % 1;
+      boy.setPose(gaitPose(boy.phase, 1.2, 0.3 + 0.7 * Math.sin(Math.PI * u)));
       cabin.setDoor(THREE.MathUtils.smoothstep(w.t, 0, 0.3));
       if (w.t >= 1) { game.doorWalk = null; game.setSpace(w.space, true); game.busy = false; }
     } else {
@@ -271,8 +274,8 @@ async function boot() {
     atmo.motes.visible = game.space !== 'cabin';
     prints.update(game.time);
     dust.update(dt);
-    const focus = furniture.active ? furniture.focus() : boy.position.clone().add(new THREE.Vector3(0, 0.7, 0));
-    if (!furniture.active && boy.airborne) focus.y = boy.groundY + 0.7 + (boy.position.y - boy.groundY) * 0.45;
+    const focus = furniture.active ? furniture.focus() : boy.position.clone().add(new THREE.Vector3(0, 1.05, 0));
+    if (!furniture.active && boy.airborne) focus.y = boy.groundY + 1.05 + (boy.position.y - boy.groundY) * 0.45;
     if (skip.busy && !orbit.fixed) {
       // 打水漂时镜头转到身后侧上方，看清出手与水面
       const d = skip.state === 'fly' || skip.state === 'done' ? skip.flyDir : skip.dir();
@@ -295,7 +298,7 @@ async function boot() {
         orbit.dist += ((w > 0.3 ? 5.0 : 4.6) - orbit.dist) * Math.min(1, dt * 2);
       }
     }
-    orbit.follow(focus, dt);
+    orbit.follow(focus, dt, false, !furniture.active && !skip.busy ? boy.velocity : null);
     ocean.update(game.time, camera, boy.position);
     atmo.horizon.update(game.time, camera);
     const c = game.context();
@@ -313,7 +316,7 @@ async function boot() {
   game.setSpace('island');
   boy.place(start.x, island.getTerrainHeight(start.x, start.z), start.z, 0);
   orbit.yaw = Math.PI;
-  orbit.follow(boy.position.clone().add(new THREE.Vector3(0, 0.7, 0)), 0, true);
+  orbit.follow(boy.position.clone().add(new THREE.Vector3(0, 1.05, 0)), 0, true);
 
   installQA(game);
   let last = performance.now();

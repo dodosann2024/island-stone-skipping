@@ -965,5 +965,5 @@ export function createGrotto(ctx) {
     return inside > 1;
   }
 
-  return { group: out, frame, seat, target, hitTarget, lagoon, dock, falls, update, setTime, occludes, counts: { pads: pads.length, lotuses: lotuses.length, trees: ctrees.length, bushes: bushes.length } };
+  return { group: out, frame, rockMesh, seat, target, hitTarget, lagoon, dock, falls, update, setTime, occludes, counts: { pads: pads.length, lotuses: lotuses.length, trees: ctrees.length, bushes: bushes.length } };
 }

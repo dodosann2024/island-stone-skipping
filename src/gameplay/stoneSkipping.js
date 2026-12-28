@@ -3,7 +3,6 @@ import { blendPose } from '../character/rig.js';
 import { glowTexture } from '../world/island.js';
 import { chargePose, whipPose, followPose } from '../character/throwPose.js';
 import { createPebble } from './pebble.js';
-import { SCALE } from '../config/scale.js';
 import { GROTTO, CAVE, lakeD, onDock, lagoonWaterY } from '../world/expansionLayout.js';
 
 const G = 9.8;
@@ -388,9 +387,8 @@ export class StoneSkipping {
   holdStone() {
     const hand = this.boy.rig.bones.HandR;
     if (this.stone.parent !== hand) hand.add(this.stone);
-    const s = SCALE.child.modelScale;
-    this.stone.scale.setScalar(1 / s);
-    this.stone.position.set(-0.023, 0.085, 0.012);
+    this.stone.scale.setScalar(1);
+    this.stone.position.set(0.0, -0.1, 0.02);
     this.stone.rotation.set(0, 0.3, Math.PI / 2);
     this.stone.visible = true;
   }

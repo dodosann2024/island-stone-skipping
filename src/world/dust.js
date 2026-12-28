@@ -30,8 +30,8 @@ export function createDust(island) {
   const P = Array.from({ length: MAX }, () => ({ age: 9, life: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, s: 0.1 }));
   let next = 0;
 
-  function puff(x, z, dx, dz, n = 3, strength = 1) {
-    if (!island.isSand(x, z)) return;
+  function puff(x, z, dx, dz, n = 3, strength = 1, anywhere = false) {
+    if (!anywhere && !island.isSand(x, z)) return;
     const y = island.terrain.at(x, z);
     for (let i = 0; i < n; i++) {
       const p = P[next]; next = (next + 1) % MAX;

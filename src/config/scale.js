@@ -1,12 +1,12 @@
-// 方案 C：1 单位 = 1 米。成人尺度世界 + 85% 儿童主角。永久锁定。
+// 1 单位 = 1 米。主角为约 1.5 m 的少年。
 const freeze = (o) => { Object.values(o).forEach((v) => v && typeof v === 'object' && freeze(v)); return Object.freeze(o); };
 
 export const SCALE = freeze({
   unit: 1,
   child: {
-    factor: 0.85,
-    heightWithHat: 1.124,
-    modelScale: 1.1475, // 原模型高 0.98 → 1.124 m
+    factor: 1,
+    heightWithHat: 1.52,
+    modelScale: 1,
     radius: 0.16,
   },
   // 室内外同一座木屋：尺寸按外观模型实测，随 exteriorScale 同步
