@@ -38,7 +38,7 @@ const KEYFRAMES = [
     shR: [0, 0, 0.04],
     ru: [-0.34, -0.90, -0.18], rf: [-0.14, -0.82, 0.50],
     lu: [0.34, -0.86, 0.34], lf: [0.16, -0.62, 0.74],
-    palmR: [0.45, -0.85, 0.20], handDirR: [-0.10, -0.55, 0.82],
+    palmR: [0.30, 0.55, 0.10], handDirR: [-0.10, -0.55, 0.82],
     headYaw: 0, headPitch: 0.08,
     finger: 0.0, // 0=三指稳握石片, 1=食指弹出释放, 2=放松
   },
@@ -49,62 +49,62 @@ const KEYFRAMES = [
     shR: [0.02, -0.05, 0.08],
     ru: [-0.42, -0.84, -0.28], rf: [-0.22, -0.78, 0.48],
     lu: [0.38, -0.76, 0.50], lf: [0.14, -0.44, 0.88],
-    palmR: [0.50, -0.84, 0.16], handDirR: [-0.16, -0.45, 0.88],
+    palmR: [0.22, 0.78, 0.05], handDirR: [-0.16, -0.45, 0.88],
     headYaw: 0, headPitch: 0.10,
     finger: 0.0,
   },
   // t=0.60: 阶段二末 — 显著屈膝降低重心（髋/膝/踝协同下沉，躯干前倾+右侧倾）
   {
     t: 0.60,
-    knee: 76, hip: -42, chest: -56, lean: 38, side: 18, shift: -0.07, heel: 0.02,
+    knee: 80, hip: -42, chest: -56, lean: 38, side: 18, shift: -0.07, heel: 0.02,
     shR: [0.04, -0.10, 0.14],
     ru: [-0.48, -0.78, -0.44], rf: [-0.34, -0.74, 0.22],
     lu: [0.36, -0.68, 0.64], lf: [0.10, -0.34, 0.93],
-    palmR: [0.52, -0.85, 0.05], handDirR: [-0.28, -0.38, 0.88],
+    palmR: [0.12, 0.90, -0.05], handDirR: [-0.28, -0.38, 0.88],
     headYaw: 0, headPitch: 0.12,
     finger: 0.0,
   },
   // t=1.05: 阶段三末 — 充分侧身低位蓄力（重心压向右后脚，右肘低屈于右髋后方，绝不举过头顶）
   {
     t: 1.05,
-    knee: 86, hip: -54, chest: -84, lean: 44, side: 24, shift: -0.11, heel: 0.05,
+    knee: 92, hip: -54, chest: -84, lean: 44, side: 24, shift: -0.11, heel: 0.05,
     shR: [0.06, -0.22, 0.18],
     ru: [-0.54, -0.74, -0.58], rf: [-0.42, -0.72, -0.26],
     lu: [0.32, -0.62, 0.72], lf: [0.04, -0.26, 0.96],
-    palmR: [0.46, -0.88, -0.10], handDirR: [-0.42, -0.34, 0.84],
+    palmR: [0.05, 0.95, -0.10], handDirR: [-0.42, -0.34, 0.84],
     headYaw: 0, headPitch: 0.14,
     finger: 0.0,
   },
   // t=1.20: 阶段四末 — 下肢与腰胯爆发启动（后脚蹬地，骨盆率先打开，胸腔与右臂滞后形成拉弓）
   {
     t: 1.20,
-    knee: 88, hip: 6, chest: -38, lean: 49, side: 31, shift: 0.02, heel: 0.24,
+    knee: 96, hip: 6, chest: -38, lean: 49, side: 31, shift: 0.02, heel: 0.24,
     shR: [0.05, -0.14, 0.26],
-    ru: [-0.54, -0.82, -0.20], rf: [-0.40, -0.80, 0.18],
+    ru: [-0.55, -0.78, -0.42], rf: [-0.44, -0.76, -0.08],
     lu: [0.48, -0.68, 0.42], lf: [0.24, -0.44, 0.82],
-    palmR: [0.48, -0.88, -0.05], handDirR: [-0.42, -0.26, 0.87],
+    palmR: [0.02, 0.97, -0.05], handDirR: [-0.42, -0.26, 0.87],
     headYaw: 0, headPitch: 0.15,
     finger: 0.0,
   },
   // t=1.32: 阶段五中段 — 低位侧手水平弧线加速横扫（右臂贴体侧外展低平掠过，手高约0.40m，绝不穿躯干）
   {
     t: 1.32,
-    knee: 88, hip: 18, chest: -4, lean: 51, side: 34, shift: 0.06, heel: 0.34,
+    knee: 94, hip: 18, chest: -4, lean: 51, side: 34, shift: 0.06, heel: 0.34,
     shR: [0.07, 0.06, 0.28],
     ru: [-0.50, -0.84, 0.22], rf: [-0.26, -0.68, 0.68],
     lu: [0.56, -0.74, -0.04], lf: [0.26, -0.56, 0.74],
-    palmR: [0.44, -0.90, 0.08], handDirR: [-0.22, -0.16, 0.96],
+    palmR: [0.00, 0.98, 0.05], handDirR: [-0.48, -0.30, 0.82],
     headYaw: 0, headPitch: 0.14,
     finger: 0.0,
   },
   // t=1.40: 阶段六 — 石片释放瞬间（峰值水平手速、手腕快拨、食指弹出，右手低位掠过前腿外侧）
   {
     t: 1.40,
-    knee: 84, hip: 24, chest: 18, lean: 48, side: 32, shift: 0.09, heel: 0.42,
+    knee: 90, hip: 24, chest: 18, lean: 48, side: 32, shift: 0.09, heel: 0.42,
     shR: [0.08, 0.18, 0.24],
     ru: [-0.34, -0.84, 0.42], rf: [-0.02, -0.48, 0.88],
     lu: [0.52, -0.78, -0.26], lf: [0.22, -0.60, 0.72],
-    palmR: [0.26, -0.94, 0.20], handDirR: [0.14, -0.08, 0.98],
+    palmR: [0.00, 0.99, 0.05], handDirR: [0.14, -0.08, 0.98],
     headYaw: 0, headPitch: 0.12,
     finger: 1.0, // 食指弹出释放！
   },
@@ -115,7 +115,7 @@ const KEYFRAMES = [
     shR: [0.08, 0.24, 0.06],
     ru: [-0.06, -0.62, 0.78], rf: [0.56, -0.24, 0.79],
     lu: [0.48, -0.82, -0.34], lf: [0.18, -0.64, 0.72],
-    palmR: [-0.25, -0.88, 0.40], handDirR: [0.68, 0.05, 0.73],
+    palmR: [-0.30, 0.90, 0.20], handDirR: [0.68, 0.05, 0.73],
     headYaw: 0, headPitch: 0.08,
     finger: 1.4,
   },
@@ -126,7 +126,7 @@ const KEYFRAMES = [
     shR: [0.04, 0.14, 0.02],
     ru: [0.12, -0.66, 0.74], rf: [0.70, -0.26, 0.66],
     lu: [0.42, -0.86, -0.24], lf: [0.16, -0.72, 0.66],
-    palmR: [-0.45, -0.82, 0.35], handDirR: [0.78, -0.10, 0.62],
+    palmR: [-0.45, 0.80, 0.25], handDirR: [0.78, -0.10, 0.62],
     headYaw: 0, headPitch: 0.06,
     finger: 1.8,
   },
@@ -177,13 +177,29 @@ function evalParamsAt(tSec) {
   const k = {};
   for (const name of SCALAR_KEYS) k[name] = curve(CURVES[name], u, false);
   for (const name of VEC_KEYS) k[name] = CURVES[name].map((c) => curve(c, u, false));
-  k.knee = Math.max(8, Math.min(96, k.knee));
+  k.knee = Math.max(8, Math.min(104, k.knee));
   k.heel = Math.max(0, Math.min(0.65, k.heel));
   // 手指释放精确时间窗：1.36s 开始快速拨指，1.40s 释放达到展开，1.48s 后过渡到放松
   if (tSec < 1.35) k.finger = 0;
   else if (tSec < 1.43) k.finger = smooth((tSec - 1.35) / 0.08);
   else if (tSec < 1.75) k.finger = 1 + smooth((tSec - 1.43) / 0.32);
   else k.finger = 2;
+  // 蓄腕保持到横扫末段，再在释放前约 80ms 内快速摔腕（手腕从后扣突然甩直）
+  {
+    const cock = [-0.95, -0.25, 0.15];
+    const snap = [0.16, -0.06, 0.98];
+    const hold = (a, b, u) => a.map((v, i) => v + (b[i] - v) * u);
+    if (tSec >= 1.02 && tSec < 1.33) {
+      const w = smooth((tSec - 1.02) / 0.05);
+      k.handDirR = hold(k.handDirR, cock, w);
+    } else if (tSec >= 1.33 && tSec < 1.42) {
+      const w = smooth((tSec - 1.33) / 0.09);
+      k.handDirR = hold(cock, snap, w);
+    } else if (tSec >= 1.42 && tSec < 1.56) {
+      const w = smooth((tSec - 1.42) / 0.14);
+      k.handDirR = hold(snap, k.handDirR, w);
+    }
+  }
   return k;
 }
 
@@ -376,7 +392,7 @@ export function getThrowClip() {
   _cachedClip = new THREE.AnimationClip('StoneSkipThrow', dur, tracks);
   _cachedSamplers = tracks.map((tr) => {
     const [bone, prop] = tr.name.split('.');
-    return { bone, prop, isFinger: bone.startsWith('RightHand'), interp: tr.createInterpolant() };
+    return { bone, prop, isFinger: bone.startsWith('RightHand') && bone !== 'RightHand', interp: tr.createInterpolant() };
   });
   return _cachedClip;
 }
