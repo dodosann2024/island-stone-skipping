@@ -13,6 +13,8 @@ import { TouchControls } from './ui/touchControls.js';
 import { createFootprints } from './world/footprints.js';
 import { createDust } from './world/dust.js';
 import { createFoliage } from './world/foliage.js';
+import { createDecor } from './world/decor.js';
+import { createPost } from './world/post.js';
 import { gaitDuty, gaitPose } from './character/gait.js';
 
 const loading = document.createElement('div');
@@ -26,7 +28,7 @@ async function boot() {
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.setSize(innerWidth, innerHeight);
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   app.append(renderer.domElement);
@@ -43,8 +45,10 @@ async function boot() {
   const atmo = createAtmosphere(island);
   const prints = createFootprints(island);
   const dust = createDust(island);
+  const decor = createDecor(island);
+  const post = createPost(renderer, scene, camera);
 
-  const game = { renderer, scene, camera, orbit, island, ocean, cabin, foliage, atmo, prints, dust, boy, audio, space: 'island', time: 0, paused: false };
+  const game = { renderer, scene, camera, orbit, island, ocean, cabin, foliage, atmo, prints, dust, decor, post, boy, audio, space: 'island', time: 0, paused: false };
   const hud = new Hud({
     times: TIME_PRESETS,
     onTime: (k) => game.setTime(k),
@@ -57,7 +61,7 @@ async function boot() {
   game.hud = hud;
   game.setTime = (k) => {
     ocean.setTime(k); atmo.setTime(k); prints.setTime(k); dust.setTime(k); hud.setTime(k);
-    cabin.setTime(k);
+    cabin.setTime(k); decor.setTime(k); post.setTime(k);
     if (game.skip) game.skip.fx.tint.set(k === 'dusk' ? 0xffd8b0 : 0xffffff);
   };
   hud.setTime(ocean.time);
@@ -193,6 +197,7 @@ async function boot() {
   addEventListener('pointerup', () => { if (hold) { clearTimeout(hold.t); hold = null; } if (orbit.blockDrag) { orbit.blockDrag = false; skip.release(); } });
   const resize = () => {
     renderer.setSize(innerWidth, innerHeight);
+    post.resize(innerWidth, innerHeight);
     camera.aspect = innerWidth / innerHeight;
     camera.fov = camera.aspect < 1 ? 68 : 50;
     camera.updateProjectionMatrix();
@@ -241,7 +246,9 @@ async function boot() {
     }
     furniture.update(dt);
     island.update(game.time);
-    atmo.update(game.time);
+    atmo.update(game.time, camera);
+    foliage.flora.update(game.time);
+    decor.update(game.time);
     atmo.motes.visible = game.space !== 'cabin';
     prints.update(game.time);
     dust.update(dt);
@@ -271,6 +278,7 @@ async function boot() {
     }
     orbit.follow(focus, dt);
     ocean.update(game.time, camera, boy.position);
+    atmo.horizon.update(game.time, camera);
     const c = game.context();
     const shown = touch.active && c?.key === 'F' ? null : c;
     hud.setPrompt(shown?.key, shown?.text);
@@ -280,7 +288,7 @@ async function boot() {
     const fd = Math.hypot(boy.position.x - island.campfire.x, boy.position.z - island.campfire.z);
     audio.update(dt, game.space === 'cabin' ? 0.35 : 1, game.space === 'cabin' ? 0 : Math.max(0, 1 - fd / 6));
   };
-  game.render = () => renderer.render(scene, camera);
+  game.render = () => post.render();
 
   const start = new THREE.Vector3(0, 0, 8.0);
   game.setSpace('island');

@@ -1,6 +1,7 @@
 import { K } from './cabinLayout.js';
 import * as THREE from 'three';
 import { glowTexture } from './island.js';
+import { createHorizon } from './horizon.js';
 
 function makeGull() {
   const g = new THREE.Group();
@@ -55,6 +56,7 @@ export function createAtmosphere(island) {
   const group = new THREE.Group();
   island.group.add(group);
   const tex = glowTexture();
+  const horizon = createHorizon(group);
 
   // 海鸥
   const gulls = [];
@@ -84,8 +86,13 @@ export function createAtmosphere(island) {
   }
   const core = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: 0xffc070, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0 }));
   core.position.copy(beacon.position);
-  core.scale.setScalar(3.2);
+  core.scale.setScalar(3.6);
+  core.renderOrder = 7;
   group.add(core);
+  const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 0.7, 16, 1, true), new THREE.MeshBasicMaterial({ color: 0xffc070, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false }));
+  lens.position.copy(beacon.position);
+  lens.renderOrder = 6;
+  group.add(lens);
 
   // 木屋门廊灯笼
   const C = island.props.wooden_cabin;
@@ -167,15 +174,17 @@ export function createAtmosphere(island) {
     moteMat.uniforms.uA.value = key === 'dusk' ? 0.25 : 0.4;
     dusk = key === 'dusk' ? 1 : 0;
     fireflies.visible = dusk > 0;
-    bm.uniforms.uA.value = dusk * 0.85;
-    beacon.visible = core.visible = dusk > 0;
-    haloMat.opacity = dusk * 0.5;
-    porchLight.intensity = dusk * 4;
+    bm.uniforms.uA.value = dusk * 1.1;
+    beacon.visible = core.visible = lens.visible = dusk > 0;
+    haloMat.opacity = dusk * 0.7;
+    porchLight.intensity = dusk * 6;
     island.fire.dusk = dusk;
+    horizon.setTime(key);
   }
   setTime('morning');
 
-  function update(t) {
+  function update(t, camera) {
+    horizon.update(t, camera);
     moteMat.uniforms.uT.value = t;
     for (const b of gulls) {
       const a = b.ph + t * b.sp;
@@ -203,7 +212,12 @@ export function createAtmosphere(island) {
       fGeo.attributes.color.needsUpdate = true;
     }
     beacon.rotation.y = t * 0.45;
-    core.material.opacity = dusk * (0.75 + Math.sin(t * 2) * 0.1);
+    core.material.opacity = dusk * (0.8 + Math.sin(t * 2) * 0.1);
+    if (camera && dusk) {
+      core.position.copy(beacon.position);
+      const dx = camera.position.x - beacon.position.x, dz = camera.position.z - beacon.position.z, dl = Math.hypot(dx, dz) || 1;
+      core.position.x += dx / dl * 1.1; core.position.z += dz / dl * 1.1;
+    }
   }
-  return { group, beacon, gulls, fireflies, motes, setTime, update };
+  return { group, horizon, beacon, gulls, fireflies, motes, setTime, update };
 }

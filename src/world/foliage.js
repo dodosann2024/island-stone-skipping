@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { onPath } from './navgrid.js';
 import { K } from './cabinLayout.js';
 import { paintU, PAINT_LIGHT } from './painterly.js';
+import { createFlora } from './flora.js';
 
 let seed = 2027;
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -160,6 +161,7 @@ export function createFoliage(island) {
     if (Math.hypot(x - L.x, z - L.z) < 1.9) return false;
     for (const [px, pz] of island.palms) if (Math.hypot(x - px, z - pz) < 0.32) return false;
     for (const p of [island.campfire, island.log, island.bench, island.lounger]) if (Math.hypot(x - p.x, z - p.z) < 0.75) return false;
+    if (Math.hypot(x - island.sideTable.x, z - island.sideTable.z) < 0.35) return false;
     const y = terrain.at(x, z);
     return y > 0.08 && shore.at(x, z) < -0.6 && terrain.normalY(x, z, 0.12) > 0.75;
   };
@@ -257,7 +259,8 @@ export function createFoliage(island) {
     fh.setMatrixAt(i, m4); fs.setMatrixAt(i, m4);
     fh.setColorAt(i, colr.set(pal[Math.floor(rnd() * pal.length)]));
   });
-  for (const f of [fh, fs]) { f.receiveShadow = true; f.computeBoundingSphere(); group.add(f); }
+  for (const f of [fh, fs]) { f.receiveShadow = true; f.computeBoundingSphere(); }
+  const flora = createFlora(island, { tufts, free, colorAt, isGrass });
 
   // 三叶草与苔藓垫
   const cloverG = mergeGeometries([0, 1, 2].map((i) => new THREE.CircleGeometry(0.018, 7).rotateX(-Math.PI / 2).translate(Math.cos(i * 2.1) * 0.016, 0.03, Math.sin(i * 2.1) * 0.016)));
@@ -346,5 +349,5 @@ export function createFoliage(island) {
     m4.compose(p.set(x, y + 0.008, z), q, s.set(k, 0.8, 1));
   });
   wood.castShadow = true;
-  return { grass, flowers: fh, clover, moss, pebble, shell, wood, counts: { grass: tufts.length + roots.length, clover: clovers.length, moss: mosses.length, flowers: flowers.length, pebbles: pebbles.length, shells: shells.length, woods: woods.length }, colorAt };
+  return { grass, flowers: fh, clover, moss, pebble, shell, wood, counts: { grass: tufts.length + roots.length, clover: clovers.length, moss: mosses.length, flowers: flowers.length, pebbles: pebbles.length, shells: shells.length, woods: woods.length, ...flora.counts }, colorAt, flora };
 }

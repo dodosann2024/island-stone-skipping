@@ -62,7 +62,7 @@ function enhanceSand(m, seabed = false) {
         sandC = mix(sandC, mix(vec3(.32, .28, .24), vec3(.85, .78, .68), fract(ph * 37.)), peb * .55);
         float speck = step(.985, sHash(floor(sp * 140.) + 5.)) * sNear;
         sandC *= 1. - speck * .1;
-        sandC *= .94 + .1 * ripple * ripM;
+        sandC *= .92 + .13 * ripple * ripM;
         sandM = max(sandM, cleanK * flat_);
         // 岩石与其余地表：暖调石灰岩，提亮暗部
         vec3 rockC = paintGrade(base, vec3(.62, .52, .4), .2, .05, 1.0);
@@ -111,8 +111,10 @@ function enhanceSand(m, seabed = false) {
         #include <normal_fragment_maps>
         {
           float e = .01;
-          float dr = cos(rp) * 13. * .0025 * ripM;
-          vec2 gN = wd * dr;
+          float dr = cos(rp) * 13. * .004 * ripM;
+          vec2 wd2 = normalize(vec2(.6, .8));
+          float rp2 = dot(sp, wd2) * 31. + warp * 3.;
+          vec2 gN = wd * dr + wd2 * cos(rp2) * 31. * .0008 * sNear;
           vec2 gp = sp * 60.;
           float g0 = sNoise(gp);
           gN += vec2(sNoise(gp + vec2(.5, 0.)) - g0, sNoise(gp + vec2(0., .5)) - g0) * .08 * sNear;
@@ -141,9 +143,13 @@ function enhanceSand(m, seabed = false) {
           outgoingLight += uShoreSunC * spark * .22 * lit;
           // 湿沙的天空反光
           float fr = .04 + .96 * pow(1. - max(dot(Nw, V), 0.), 5.);
-          outgoingLight = mix(outgoingLight, uShoreSky * .9, clamp(fr * wetM * .4, 0., .35));
+          float phS = swashPhase(sp);
+          float film = ${seabed ? '0.' : '(1. - smoothstep(.35, 1.45, inland)) * lowH * (.7 + .3 * (1. - smoothstep(.35, 1., phS))) * (.8 + .2 * sNoise(sp * 2.5))'} ;
+          float sheen = clamp(max(wetM * .55, film) * (1. - contact * .5), 0., 1.);
+          vec3 skyR = mix(uShoreSky * vec3(.92, 1., 1.1), mix(uShoreSky * vec3(.7, .88, 1.15), uShoreSky, uShoreDusk), smoothstep(.1, .6, V.y));
+          outgoingLight = mix(outgoingLight, skyR * 1.05, clamp((fr * 1.4 + .2) * sheen * .85, 0., .62));
           vec3 Rw = reflect(-V, normalize(Nw + vec3((sNoise(sp * 6.) - .5) * .15, 0., (sNoise(sp * 6. + 3.) - .5) * .15)));
-          outgoingLight += uShoreSunC * pow(max(dot(Rw, L), 0.), 40.) * wetM * .28;
+          outgoingLight += uShoreSunC * pow(max(dot(Rw, L), 0.), 60.) * sheen * .35;
           // 冲上沙滩的薄水层与泡沫
           float behind = reach - inland;
           float front = (1. - smoothstep(0., .16, abs(behind - .06))) * (.55 + .45 * sNoise(sp * 3. + uShoreT * .3));
@@ -170,7 +176,7 @@ function enhanceSand(m, seabed = false) {
         #include <opaque_fragment>
       `);
   };
-  m.customProgramCacheKey = () => 'sand-v8' + seabed;
+  m.customProgramCacheKey = () => 'sand-v9' + seabed;
   m.needsUpdate = true;
 }
 

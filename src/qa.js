@@ -56,6 +56,50 @@ export function installQA(game) {
     hud.setCharge(null);
   }
   const shots = {
+    v9_beach() {
+      clear();
+      boy.place(-2.6, island.getTerrainHeight(-2.6, 8.4), 8.4, 0.6);
+      game.time = 4.6;
+      cam(V(-9.6, 2.4, 5.6), V(-1.2, 1.3, 11.6));
+      settle(); hud.setPrompt(null);
+    },
+    v9_chair() {
+      clear();
+      const l = island.lounger;
+      boy.place(0, island.getTerrainHeight(0, 4), 4, 0);
+      game.time = 5.0;
+      const y = island.terrain.at(l.x, l.z);
+      const cp = V(l.x - 2.3, 0, l.z + 1.3); cp.y = island.terrain.at(cp.x, cp.z) + 1.15;
+      cam(cp, V(l.x + 0.3, y + 0.4, l.z - 0.2));
+      settle(); hud.setPrompt(null);
+    },
+    v9_cabin() {
+      clear();
+      const s = island.cabinLocal(-1.9, 0, 4.4);
+      boy.place(s.x, island.getTerrainHeight(s.x, s.z), s.z, cabin.yaw + 0.5);
+      game.time = 6.0;
+      const cp = island.cabinLocal(-3.0, 0, 8.4);
+      cp.y = Math.max(island.terrain.at(cp.x, cp.z), 0) + 1.9;
+      cam(cp, island.cabinLocal(0.3, 1.2, 1.4));
+      settle(); hud.setPrompt(null);
+    },
+    v9_dusk() {
+      clear();
+      game.setTime('dusk');
+      boy.place(-1.5, island.getTerrainHeight(-1.5, 8.0), 8.0, -1.4);
+      game.time = 7.0;
+      game.camera.fov = 58; game.camera.updateProjectionMatrix();
+      cam(V(15.5, 6.0, 17.5), V(-1.5, 2.6, 3.0));
+      settle(); hud.setPrompt(null);
+    },
+    v9_pier() {
+      clear();
+      const z = island.pierRect.z1 - 1.6;
+      boy.place(-0.25, island.getTerrainHeight(-0.25, z), z, -2.5);
+      game.time = 3.4;
+      cam(V(-2.2, 1.5, z - 3.2), V(0.4, 0.8, z + 0.5));
+      settle(); hud.setPrompt(null);
+    },
     v8_throw() { shots.v7_throw(); },
     v8_noon() { shots.v8_beach(); game.setTime('noon'); game.render(); },
     v8_dusk() { shots.v8_beach(); game.setTime('dusk'); game.render(); },

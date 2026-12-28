@@ -9,6 +9,7 @@ import { createBeach } from './sand.js';
 import { buildGroundAO } from './shore.js';
 import { paintObject, paintShader, paintMaterial } from './painterly.js';
 import { dressPier } from './pier.js';
+import { createCampfire } from './campfire.js';
 import { findPierPosts, plankHeight, pierSideColliders } from './pier.js';
 
 const NAMES = ['island_base', 'coconut_palm', 'wooden_cabin_open', 'wooden_pier', 'lighthouse', 'bench', 'campfire', 'campfire_log', 'lounge_chair'];
@@ -24,72 +25,17 @@ function softDot(inner = 'rgba(255,255,255,1)') {
 }
 export const glowTexture = softDot;
 
-function createFire() {
-  const group = new THREE.Group();
-  const tex = softDot();
-  const flames = [];
-  const flameMat = new THREE.ShaderMaterial({
-    uniforms: { uTime: { value: 0 } },
-    transparent: true, depthWrite: false, side: THREE.DoubleSide,
-    vertexShader: `varying vec2 vUv; varying float vF; void main(){ vUv=uv; vec4 mv=modelViewMatrix*vec4(position,1.); vF=abs(dot(normalize(normalMatrix*normal), normalize(-mv.xyz))); gl_Position=projectionMatrix*mv; }`,
-    fragmentShader: `uniform float uTime; varying vec2 vUv; varying float vF;
-      float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
-      float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
-      void main(){ vec2 u=vUv; float y=u.y; float x=(u.x-.5)*2.;
-        float w=n(vec2(u.x*3., y*3.-uTime*3.2));
-        x += (w-.5)*.5*y;
-        float shape = pow(1.-y,.7)*(.95+.3*w);
-        float a = smoothstep(shape, shape*.35, abs(x)) * smoothstep(0.,.12,y) * (1.-smoothstep(.5,1.,y));
-        a *= .75 + .35*n(vec2(u.x*7., y*5.-uTime*4.5));
-        vec3 c = mix(vec3(1.,.22,.03), vec3(1.,.7,.18), smoothstep(.4,1.,a)*(1.-y*.8));
-        a *= smoothstep(.15, .55, vF);
-        gl_FragColor=vec4(c*1.1, min(.9, a*.95));
-        #include <colorspace_fragment>
-      }`,
-  });
-  for (let i = 0; i < 4; i++) {
-    const f = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.85), flameMat);
-    f.position.y = 0.46; f.rotation.y = i * Math.PI / 4;
-    group.add(f); flames.push(f);
-  }
-  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: 0xff9a40, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }));
-  glow.position.y = 0.62; glow.scale.set(1.0, 0.8, 1);
-  group.add(glow);
-  const N = 40, pos = new Float32Array(N * 3), seeds = Array.from({ length: N }, () => Math.random() * 10);
-  const eg = new THREE.BufferGeometry(); eg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  const col = new Float32Array(N * 3); eg.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  const embers = new THREE.Points(eg, new THREE.PointsMaterial({ map: tex, vertexColors: true, size: 0.05, opacity: 0.95, transparent: true, depthWrite: false, toneMapped: false }));
-  embers.frustumCulled = false;
-  group.add(embers);
-  const light = new THREE.PointLight(0xff8a3a, 3, 8, 1.4);
-
-  light.position.y = 0.7; group.add(light);
-  return {
-    group, light, dusk: 0,
-    update(t) {
-      flameMat.uniforms.uTime.value = t;
-      const fl = 1 + Math.sin(t * 11) * 0.1 + Math.sin(t * 7.3) * 0.08 + Math.sin(t * 17.1) * 0.05;
-      flames.forEach((f, i) => { f.scale.y = 1 + Math.sin(t * (6 + i) + i * 2) * 0.12; f.position.y = 0.12 + 0.425 * f.scale.y; });
-      light.intensity = (1.6 + this.dusk * 6.4) * fl;
-      glow.material.opacity = (0.1 + this.dusk * 0.35) * fl;
-      glow.scale.setScalar(1.1 + this.dusk * 0.8); glow.position.y = 0.25 + glow.scale.y * 0.42;
-      embers.material.size = 0.05 + this.dusk * 0.025;
-      for (let i = 0; i < N; i++) {
-        const s = seeds[i], k = (t * 0.45 + s) % 1;
-        pos[i * 3] = Math.sin(s * 3.1 + t) * 0.25 * (0.4 + k);
-        pos[i * 3 + 1] = 0.35 + k * 1.3;
-        pos[i * 3 + 2] = Math.cos(s * 1.7 + t * 0.8) * 0.25 * (0.4 + k);
-        const on = i < 16 + this.dusk * 24 ? 1 : 0;
-        const f = on * Math.min(1, k * 8) * (1 - k) * (0.75 + 0.25 * Math.sin(t * 13 + s));
-        if (f < 0.12) pos[i * 3 + 1] = -50;
-        col[i * 3] = 1; col[i * 3 + 1] = 0.55 + 0.2 * this.dusk - 0.3 * k; col[i * 3 + 2] = 0.06 + 0.08 * this.dusk;
-      }
-      eg.attributes.position.needsUpdate = true;
-      eg.attributes.color.needsUpdate = true;
-    },
-  };
-}
-
+const PALM_SWAY = `
+        float hgt = clamp(position.y / 6.8, 0., 1.);
+        float ph = modelMatrix[3].x * .7 + modelMatrix[3].z * .3;
+        float sway = hgt*hgt*.16;
+        float gust = sin(uWind*1.1 + ph) * .7 + sin(uWind*2.3 + ph*1.7) * .3;
+        transformed.x += gust * sway;
+        transformed.z += cos(uWind*.9 + ph) * sway * .7;
+        float leaf = smoothstep(3.8, 6.2, position.y) * smoothstep(.3, 1.8, length(position.xz - vec2(.45, .39)));
+        transformed.y += sin(uWind*2.6 + position.x*2. + position.z*1.7 + ph) * .07 * leaf;
+        transformed.x += sin(uWind*2.1 + position.z*2.4 + ph) * .05 * leaf;
+`;
 function addPalmSway(palm, uniform) {
   palm.traverse((o) => {
     if (!o.isMesh) return;
@@ -100,19 +46,12 @@ function addPalmSway(palm, uniform) {
     o.material.onBeforeCompile = (sh) => {
       paintShader(sh, 'palm');
       sh.uniforms.uWind = uniform;
-      sh.vertexShader = 'uniform float uWind;\n' + sh.vertexShader.replace('#include <begin_vertex>', `
-        #include <begin_vertex>
-        float hgt = clamp(position.y / 6.8, 0., 1.);
-        float ph = modelMatrix[3].x * .7 + modelMatrix[3].z * .3;
-        float sway = hgt*hgt*.16;
-        float gust = sin(uWind*1.1 + ph) * .7 + sin(uWind*2.3 + ph*1.7) * .3;
-        transformed.x += gust * sway;
-        transformed.z += cos(uWind*.9 + ph) * sway * .7;
-        float leaf = smoothstep(3.8, 6.2, position.y) * smoothstep(.3, 1.8, length(position.xz - vec2(.45, .39)));
-        transformed.y += sin(uWind*2.6 + position.x*2. + position.z*1.7 + ph) * .07 * leaf;
-        transformed.x += sin(uWind*2.1 + position.z*2.4 + ph) * .05 * leaf;
-      `);
+      sh.vertexShader = 'uniform float uWind;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + PALM_SWAY);
     };
+    const dm = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: o.material.alphaTest > 0 ? o.material.map : null, alphaTest: o.material.alphaTest, side: o.material.side });
+    dm.onBeforeCompile = (sh) => { sh.uniforms.uWind = uniform; sh.vertexShader = 'uniform float uWind;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + PALM_SWAY); };
+    dm.customProgramCacheKey = () => 'palm-depth-v9';
+    o.customDepthMaterial = dm;
   });
 }
 
@@ -203,6 +142,11 @@ export async function createIsland(scene) {
   plinth.position.set(-0.03 * K, -0.66, -0.66 * K);
   plinth.scale.set(0.97, 1, 0.97);
   paintMaterial(plinth.material, 'stone');
+  plinth.material.onBeforeCompile = (sh) => {
+    paintShader(sh, 'stone');
+    sh.fragmentShader = sh.fragmentShader.replace('diffuseColor.rgb = c;', 'c *= mix(vec3(.62, .66, .52), vec3(.9, .88, .84), smoothstep(-.3, .1, vPaintW.y - ' + cabin.holder.position.y.toFixed(3) + '));\ndiffuseColor.rgb = c;');
+  };
+  plinth.material.customProgramCacheKey = () => 'plinth-v9';
   plinth.receiveShadow = true;
   cabin.holder.add(plinth);
   const porchPlinth = new THREE.Mesh(new THREE.BoxGeometry(2.6 * K, 1.2, 0.95 * K), plinth.material);
@@ -239,7 +183,7 @@ export async function createIsland(scene) {
     });
     colliders.find((c) => c.tag === 'campfire').r = Math.max(0.7, r) + 0.06;
   }
-  const fire = createFire();
+  const fire = createCampfire();
   fire.group.position.copy(campfire.holder.position);
   group.add(fire.group);
 
@@ -255,6 +199,15 @@ export async function createIsland(scene) {
   const L = SCALE.lounger;
   const lounger = prop('lounge_chair', { x: 5.6, z: 7.0, yaw: -0.3, scale: [L.width / 1.052, L.height / 1.276, L.length / 1.65], sink: 0.005 });
   boxCollider(lounger, lounger.size.x / 2 + 0.05, lounger.size.z / 2 + 0.05);
+  // 沙滩椅另一侧的小边桌，避开上下椅的一侧
+  const sideTable = (() => {
+    const lx = -0.78, lz = -0.12, c = Math.cos(lounger.yaw), s = Math.sin(lounger.yaw);
+    const x = lounger.x + lx * c + lz * s, z = lounger.z - lx * s + lz * c;
+    let y = Infinity;
+    for (const [dx, dz] of [[0, 0], [0.18, 0.14], [-0.18, 0.14], [0.18, -0.14], [-0.18, -0.14]]) y = Math.min(y, terrain.at(x + dx, z + dz));
+    colliders.push({ type: 'circle', x, z, r: 0.24, tag: 'sideTable' });
+    return { x, y, z };
+  })();
 
   // 椰子树：以树干根部为锚点
   const wind = { value: 0 };
@@ -313,6 +266,7 @@ export async function createIsland(scene) {
     box(log, log.size.x / 2, log.size.z / 2, { soft: 0.35 });
     box(bench, bench.size.x / 2, bench.size.z / 2, { soft: 0.3, k: 0.7 });
     box(lounger, lounger.size.x / 2, lounger.size.z / 2, { soft: 0.35, k: 0.65 });
+    blobs.push({ x: sideTable.x, z: sideTable.z, hx: 0.2, round: true, soft: 0.25, k: 0.6 });
     for (const [x, z, s] of palms) blobs.push({ x, z, hx: 0.3 * s, round: true, soft: 0.7, soil: 1 });
     for (const q of pierPosts) blobs.push({ x: q.x, z: q.z, hx: q.radius, round: true, soft: 0.35 });
     blobs.push({ x: 0, z: pierZ, hx: 1.0, hz: 3.6, soft: 0.5, k: 0.8 });
@@ -576,7 +530,8 @@ export async function createIsland(scene) {
   function update(t) {
     wind.value = t;
     fire.update(t);
-    lamp.material.opacity = 0.4 + Math.sin(t * 1.5) * 0.1;
+    lamp.material.opacity = (fire.dusk ? 0.95 : 0.4) + Math.sin(t * 1.5) * 0.1;
+    lamp.scale.setScalar(fire.dusk ? 3.6 : 2.4);
   }
 
   // 跳上高处后，在回到平地前允许在相邻的高台面之间走动
@@ -594,5 +549,5 @@ export async function createIsland(scene) {
     nav.climber = false;
   }
   const surfaceAt = (x, z) => (onPier(x, z) || layerAt(x, z) ? getTerrainHeight(x, z) : terrain.at(x, z));
-  return { group, base, terrain, beach, props, palms, palmHolders, isSand, pier, pierRect, pierPosts, deckY, cabinDoor, cabinLocal, campfire, log, bench, lounger, occludes, getTerrainHeight, baseHeight, surfaceAt, canWalk, canAir, onLanded, onGround, slideAround, dry, nav, colliders, surfaces, layerAt, solid, gallery, wind, fire, onPier, seaDirection, update };
+  return { group, base, terrain, beach, props, palms, palmHolders, isSand, pier, pierRect, pierPosts, deckY, cabinDoor, cabinLocal, campfire, log, bench, lounger, sideTable, lamp, occludes, getTerrainHeight, baseHeight, surfaceAt, canWalk, canAir, onLanded, onGround, slideAround, dry, nav, colliders, surfaces, layerAt, solid, gallery, wind, fire, onPier, seaDirection, update };
 }

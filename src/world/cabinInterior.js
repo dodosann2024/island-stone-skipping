@@ -549,7 +549,7 @@ export function createCabinInterior(scene, exterior) {
   }
   function setTime(k) {
     const dusk = k === 'dusk';
-    key.intensity = dusk ? 9 : 7;
+    key.intensity = dusk ? 11 : 7;
     fill.intensity = dusk ? 4 : 3;
     patch.visible = !dusk;
   }

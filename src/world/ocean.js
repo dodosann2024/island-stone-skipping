@@ -16,10 +16,10 @@ export const TIME_PRESETS = {
     shallow: 0x6ae4d2, mid: 0x26bccb, deep: 0x1f6cb0, exposure: 1.02, fill: [0.03, 0.05, 0.065],
   },
   dusk: {
-    label: '黄昏', sun: [-0.92, 0.14, -0.36], sunColor: 0xffa866, sunI: 2.3,
-    hemiSky: 0xe8b4b0, hemiGround: 0x8a6a70, hemiI: 1.25,
-    top: 0x3c4a8a, horizon: 0xf4a070, cloud: 0xffb890, cloudShade: 0x8a6a9a,
-    shallow: 0x6a8c9a, mid: 0x4a6a90, deep: 0x2c3e6e, exposure: 1.05, dusk: 1, fill: [0.05, 0.035, 0.05],
+    label: '黄昏', sun: [-0.98, 0.12, -0.18], sunColor: 0xffa060, sunI: 2.5,
+    hemiSky: 0xe8b0b4, hemiGround: 0x8a6a70, hemiI: 1.2,
+    top: 0x3e4c8e, horizon: 0xf6a474, cloud: 0xffb890, cloudShade: 0x8a6a9a,
+    shallow: 0x6e8e9c, mid: 0x4a6a92, deep: 0x2c3e70, exposure: 1.05, dusk: 1, fill: [0.05, 0.035, 0.05],
   },
 };
 
@@ -61,7 +61,8 @@ export function createOcean(scene, renderer) {
           float s = max(dot(d, normalize(uSun)), 0.);
           c += uSunColor * (pow(s, 12.)*.12 + pow(s, 90.)*.3) * (1. - uDusk*.7);
           c += vec3(1., .38, .1) * uDusk * (pow(s, 6.)*.16 + pow(s, 60.)*.22 + pow(s, 600.)*.5) * (1. - h*.6);
-          c = mix(c, vec3(.55,.32,.5), uDusk * smoothstep(.08,.3,h) * (1.-smoothstep(.3,.6,h)) * .35);
+          c = mix(c, vec3(.62,.36,.52), uDusk * smoothstep(.06,.25,h) * (1.-smoothstep(.3,.6,h)) * .45);
+          c += uSunColor * pow(s, 3.) * .05;
           c = mix(c, mix(vec3(1.,.98,.92), vec3(1.5,.7,.22), uDusk), smoothstep(.9985 + uDusk*.0009, .9993 + uDusk*.0003, s));
           if (d.y > 0.) {
             vec2 uv = d.xz / (d.y + .16) * 1.05 + vec2(uTime*.01, uTime*.003);
@@ -70,7 +71,7 @@ export function createOcean(scene, renderer) {
             float n = fbm(cu);
             float puff = fbm(cu * 3.1 + 5.);
             float dens = n * .82 + puff * .25;
-            float cl = smoothstep(.55, .63, dens) * smoothstep(.0, .07, d.y) * (1. - uDusk*smoothstep(.97, .995, s));
+            float cl = smoothstep(.6, .68, dens) * smoothstep(.12, .3, d.y) * (1. - uDusk*smoothstep(.97, .995, s));
             vec2 lo = normalize(uSun.xz + 1e-4) * .07;
             float lit = fbm(cu + lo) * .82 + noise(cu * 3.1 + 5. + lo) * .25;
             float shadeK = smoothstep(-.06, .08, lit - dens);
@@ -79,7 +80,7 @@ export function createOcean(scene, renderer) {
             cc += uSunColor * pow(s, 8.) * .15 * (1. - body2);
             cc = mix(cc, mix(vec3(.5,.36,.52), vec3(1.2,.66,.38), 1. - shadeK + pow(s,6.)), uDusk*.75);
             cc = mix(cc, uHorizon, (1. - smoothstep(.02, .15, d.y)) * .4);
-            c = mix(c, cc, cl*.92);
+            c = mix(c, cc, cl*.7);
             // 高空淡淡的卷云
             float ci = smoothstep(.55, .85, noise(vec2(uv.x * .6, uv.y * 2.4) + 11.)) * smoothstep(.1, .4, d.y);
             c = mix(c, uCloud, ci * .18 * (1. - cl));
@@ -211,7 +212,7 @@ export function createOcean(scene, renderer) {
         vec3 c = mix(body, skyc, clamp(fres*.65, 0., .6));
         float sparkle = smoothstep(.62, .86, sNoise(p*14. + uTime*1.8) * .6 + sNoise(p*31. - uTime*2.2) * .5);
         float glint = smoothstep(.96, .997, s) * sparkle;
-        c += mix(vec3(1.,.92,.75), uSunColor, .5) * (glint*1.4 + pow(s, 120.)*.22);
+        c += mix(vec3(1.,.92,.75), uSunColor, .5) * (glint*1.6 + pow(s, 120.)*.25) * (1. - uDusk * .6);
         // 散落在浪面上的细碎闪光
         vec2 cell = floor(p * 5.);
         float hs = sHash(cell);
@@ -224,15 +225,15 @@ export function createOcean(scene, renderer) {
           vec2 sd2 = normalize(L.xz);
           float az = dot(toP, sd2);
           float width = mix(.012, .05, smoothstep(0., 120., dist));
-          float band = exp(-(1.-az) / (width*.12));
+          float band = exp(-(1.-az) / (width*.16));
           vec3 Nb = normalize(vec3(-g.x*3., 1., -g.y*3.));
           float rb = max(dot(reflect(-V, Nb), L), 0.);
           float sh1 = noise(vec2(p.x*2.5 + uTime*.6, p.y*5. - uTime*.4));
           float sh2 = noise(vec2(p.x*7. - uTime*.9, p.y*11. + uTime*.7));
           float glit = smoothstep(.45, .75, sh1*.6 + sh2*.5);
-          float path = band * (.3 + 1.1*glit) + pow(rb, 24.)*.5;
+          float path = band * (.2 + 1.0*glit) + pow(rb, 30.)*.35;
           c = mix(c, c*vec3(1.,.8,.78), .6*uDusk);
-          c += vec3(1.5, .75, .3) * path * uDusk * smoothstep(2., 12., dist);
+          c += vec3(1.35, .62, .18) * path * uDusk * smoothstep(4., 16., dist);
           c += vec3(1., .5, .2) * exp(-(1.-az)/.03) * .08 * uDusk;
         }
 
@@ -272,11 +273,12 @@ export function createOcean(scene, renderer) {
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   const sc = sun.shadow.camera;
-  sc.left = -16; sc.right = 16; sc.top = 16; sc.bottom = -16; sc.near = 1; sc.far = 80;
-  sun.shadow.bias = -0.0004;
-  sun.shadow.normalBias = 0.02;
-  sun.shadow.radius = 4;
-  sun.shadow.intensity = 0.88;
+  const SH = 16;
+  sc.left = -SH; sc.right = SH; sc.top = SH; sc.bottom = -SH; sc.near = 1; sc.far = 90;
+  sun.shadow.bias = -0.0003;
+  sun.shadow.normalBias = 0.018;
+  sun.shadow.radius = 1.5;
+  sun.shadow.intensity = 0.9;
   scene.add(sun, sun.target);
   const hemi = new THREE.HemisphereLight(0xffffff, 0x888888, 1.2);
   scene.add(hemi);
@@ -317,8 +319,11 @@ export function createOcean(scene, renderer) {
     U.uTime.value = time;
     shoreU.uShoreT.value = time;
     sky.position.copy(camera.position);
-    sun.target.position.set(focus.x, 0, focus.z);
-    sun.position.copy(sun.target.position).addScaledVector(U.uSun.value, 35);
+    // 阴影范围贴合整座小岛，并按纹素对齐避免闪烁
+    const texel = (2 * SH) / 2048;
+    const fx = THREE.MathUtils.clamp(focus.x * 0.35, -2.5, 2.5), fz = THREE.MathUtils.clamp(3 + (focus.z - 3) * 0.3, 0.5, 5.5);
+    sun.target.position.set(Math.round(fx / texel) * texel, 0, Math.round(fz / texel) * texel);
+    sun.position.copy(sun.target.position).addScaledVector(U.uSun.value, 45);
   }
 
   return { water, sky, sun, hemi, setTime, update, get time() { return preset; } };
