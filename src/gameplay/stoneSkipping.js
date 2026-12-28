@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { blendPose, FINGER_CURL } from '../character/rig.js';
 import { glowTexture } from '../world/island.js';
-import { chargePose, whipPose, followPose, throwPose } from '../character/throwPose.js';
+import { THROW_TIMELINE, sampleThrowClip, applyThrowRightHand } from '../character/throwPose.js';
 import { createPebble } from './pebble.js';
 import { GROTTO, CAVE, lakeD, onDock, lagoonWaterY } from '../world/expansionLayout.js';
 
@@ -330,10 +330,18 @@ export class StoneSkipping {
     this.angle = 0.2;
     this.state = 'charge';
     this.t = 0;
+    this.animT = 0;
+    this.enterT = 0;
+    this.releaseStartT = THROW_TIMELINE.stages.coil[1];
+    this.lastFingers = null;
     this.power = 0;
     this.boy.yaw = this.baseYaw;
     this.boy.speed = 0;
-    this.boy.override = (pose) => this.poseFor(pose);
+    this.boy.override = (pose, dt) => this.poseFor(pose, dt);
+    this.boy.rightHandPose = (rig) => {
+      if (this.lastFingers) applyThrowRightHand(rig, this.lastFingers);
+      else rig.setHand('Right', this.boy.grip ? 'grip' : 'relax');
+    };
     return true;
   }
 
@@ -369,25 +377,34 @@ export class StoneSkipping {
     return simulate(o, d, this.power, this.angle, this.isWater, onEvent, this.minDist(o, d), this.special ? 0.08 : 0, this.waterY, this.lake ? this.lakeGround : null);
   }
 
-  poseFor(pose) {
-    const chargePower = this.power;
+  poseFor(pose, dt = 1 / 60) {
     this.boy.grip = this.state === 'charge' || this.state === 'throw';
+    const dur = THROW_TIMELINE.duration;
+    const sample = sampleThrowClip(Math.min(this.animT || 0, dur));
+    this.lastFingers = sample.fingers;
     if (this.state === 'charge') {
-      return blendPose(pose, chargePose(chargePower, this.t), easeOut(this.t * 6));
+      // 平滑从 Idle 过渡进入阶段一准备姿态，避免切入跳变
+      const enterW = easeOut((this.t || 0) / 0.18);
+      return blendPose(pose, sample.dict, enterW);
     }
     if (this.state === 'throw') {
-      const u = THREE.MathUtils.clamp(this.t / this.throwTime, 0, 1);
-      return throwPose(chargePower, u);
+      return sample.dict;
     }
-    if (this.state === 'fly') {
-      const follow = blendPose(whipPose(chargePower), followPose(chargePower), easeOut(this.t / 0.18));
-      return blendPose(follow, pose, THREE.MathUtils.smoothstep(this.t, 0.28, 1.05));
+    if (this.state === 'fly' || this.state === 'done') {
+      // 阶段七(1.40-1.75s)随动 + 阶段八(1.75-2.27s)恢复平衡，2.15-2.50s 无缝淡回 Idle
+      const recoverBlend = THREE.MathUtils.smoothstep(this.animT || 0, dur - 0.12, dur + 0.25);
+      if (recoverBlend >= 1) {
+        this.lastFingers = null;
+        return pose;
+      }
+      return blendPose(sample.dict, pose, recoverBlend);
     }
-    if (this.state === 'done' && this.sim.time < 1.1) return blendPose(followPose(chargePower), pose, THREE.MathUtils.smoothstep(this.sim.time + this.t, 0.28, 1.05));
+    this.lastFingers = null;
     return pose;
   }
 
-  get throwTime() { return 0.19 - 0.06 * this.power; }
+  // 松手后需完整走完阶段四(1.05-1.20s 下肢腰胯发力) + 阶段五(1.20-1.40s 低位侧手横扫) 至阶段六(1.40s 释放)
+  get throwTime() { return Math.max(0.28, THROW_TIMELINE.release - (this.releaseStartT ?? 1.05)); }
 
   // 卵石捏在右手指尖内侧
   holdStone() {
@@ -397,7 +414,11 @@ export class StoneSkipping {
     const c = FINGER_CURL.Right;
     if (c) {
       const i1 = c.segs.Index1;
-      this.stone.position.copy(i1.p).addScaledVector(c.dir, 0.012).addScaledVector(c.palm, 0.028).addScaledVector(c.across, 0.012);
+      // 扁平石片稳稳夹于中指托底、拇指压顶与食指外缘之间，绝不穿入掌心
+      this.stone.position.copy(i1.p)
+        .addScaledVector(c.dir, 0.026)
+        .addScaledVector(c.palm, 0.024)
+        .addScaledVector(c.across, 0.008);
       this.stone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), c.palm);
     } else {
       this.stone.position.set(0.0, -0.1, 0.02);
@@ -455,6 +476,9 @@ export class StoneSkipping {
   release() {
     if (this.state !== 'charge') return;
     this.power = Math.max(0.08, this.power);
+    // 确保从蓄力姿态连贯进入阶段四下肢与腰胯发力（1.05s）
+    this.animT = Math.max(this.animT || 0, THROW_TIMELINE.stages.coil[1]);
+    this.releaseStartT = this.animT;
     this.state = 'throw';
     this.t = 0;
     this.showArc(false);
@@ -505,19 +529,25 @@ export class StoneSkipping {
     if (this.state === 'charge') {
       const c = (this.t / 1.4) % 2;
       this.power = c < 1 ? c : 2 - c;
+      // 蓄力期平滑推进阶段一(0.00-0.30s)→阶段二(0.30-0.60s)→阶段三(0.60-1.05s)，按力度自然调节蓄力深度且稳定保持不重播投掷
+      const prepT = Math.min(0.30, this.t);
+      const coilTarget = this.t < 0.30 ? prepT : 0.30 + this.power * (THROW_TIMELINE.stages.coil[1] - 0.30);
+      this.animT = (this.animT || 0) + (coilTarget - (this.animT || 0)) * (1 - Math.exp(-dt * 12));
       const lim = this.pier ? 0.45 : 0.8;
       this.aimYaw = THREE.MathUtils.clamp(this.aimYaw + aimInput * dt * 1.2, -lim, lim);
       this.angle = THREE.MathUtils.clamp(this.angle + angleInput * dt * 0.8, 0, 1);
       this.boy.yaw = this.baseYaw + this.aimYaw;
       this.preview();
       this.holdStone();
-      // 手臂抬离身体后再露出石子
-      this.stone.visible = this.t > 0.12;
+      this.stone.visible = this.t > 0.08;
       this.hud.setCharge(this.power, this.angle, inSweet(this.power));
     } else if (this.state === 'throw') {
+      // 阶段四+五真实播放至阶段六(1.40s)精确释放事件；释放前石片严格绑定右手
+      this.animT = Math.min(THROW_TIMELINE.release, (this.animT || THROW_TIMELINE.stages.coil[1]) + dt);
       this.holdStone();
-      if (this.t >= this.throwTime) this.launch();
+      if (this.animT >= THROW_TIMELINE.release - 1e-4) this.launch();
     } else if (this.state === 'fly') {
+      this.animT = (this.animT || THROW_TIMELINE.release) + dt;
       const maxI = this.sim.path.length - 1;
       const fIdx = Math.min(maxI, this.t * 120);
       const i = Math.floor(fIdx);
@@ -581,7 +611,14 @@ export class StoneSkipping {
       }
       if (this.t >= this.sim.time) this.finish();
     } else if (this.state === 'done') {
-      if (this.t > 1.8) { this.state = 'idle'; this.boy.override = null; this.hud.setSkips(null); }
+      this.animT = (this.animT || THROW_TIMELINE.release) + dt;
+      if (this.t > 1.8 && this.animT >= THROW_TIMELINE.duration + 0.25) {
+        this.state = 'idle';
+        this.boy.override = null; this.boy.rightHandPose = null;
+        this.boy.rightHandPose = null;
+        this.lastFingers = null;
+        this.hud.setSkips(null);
+      }
     }
   }
 
@@ -602,7 +639,7 @@ export class StoneSkipping {
 
   cancel() {
     this.state = 'idle';
-    this.boy.override = null;
+    this.boy.override = null; this.boy.rightHandPose = null;
     this.showArc(false);
     this.freeStone();
     this.stone.visible = this.trail.visible = this.glint.visible = false;

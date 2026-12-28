@@ -371,7 +371,8 @@ export class CharacterController {
     // 手型：待机与行走自然微曲，奔跑握成松拳，蓄力投掷时右手捏住卵石
     if (this.override) {
       R.setHand('Left', 'relax');
-      R.setHand('Right', this.grip ? 'grip' : 'relax');
+      if (this.rightHandPose) this.rightHandPose(R);
+      else R.setHand('Right', this.grip ? 'grip' : 'relax');
     } else {
       const run = THREE.MathUtils.clamp(this.jog, 0, 1) * (this.air ? 0.3 : 1);
       R.setHand('Left', 'relax', run, 'fist');

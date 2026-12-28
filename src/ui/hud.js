@@ -24,7 +24,7 @@ export class Hud {
     this.charge = el('div', 'charge panel hidden', '<div class="charge-top"><span></span><b></b></div><div class="bar"><em class="sweet"></em><i></i></div><div class="charge-hint"></div>');
     this.prompt = el('div', 'prompt panel hidden');
     this.prompt.onclick = () => onAction();
-    bottom.append(this.charge, this.prompt);
+    bottom.append(this.prompt);
     this.skips = el('div', 'skips hidden');
     this.pops = el('div', 'pops');
     this.toastEl = el('div', 'toast panel hidden');
@@ -38,7 +38,7 @@ export class Hud {
     this.throwBtn.addEventListener('pointerup', up);
     this.throwBtn.addEventListener('pointercancel', up);
     this.throwBtn.addEventListener('lostpointercapture', up);
-    this.root.append(this.title, tools, bottom, this.skips, this.pops, this.toastEl, this.help, this.throwBtn);
+    this.root.append(this.title, tools, this.charge, bottom, this.skips, this.pops, this.toastEl, this.help, this.throwBtn);
     this.fade = el('div', 'fade');
     document.body.append(this.root, this.fade);
   }
