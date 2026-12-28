@@ -27,8 +27,9 @@ document.body.append(loading);
 
 async function boot() {
   const app = document.getElementById('app');
-  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  const isMobile = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && innerWidth < 1024);
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: false });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 1.75));
   renderer.setSize(innerWidth, innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -217,16 +218,18 @@ async function boot() {
   resize();
 
   const k = (...c) => c.some((x) => keys.has(x)) ? 1 : 0;
+  const _move = new THREE.Vector3(), _fwdV = new THREE.Vector3(), _rightV = new THREE.Vector3();
   game.zones = new Set();
   game.step = (dt) => {
     game.time += dt;
     const fwd = k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown') || touch.y;
     const side = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft') || touch.x;
-    const move = new THREE.Vector3();
+    const move = _move.set(0, 0, 0);
     if (!skip.busy && !game.busy && !explore.modal && (fwd || side)) {
-      const f = orbit.forward(), r = new THREE.Vector3(-f.z, 0, f.x);
-      move.addScaledVector(f, fwd).addScaledVector(r, side);
-      if (move.length() > 1) move.normalize();
+      const f = orbit.forward(_fwdV);
+      _rightV.set(-f.z, 0, f.x);
+      move.addScaledVector(f, fwd).addScaledVector(_rightV, side);
+      if (move.lengthSq() > 1) move.normalize();
     }
     skip.update(dt, skip.state === 'charge' ? -side : 0, skip.state === 'charge' ? fwd : 0);
     // 默认慢跑，Shift 冲刺，C 慢走；触屏摇杆轻推慢走、推满慢跑、推出摇杆外圈冲刺

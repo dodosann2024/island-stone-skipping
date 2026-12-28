@@ -4,7 +4,7 @@ import { Heightfield } from '../world/heightfield.js';
 import { blendPose, RIG_REST, solveLimb, rigQuat, rigEuler } from '../character/rig.js';
 import { idlePose, gaitPose } from '../character/gait.js';
 import { sitPose, seatedLife, climbPose, crossLegPose, supinePose, loungePose, handsOnThighs, loungeArms } from './poses.js';
-import { Pose } from '../character/clips.js';
+import { Pose, GAITS, MOCAP, sampleClip } from '../character/clips.js';
 
 const ease = (t) => { t = THREE.MathUtils.clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 const SUPPORT = (b) => b === 'Pelvis' || b.startsWith('Thigh');
@@ -125,7 +125,18 @@ export class FurnitureSystem {
           s.pose = sitPose(lean);
           seatOn();
         }
-        it.backGap = gap();
+        let gFinal = gap();
+        if (isFinite(gFinal) && gFinal < 0.008) {
+          s.pos.z += (0.014 - gFinal);
+          this.stage(it, s);
+          const sup = this.localPoints(it, SUPPORT).filter((p) => p.z < front - 0.01 && p.z > back);
+          if (sup.length) {
+            s.pos.y += seatY - 0.004 - this.minY(sup);
+            this.stage(it, s);
+          }
+          gFinal = gap();
+        }
+        it.backGap = gFinal;
       }
       this.plantFeet(it, s);
       this.restHands(it, s);
@@ -426,6 +437,17 @@ export class FurnitureSystem {
         { s: it.seat, t: 0.6, on: () => this.sleep(it, true), off: () => this.sleep(it, false) },
       ];
     }
+    if (it.kind === 'lounge') {
+      const clearPos = st.pos.clone().lerp(it.seat.pos, 0.55);
+      clearPos.y = Math.max(st.pos.y, it.seat.pos.y) + 0.16;
+      const sitEdge = { pos: new THREE.Vector3(it.seat.pos.x, it.seat.pos.y + 0.06, it.seat.pos.z + 0.05), yaw: it.seat.yaw, tilt: (it.seat.tilt || 0) * 0.35, pose: sitPose(-0.08) };
+      return [
+        { s: st, t: 0 },
+        { s: { pos: clearPos, yaw: it.seat.yaw, tilt: 0, pose: climbPose() }, t: 0.5 },
+        { s: sitEdge, t: 0.45 },
+        { s: it.seat, t: 0.6 },
+      ];
+    }
     return [{ s: st, t: 0 }, { s: mid(st, it.seat, climbPose()), t: 0.55 }, { s: it.seat, t: 0.65 }];
   }
 
@@ -447,7 +469,8 @@ export class FurnitureSystem {
     if (!instant) {
       // 从当前位置自然走到家具前
       const from = { pos: this.boy.position.clone().applyMatrix4(it.f.inv), yaw: this.boy.yaw - it.f.yaw, tilt: 0, pose: this.boy.pose };
-      this.active.walk = { from, t: 0, d: Math.max(0.25, from.pos.distanceTo(seq[0].s.pos) / 1.2) };
+      const dist0 = Math.hypot(seq[0].s.pos.x - from.pos.x, seq[0].s.pos.z - from.pos.z);
+      this.active.walk = { from, t: 0, d: Math.max(0.28, dist0 / 1.45), prevPos: from.pos.clone(), traveled: 0, phase: this.boy.phase || 0 };
     }
     if (instant) {
       for (const k of seq) k.on?.();
@@ -477,12 +500,19 @@ export class FurnitureSystem {
         const heading = Math.atan2(to.pos.x - w.from.pos.x, to.pos.z - w.from.pos.z);
         const turn = (f, t, k) => { const d = Math.atan2(Math.sin(t - f), Math.cos(t - f)); return f + d * k; };
         const yaw = u < 0.7 ? turn(w.from.yaw, heading, ease(u / 0.25)) : turn(heading, to.yaw, ease((u - 0.7) / 0.3));
+        const eu = ease(u / 0.85);
+        const pos = w.from.pos.clone().lerp(to.pos, eu);
+        const stepDist = Math.hypot(pos.x - w.prevPos.x, pos.z - w.prevPos.z);
+        w.prevPos.copy(pos);
+        w.traveled += stepDist;
+        const stride = (GAITS.Walk?.stride || 1.36) * 0.92;
+        w.phase = (w.phase + stepDist / stride) % 1;
         const amt = Math.sin(Math.min(1, u / 0.85) * Math.PI);
-        const pos = w.from.pos.clone().lerp(to.pos, ease(u / 0.85));
         const world = it.space === 'cabin' ? this.cabin : this.island;
         const wp = it.f.toWorld(pos);
         pos.y = world.getTerrainHeight(wp.x, wp.z) - it.f.pos.y;
-        const pose = gaitPose((u * dist / 1.0) % 1, 1.0, Math.max(0.01, amt));
+        const walkDict = MOCAP.Walk ? sampleClip(MOCAP.Walk, w.phase).toDict() : gaitPose(w.phase, 1.0, 1);
+        const pose = blendPose(idlePose(0), walkDict, THREE.MathUtils.clamp(amt * 1.15, 0, 1));
         this.stage(it, { pos, yaw, tilt: 0, pose });
       } else this.lerpStage(it, w.from, to, ease(u));
       if (a.walk.t >= 1) a.walk = null;
@@ -510,9 +540,19 @@ export class FurnitureSystem {
       // 休息时的轻微呼吸
       const s = seq[a.i].s;
       a.rest = (a.rest || 0) + dt;
-      const br = Math.sin(a.rest * 1.1) * 0.015;
+      const br = Math.sin(a.rest * 1.25) * 0.018;
+      const drift = Math.sin(a.rest * 0.42) * 0.04;
       const ch = s.pose.Chest || [0, 0, 0];
-      const pose = it.kind === 'seat' ? seatedLife(s.pose, a.rest, s.planted) : { ...s.pose, Chest: [ch[0] + br, ch[1] || 0, ch[2] || 0, ch[3] || 0] };
+      const hd = s.pose.Head || [0, 0, 0];
+      const sp = s.pose.Spine || [0, 0, 0];
+      const pose = it.kind === 'seat'
+        ? seatedLife(s.pose, a.rest, s.planted)
+        : {
+            ...s.pose,
+            Spine: [sp[0] + br * 0.45, sp[1] || 0, sp[2] || 0, sp[3] || 0],
+            Chest: [ch[0] + br, ch[1] || 0, ch[2] || 0, ch[3] || 0],
+            Head: [hd[0] - br * 0.35, (hd[1] || 0) + (it.kind === 'bed' ? drift * 0.3 : drift), hd[2] || 0, hd[3] || 0],
+          };
       this.stage(it, { ...s, pose });
     }
   }

@@ -30,12 +30,15 @@ export class Animator {
     this.time = { Idle: 0 };
     this.state = 'Idle';
     this.phase = 0;
+    this.speed = 0;
   }
 
   // 速度 → 各步态权重
+  static _blend = { Idle: 0, Walk: 0, Jog: 0, Sprint: 0 };
   static blendFor(speed) {
     const W = GAITS.Walk.speed, J = GAITS.Jog.speed, S = GAITS.Sprint.speed;
-    const o = { Idle: 0, Walk: 0, Jog: 0, Sprint: 0 };
+    const o = Animator._blend;
+    o.Idle = 0; o.Walk = 0; o.Jog = 0; o.Sprint = 0;
     if (speed <= W) {
       const m = THREE.MathUtils.smoothstep(speed, 0.05, 0.9);
       o.Idle = 1 - m; o.Walk = m;
@@ -53,8 +56,11 @@ export class Animator {
     let s = 0, n = 0;
     for (const k of LOCO) { s += GAITS[k].stride * this.w[k]; n += this.w[k]; }
     const base = n > 1e-3 ? s / n : GAITS.Walk.stride;
-    // 起步时步幅随 Idle 混合缩短
-    return base * Math.max(0.35, 1 - this.w.Idle) * (this.strideK ?? 1);
+    // 起步及慢走时按速度自然缩短步幅
+    const slowK = this.speed < GAITS.Walk.speed
+      ? THREE.MathUtils.lerp(0.62, 1, THREE.MathUtils.clamp(this.speed / GAITS.Walk.speed, 0, 1))
+      : 1;
+    return base * Math.max(0.35, 1 - this.w.Idle) * slowK * (this.strideK ?? 1);
   }
   get duty() {
     let s = 0, n = 0;
@@ -74,6 +80,7 @@ export class Animator {
   }
 
   update(dt, speed, dist) {
+    this.speed = speed;
     const want = Animator.blendFor(speed);
     const k = 1 - Math.exp(-dt * 12);
     let sum = 0;

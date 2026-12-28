@@ -79,8 +79,8 @@ for (const S of ['Left', 'Right']) {
 }
 export const TARGET_HEIGHT = 1.52;
 // 脚掌几何（相对踝关节），绑定时按网格实测更新
-export const FOOT = { ankleH: RIG_REST.LeftFoot.y, heelZ: -0.05, ballZ: 0.1 };
-export function setFootGeometry(ankleH, heelZ, ballZ) { FOOT.ankleH = ankleH; FOOT.heelZ = heelZ; FOOT.ballZ = ballZ; }
+export const FOOT = { ankleH: RIG_REST.LeftFoot.y, heelZ: -0.062, ballZ: 0.11, toeZ: 0.185 };
+export function setFootGeometry(ankleH, heelZ, ballZ, toeZ = ballZ * 1.55) { FOOT.ankleH = ankleH; FOOT.heelZ = heelZ; FOOT.ballZ = ballZ; FOOT.toeZ = toeZ; }
 // 手指自然弯曲轴（角色空间），由绑定时手掌朝向计算
 export const FINGER_CURL = { Left: null, Right: null };
 export const FINGERS = ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky'];
@@ -168,9 +168,10 @@ function retargetMixamo(rig) {
   {
     const ankle = RIG_REST.LeftFoot;
     const toeEnd = worldOf.get(rig.bones.LeftToeEnd);
-    const heelZ = -0.066 * k, ballZ = (toeEnd.z - ankle.z) * 0.72;
-    rig.footMeasure = { ankle: ankle.toArray(), toeEnd: toeEnd.toArray(), heelZ, ballZ, k };
-    setFootGeometry(ankle.y, heelZ, ballZ);
+    const toeLen = toeEnd.z - ankle.z;
+    const heelZ = -0.062, ballZ = toeLen * 0.62, toeZ = toeLen + 0.012;
+    rig.footMeasure = { ankle: ankle.toArray(), toeEnd: toeEnd.toArray(), heelZ, ballZ, toeZ, k };
+    setFootGeometry(ankle.y, heelZ, ballZ, toeZ);
   }
   rig.fingers = {};
   for (const S of ['Left', 'Right']) for (const f of ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky']) for (let i = 1; i <= 3; i++) {

@@ -149,13 +149,13 @@ export function createMeadow(ctx) {
   let by = Infinity;
   for (const [dx, dz] of [[-0.5, 0], [0.5, 0], [0, -0.2], [0, 0.2]]) by = Math.min(by, ground(benchX + dx, benchZ + dz));
   const bc = new Craft();
-  bc.box(1.2, 0.07, 0.36, 0x9a6e4a, 0, 0.3, 0);
-  for (const sx of [-0.45, 0.45]) bc.box(0.1, 0.5, 0.3, 0x7a5638, sx, 0.05, 0);
+  bc.box(1.26, 0.07, 0.40, 0x9a6e4a, 0, 0.385, 0);
+  for (const sx of [-0.47, 0.47]) bc.box(0.1, 0.56, 0.34, 0x7a5638, sx, 0.10, 0);
   const bench = new THREE.Group();
   bench.add(woodify(bc.build('wood')));
   bench.position.set(benchX, by, benchZ); bench.rotation.y = benchYaw;
   out.add(bench);
-  colliders.push({ type: 'box', x: benchX, z: benchZ, yaw: benchYaw, hx: 0.62, hz: 0.2, ox: 0, oz: 0, tag: 'oakBench' });
+  colliders.push({ type: 'box', x: benchX, z: benchZ, yaw: benchYaw, hx: 0.65, hz: 0.22, ox: 0, oz: 0, tag: 'oakBench' });
 
   const nearTree = (x, z, pad) => placed.some((t) => Math.hypot(x - t.x, z - t.z) < kinds[t.kind].r * t.s + pad) || Math.hypot(x - benchX, z - benchZ) < 1.0 + pad;
 

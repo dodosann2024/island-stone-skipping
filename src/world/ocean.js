@@ -317,9 +317,11 @@ export function createOcean(scene, renderer) {
 
   const sun = new THREE.DirectionalLight(0xffffff, 2.5);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  const isMobile = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && innerWidth < 1024);
+  const sm = isMobile ? 1024 : 1536;
+  sun.shadow.mapSize.set(sm, sm);
   const sc = sun.shadow.camera;
-  const SH = 16;
+  const SH = 14;
   sc.left = -SH; sc.right = SH; sc.top = SH; sc.bottom = -SH; sc.near = 1; sc.far = 90;
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.025;

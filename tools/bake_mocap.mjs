@@ -33,7 +33,9 @@ for (const [S] of SIDES) {
 }
 const ankleH = RIG_REST.LeftFoot.y;
 const toeOff = RIG_REST.LeftToeBase.clone().sub(RIG_REST.LeftFoot);
-setFootGeometry(ankleH, -0.066 * k, (T('LeftToeEnd').z - RIG_REST.LeftFoot.z) * 0.72);
+const toeLen = T('LeftToeEnd').z - RIG_REST.LeftFoot.z;
+const heelZ = -0.062, ballZ = toeLen * 0.62, toeZ = toeLen + 0.012;
+setFootGeometry(ankleH, heelZ, ballZ, toeZ);
 const len = (a, b) => RIG_REST[a].distanceTo(RIG_REST[b]);
 const tgtLeg = len('LeftUpLeg', 'LeftLeg') + len('LeftLeg', 'LeftFoot');
 
@@ -102,7 +104,7 @@ function source(name) {
 // 脚底最低点
 function soleY(p, S) {
   const f = p.wp(S + 'Foot'), q = p.wq(S + 'Foot');
-  const heel = V(0, -ankleH, -0.05).applyQuaternion(q).add(f);
+  const heel = V(0, -ankleH, heelZ).applyQuaternion(q).add(f);
   const ball = V(toeOff.x, -ankleH, toeOff.z).applyQuaternion(q).add(f);
   return Math.min(heel.y, ball.y);
 }
@@ -213,7 +215,38 @@ function smooth(arr, r) {
 }
 
 const clips = [];
+function smoothTwistPops(frames, loop) {
+  const n = frames.length;
+  if (n < 4) return;
+  const checkBones = ['LeftUpperArm', 'LeftForearm', 'LeftHand', 'RightUpperArm', 'RightForearm', 'RightHand'];
+  for (const b of checkBones) {
+    // Sign-align sequence first
+    for (let i = 1; i < n; i++) {
+      if (frames[i - 1].q[b].dot(frames[i].q[b]) < 0) frames[i].q[b].set(-frames[i].q[b].x, -frames[i].q[b].y, -frames[i].q[b].z, -frames[i].q[b].w);
+    }
+    // Smooth any single-frame angular spike > 30 deg
+    for (let pass = 0; pass < 3; pass++) {
+      const next = frames.map((f) => f.q[b].clone());
+      for (let i = 0; i < n; i++) {
+        if (!loop && (i === 0 || i === n - 1)) continue;
+        const p = frames[(i - 1 + n) % n].q[b];
+        const c = frames[i].q[b];
+        const nx = frames[(i + 1) % n].q[b];
+        const aPrev = c.angleTo(p), aNext = c.angleTo(nx);
+        if (aPrev > 28 * D || aNext > 28 * D) {
+          const mid = p.clone();
+          if (mid.dot(nx) < 0) nx.set(-nx.x, -nx.y, -nx.z, -nx.w);
+          mid.slerp(nx, 0.5);
+          next[i].copy(c).slerp(mid, 0.65).normalize();
+        }
+      }
+      for (let i = 0; i < n; i++) frames[i].q[b].copy(next[i]);
+    }
+  }
+}
+
 function emit(name, frames, dur, { loop = true, extras = {} } = {}) {
+  smoothTwistPops(frames, loop);
   clips.push({ name, frames, dur, loop, extras });
 }
 
@@ -374,7 +407,7 @@ gait('Sprint', 'Sprint', 5.6, (p, u) => {
   }
   palmsIn(p, 0.8, 0.1);
   levelHead(p, 0.7);
-}, { groundQ: 0.2 });
+}, { groundQ: 0.0 });
 
 // ---------- 跳跃 ----------
 {
@@ -397,11 +430,11 @@ gait('Sprint', 'Sprint', 5.6, (p, u) => {
     p.off.x *= 0.3;
     p.off.y = Math.min(p.off.y, 0.02);
     elbows(p, (c) => Math.max(c, 25 * D));
-    const q = mixPose(idle0, p, 0.7);
-    q.off.y -= lowest(q) * (1 - ss(0.75, 1, t));
+    const q = mixPose(idle0, p, 0.78);
+    q.off.y -= lowest(q) * (1 - ss(0.9, 1, t));
     js.push(q);
   }
-  emit('JumpStart', js, 0.16, { loop: false, extras: { source: 'Mixamo Jump_4' } });
+  emit('JumpStart', js, 0.19, { loop: false, extras: { source: 'Mixamo Jump_4' } });
   // 腾空：分膝收腿
   const air = [];
   for (let i = 0; i <= 20; i++) {

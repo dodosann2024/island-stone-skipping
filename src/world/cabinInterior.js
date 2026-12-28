@@ -438,7 +438,7 @@ export function createCabinInterior(scene, exterior) {
 
   const C = SCALE.chair;
   const chair = new THREE.Group();
-  chair.position.set(desk.position.x + DK.depth / 2 + 0.3, 0, desk.position.z);
+  chair.position.set(desk.position.x + DK.depth / 2 + 0.36, 0, desk.position.z);
   chair.rotation.y = -Math.PI / 2; // 面朝书桌 (-X)
   room.add(chair);
   box(chair, C.width, 0.035, C.depth, midWood, 0, C.seat - 0.0175, 0, 0.01);

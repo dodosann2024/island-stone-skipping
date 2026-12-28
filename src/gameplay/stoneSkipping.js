@@ -71,6 +71,7 @@ export function simulate(origin, dir, power, angle, isWater, onEvent, minDist = 
 
 
 const easeOut = (t) => 1 - Math.pow(1 - THREE.MathUtils.clamp(t, 0, 1), 3);
+const _M = new THREE.Matrix4(), _q0 = new THREE.Vector3(), _q1 = new THREE.Vector3(), _dir = new THREE.Vector3(), _qt = new THREE.Quaternion(), _sc = new THREE.Vector3(), _Y = new THREE.Vector3(0, 1, 0), _stoneW = new THREE.Vector3();
 
 function rippleMaterial() {
   return new THREE.ShaderMaterial({
@@ -337,10 +338,14 @@ export class StoneSkipping {
   }
 
   dir() { const y = this.baseYaw + this.aimYaw; return new THREE.Vector3(Math.sin(y), 0, Math.cos(y)); }
-  origin() {
+  origin(exact = false) {
+    if (exact && this.stone.parent && this.stone.parent !== this.scene) {
+      this.boy.root.updateMatrixWorld(true);
+      return this.stone.getWorldPosition(new THREE.Vector3());
+    }
     const d = this.dir();
     const r = new THREE.Vector3(-d.z, 0, d.x);
-    return this.boy.position.clone().addScaledVector(d, 0.3).addScaledVector(r, 0.15).add(new THREE.Vector3(0, 0.55, 0));
+    return this.boy.position.clone().addScaledVector(d, 0.34).addScaledVector(r, 0.24).add(new THREE.Vector3(0, 0.38, 0));
   }
 
   // 第一跳必须越过栈桥尽头或岸线，落在开阔水面
@@ -359,8 +364,8 @@ export class StoneSkipping {
     return need > 0 ? need + 1.0 : 0;
   }
 
-  run(onEvent) {
-    const o = this.origin(), d = this.dir();
+  run(onEvent, exactOrigin = false) {
+    const o = this.origin(exactOrigin), d = this.dir();
     return simulate(o, d, this.power, this.angle, this.isWater, onEvent, this.minDist(o, d), this.special ? 0.08 : 0, this.waterY, this.lake ? this.lakeGround : null);
   }
 
@@ -375,14 +380,14 @@ export class StoneSkipping {
       return throwPose(chargePower, u);
     }
     if (this.state === 'fly') {
-      const follow = blendPose(whipPose(chargePower), followPose(chargePower), easeOut(this.t / 0.1));
-      return blendPose(follow, pose, THREE.MathUtils.smoothstep(this.t, 0.55, 1.3));
+      const follow = blendPose(whipPose(chargePower), followPose(chargePower), easeOut(this.t / 0.18));
+      return blendPose(follow, pose, THREE.MathUtils.smoothstep(this.t, 0.28, 1.05));
     }
-    if (this.state === 'done' && this.sim.time < 1.3) return blendPose(followPose(chargePower), pose, THREE.MathUtils.smoothstep(this.sim.time + this.t, 0.55, 1.3));
+    if (this.state === 'done' && this.sim.time < 1.1) return blendPose(followPose(chargePower), pose, THREE.MathUtils.smoothstep(this.sim.time + this.t, 0.28, 1.05));
     return pose;
   }
 
-  get throwTime() { return 0.16 - 0.07 * this.power; }
+  get throwTime() { return 0.19 - 0.06 * this.power; }
 
   // 卵石捏在右手指尖内侧
   holdStone() {
@@ -414,7 +419,7 @@ export class StoneSkipping {
     let end = sim.path.length - 1;
     if (first) end = sim.path.findIndex((q, i) => i > 0 && q.y <= this.waterY + 0.0001);
     if (end < 1) end = sim.path.length - 1;
-    const M = new THREE.Matrix4();
+    const M = _M;
     const sweet = inSweet(this.power);
     this.arc.material.color.set(sweet ? 0xfff6c8 : 0xffe2a0);
     this.arcGlow.material.uniforms.uC.value.set(sweet ? 0xffb040 : 0xffd890);
@@ -459,7 +464,8 @@ export class StoneSkipping {
   launch() {
     this.events = [];
     this.flyDir = this.dir();
-    this.sim = this.run((type, p, t, s) => this.events.push({ type, p, t, s }));
+    this.boy.root.updateMatrixWorld(true);
+    this.sim = this.run((type, p, t, s) => this.events.push({ type, p, t, s }), true);
     this.state = 'fly';
     this.t = 0;
     this.count = 0;
@@ -512,21 +518,29 @@ export class StoneSkipping {
       this.holdStone();
       if (this.t >= this.throwTime) this.launch();
     } else if (this.state === 'fly') {
-      const i = Math.min(this.sim.path.length - 1, Math.floor(this.t * 120));
-      const at = (j, out) => out.copy(this.sim.path[j]).addScaledVector(this.handOff, 1 - THREE.MathUtils.smoothstep(j / 120, 0, 0.12));
-      at(i, this.stone.position);
+      const maxI = this.sim.path.length - 1;
+      const fIdx = Math.min(maxI, this.t * 120);
+      const i = Math.floor(fIdx);
+      const atF = (f, out) => {
+        const j0 = Math.max(0, Math.min(maxI, Math.floor(f)));
+        const j1 = Math.min(maxI, j0 + 1);
+        out.copy(this.sim.path[j0]).lerp(this.sim.path[j1], f - j0);
+        const blend = 1 - THREE.MathUtils.smoothstep(f / 120, 0, 0.12);
+        if (blend > 1e-4) out.addScaledVector(this.handOff, blend);
+        return out;
+      };
+      atF(fIdx, this.stone.position);
       this.stone.rotation.set(0.15, this.t * 40, 0);
       this.glint.position.copy(this.stone.position);
-      const M = new THREE.Matrix4(), q0 = new THREE.Vector3(), q1 = new THREE.Vector3(), dir = new THREE.Vector3(), qt = new THREE.Quaternion(), sc = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
       for (let k = 0; k < this.trailN; k++) {
         const st = this.lake ? 3 : 1;
-        at(Math.max(0, i - k * st), q0); at(Math.max(0, i - (k + 1) * st), q1);
-        dir.subVectors(q1, q0);
-        const len = dir.length();
+        atF(Math.max(0, fIdx - k * st), _q0); atF(Math.max(0, fIdx - (k + 1) * st), _q1);
+        _dir.subVectors(_q1, _q0);
+        const len = _dir.length();
         const w = len > 1e-5 ? (this.special ? 0.013 : 0.007) * (this.lake ? 3 : 1) * (1 - k / this.trailN) : 0;
-        qt.setFromUnitVectors(Y, len > 1e-5 ? dir.divideScalar(len) : Y);
-        M.compose(q0, qt, sc.set(w, len, w));
-        this.trail.setMatrixAt(k, M);
+        _qt.setFromUnitVectors(_Y, len > 1e-5 ? _dir.divideScalar(len) : _Y);
+        _M.compose(_q0, _qt, _sc.set(w, len, w));
+        this.trail.setMatrixAt(k, _M);
       }
       this.trail.instanceMatrix.needsUpdate = true;
       if (this.special?.rainbow) { this.trail.material.color.setHSL((this.t * 0.8) % 1, 0.7, 0.7); this.glint.material.color.copy(this.trail.material.color); }

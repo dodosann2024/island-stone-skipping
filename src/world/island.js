@@ -203,7 +203,7 @@ export async function createIsland(scene) {
 
   const bench = prop('bench', { x: 2.6, z: 7.4, yaw: -0.15, scale: [SCALE.bench.width / 2.0, SCALE.bench.height / 1.206, SCALE.bench.depth / 0.948], sink: 0.005 });
   boxCollider(bench, bench.size.x / 2 + 0.04, bench.size.z / 2 + 0.04, 0, 0, { standable: true });
-  boxCollider(bench, bench.size.x / 2, 0.03, 0, -0.13, { low: true }); // 椅背
+  boxCollider(bench, bench.size.x / 2, 0.035, 0, -bench.size.z / 2 + 0.045, { low: true }); // 椅背
   const L = SCALE.lounger;
   const lounger = prop('lounge_chair', { x: 5.6, z: 7.0, yaw: -0.3, scale: [L.width / 1.052, L.height / 1.276, L.length / 1.65], sink: 0.005 });
   boxCollider(lounger, lounger.size.x / 2 + 0.05, lounger.size.z / 2 + 0.05);
@@ -326,7 +326,7 @@ export async function createIsland(scene) {
   standable(log.holder, 'log');
   // 长椅：座面可站，椅背不作为落脚点
   bench.holder.userData.standable = 'bench';
-  surfaces.addBox({ x: bench.x, z: bench.z, yaw: bench.yaw, x0: -0.62, x1: 0.62, z0: -0.08, z1: 0.14, y: bench.holder.position.y + 0.35, tag: 'bench' });
+  surfaces.addBox({ x: bench.x, z: bench.z, yaw: bench.yaw, x0: -bench.size.x * 0.47, x1: bench.size.x * 0.47, z0: -bench.size.z * 0.28, z1: bench.size.z * 0.48, y: bench.holder.position.y + 0.41, tag: 'bench' });
   standable(lighthouse.holder, 'lighthouseBase', { maxY: lighthouse.holder.position.y + 2.1, accept: (x, z) => Math.hypot(x - lighthouse.x, z - lighthouse.z) > 1.0 });
   // 栈桥边缘可落脚；木桩顶面不作为落脚点
   surfaces.addField(pierField, { tag: 'pier', cap: deckY + 0.06, accept: (x, z, y) => !onPier(x, z) && y > deckY - 0.12 && y < deckY + 0.1 && Math.abs(x) < 1.6 });
