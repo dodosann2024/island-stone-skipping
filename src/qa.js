@@ -69,6 +69,35 @@ export function installQA(game) {
     game.render();
   };
   const shots = {
+    v13_cave() {
+      clear(); game.time = 6.2;
+      gl(-6.5, -10.3, G.yaw + 0.6);
+      shotEnd(G.v3(0.0, CAVE.floor + 1.9, CAVE.v0 + 2.8), G.v3(0.8, 4.2, 6), 70);
+    },
+    v13_skip() {
+      shots.v12_skip();
+      const d = skip.flyDir, r = V(-d.z, 0, d.x);
+      const pos = boy.position.clone().addScaledVector(d, -2.6).addScaledVector(r, 1.2).add(V(0, 1.9, 0));
+      const look = skip.stone.position.clone().lerp(boy.position, 0.5).add(V(0, 0.3, 0));
+      game.camera.fov = 62; game.camera.updateProjectionMatrix();
+      cam(pos, look); ocean.update(game.time, game.camera, boy.position); game.render();
+    },
+    v13_oak() {
+      clear(); game.time = 5;
+      const h = island.expansion.meadow.hero;
+      at(h.x + 3.4, h.z + 1.0, Math.PI * 0.8);
+      const cx = h.x + 2.5, cz = h.z + 9.5;
+      const y = island.getTerrainHeight(cx, cz);
+      shotEnd(V(cx, y + 1.6, cz), V(h.x, h.y + 3.4, h.z), 58);
+    },
+    v13_meadow() {
+      clear(); game.time = 5;
+      at(-5.0, -19.0, Math.PI * 0.9);
+      const y = island.getTerrainHeight(-1.5, -14.0);
+      shotEnd(V(-1.5, y + 2.2, -14.0), V(-6.5, y + 4.0, -27), 62);
+    },
+    v13_overview() { shots.v12_overview(); },
+    v13_beach() { shots.v11_beach(); },
     v12_cave() { shots.v11_cave(); },
     v12_skip() {
       clear(); game.time = 3;

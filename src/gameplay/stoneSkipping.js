@@ -53,7 +53,7 @@ export function simulate(origin, dir, power, angle, isWater, onEvent, minDist = 
       // 为越过栈桥而抬高的首段弧线，入水时按正常平抛计算
       const e = skips === 0 && minDist > 0 ? Math.min(entry, 0.22 + angle * 0.3) : entry;
       const quality = THREE.MathUtils.clamp(1 - (e - 0.14) / 0.5 + bonus, 0, 1);
-      if (hs < 3.8 - bonus * 4 || quality <= 0.02 || skips >= 16 || (skips === 0 && power < 0.15)) { onEvent?.('sink', p.clone(), t, hs); break; }
+      if (hs < 3.8 - bonus * 4 - (groundAt ? 0.8 : 0) || quality <= 0.02 || skips >= 16 || (skips === 0 && power < 0.15)) { onEvent?.('sink', p.clone(), t, hs); break; }
       skips++;
       hits.push(p.clone());
       onEvent?.('skip', p.clone(), t, hs);
@@ -62,6 +62,8 @@ export function simulate(origin, dir, power, angle, isWater, onEvent, minDist = 
       const keep = 0.55 + 0.17 * quality + 0.12 * aim + (inSweet(power) ? 0.035 : 0) + bonus * 0.15;
       v.x *= keep; v.z *= keep;
       v.y = 0.5 + hs * 0.09 * (0.6 + 0.4 * quality);
+      // 湖面较窄，弹跳弧线略低，让石子在湖内多跳几次
+      if (groundAt) v.y *= 0.72;
     }
     path.push(p.clone());
   }

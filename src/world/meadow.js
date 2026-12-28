@@ -10,21 +10,21 @@ const C = (h) => new THREE.Color(h);
 
 function grassTuft() {
   const R = rng(7), G = new Geo();
-  const root = C(0x234f2e), mid = C(0x5f9a34), tip = C(0xbcd45a);
+  const root = C(0x5a8a2e), mid = C(0x76a838), tip = C(0xa8cc52);
   const c = new THREE.Color();
-  for (let b = 0; b < 8; b++) {
-    const a = R() * 6.28, r = R() * 0.12;
+  for (let b = 0; b < 7; b++) {
+    const a = R() * 6.28, r = R() * 0.13;
     const ox = Math.cos(a) * r, oz = Math.sin(a) * r;
-    const h = 0.34 + R() * 0.28, w = 0.014 + R() * 0.01, lean = 0.1 + R() * 0.14;
+    const h = 0.32 + R() * 0.26, w = 0.008 + R() * 0.005, lean = 0.14 + R() * 0.16;
     const dir = R() * 6.28, dx = Math.cos(dir), dz = Math.sin(dir);
     const base = G.p.length / 3, seg = 3;
     for (let s = 0; s <= seg; s++) {
       const t = s / seg;
       if (t < 0.5) c.copy(root).lerp(mid, t * 2); else c.copy(mid).lerp(tip, (t - 0.5) * 2);
-      const x = ox + dx * lean * t * t, y = h * t * (1 - 0.1 * t), z = oz + dz * lean * t * t;
-      const ww = w * (1 - t * 0.95);
-      G.v(x - dz * ww, y, z + dx * ww, dx * 0.25, 1, dz * 0.25, c, t);
-      G.v(x + dz * ww, y, z - dx * ww, dx * 0.25, 1, dz * 0.25, c, t);
+      const x = ox + dx * lean * t * t, y = h * t * (1 - 0.22 * t), z = oz + dz * lean * t * t;
+      const ww = w * (1 - t * 0.97);
+      G.v(x - dz * ww, y, z + dx * ww, dx * 0.2, 1, dz * 0.2, c, t);
+      G.v(x + dz * ww, y, z - dx * ww, dx * 0.2, 1, dz * 0.2, c, t);
       if (s < seg) { const i = base + s * 2; G.i.push(i, i + 1, i + 2, i + 1, i + 3, i + 2); }
     }
   }
@@ -53,34 +53,34 @@ function grassMaterial(wind) {
       vWave = wave * aSway; vGW = ip.xz;`);
     sh.fragmentShader = 'uniform vec3 uPaintFill; uniform float uWind; varying float vWave; varying vec2 vGW;\n' + CLOUD_GLSL + sh.fragmentShader
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
-      .replace('#include <opaque_fragment>', 'outgoingLight *= .92 + .16 * vWave;\noutgoingLight *= mix(vec3(1.06, 1.04, .96), vec3(.72, .8, .86), cloudShadow(vGW, uWind));\n' + PAINT_LIGHT + '\n#include <opaque_fragment>');
+      .replace('#include <opaque_fragment>', 'outgoingLight *= mix(vec3(.95, .98, .95), vec3(1.14, 1.12, .98), vWave);\noutgoingLight = mix(outgoingLight, diffuseColor.rgb * 1.05, .18);\noutgoingLight *= mix(vec3(1.04, 1.03, .97), vec3(.8, .86, .9), cloudShadow(vGW, uWind));\n' + PAINT_LIGHT + '\n#include <opaque_fragment>');
   };
-  m.customProgramCacheKey = () => 'meadow-grass-v12';
+  m.customProgramCacheKey = () => 'meadow-grass-v13';
   return m;
 }
 
 function flowerGeo(kind) {
   const R = rng(kind === 'daisy' ? 3 : 5), G = new Geo();
-  const stem = C(0x4f7a2e), white = C(0xffffff), eye = C(0xf0b030);
+  const stem = C(0x6a9a34), white = C(0xffffff), eye = C(0xf6c030);
   const o = new THREE.Vector3(), d = new THREE.Vector3(), s = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-  const n = 4;
+  const n = 2;
   for (let i = 0; i < n; i++) {
     const a = R() * 6.28, r = 0.05 + R() * 0.12;
-    const h = (kind === 'daisy' ? 0.55 : 0.42) * (0.8 + R() * 0.4);
+    const h = (kind === 'daisy' ? 0.5 : 0.46) * (0.9 + R() * 0.3);
     const bx = Math.cos(a) * r * 0.4, bz = Math.sin(a) * r * 0.4, tx = Math.cos(a) * r, tz = Math.sin(a) * r;
     for (const [px, pz] of [[0.006, 0], [0, 0.006]]) {
       const i0 = G.v(bx - px, 0, bz - pz, 0, 1, 0, stem, 0), i1 = G.v(bx + px, 0, bz + pz, 0, 1, 0, stem, 0);
       const i2 = G.v(tx + px, h, tz + pz, 0, 1, 0, stem, 1), i3 = G.v(tx - px, h, tz - pz, 0, 1, 0, stem, 1);
       G.quad(i0, i1, i2, i3);
     }
-    const petals = kind === 'daisy' ? 10 : 5, pr = kind === 'daisy' ? 0.05 : 0.04;
-    const tilt = 0.3 + R() * 0.4, rot = R() * 6.28;
+    const petals = kind === 'daisy' ? 6 : 5, pr = kind === 'daisy' ? 0.055 : 0.042;
+    const tilt = 0.5 + R() * 0.4, rot = R() * 6.28;
     o.set(tx, h, tz);
     for (let k = 0; k < petals; k++) {
       const b = k / petals * 6.28 + rot;
       d.set(Math.cos(b), Math.sin(b) * tilt + (kind === 'daisy' ? 0.05 : 0.3), Math.sin(b)).normalize();
       s.set(-Math.sin(b), 0, Math.cos(b));
-      G.leaf(o, d, s, pr, pr * (kind === 'daisy' ? 0.22 : 0.5), white, white, up, 1);
+      G.leaf(o, d, s, pr, pr * (kind === 'daisy' ? 0.38 : 0.5), white, white, up, 1);
     }
     const c0 = G.v(tx, h + 0.008, tz, 0, 1, 0, eye, 1);
     const ring = [];
@@ -185,7 +185,7 @@ export function createMeadow(ctx) {
 
   // 茂密的风吹长草，分块以便视锥剔除
   const chunks = new Map();
-  const step = 0.145;
+  const step = 0.13;
   for (let z = WORLD_BOUNDS.z0; z < -4; z += step) for (let x = WORLD_BOUNDS.x0; x < WORLD_BOUNDS.x1; x += step) {
     const px = x + R() * step, pz = z + R() * step;
     const y = ground(px, pz);
@@ -217,17 +217,17 @@ export function createMeadow(ctx) {
       q.setFromAxisAngle(Y, R() * 6.28);
       m.compose(p.set(x, y, z), q, sc.set(s * 1.3, s * (0.8 + fbm2(x * 0.3, z * 0.3, 2) * 0.6), s * 1.3));
       const n = fbm2(x * 0.18 + 4, z * 0.18, 2);
-      im.setColorAt(i, col.setRGB(0.9 + n * 0.2, 0.95 + n * 0.1, 0.85 + (1 - n) * 0.15));
+      im.setColorAt(i, col.setRGB(0.95 + n * 0.1, 0.97 + n * 0.06, 0.92 + (1 - n) * 0.08));
     }));
   }
 
   // 雏菊与野花
   const daisies = [], wild = [];
-  for (let c = 0; c < 150; c++) {
+  for (let c = 0; c < 140; c++) {
     const cx = MEADOW.x + (R() * 2 - 1) * MEADOW.rx, cz = MEADOW.z + (R() * 2 - 1) * MEADOW.rz;
-    const isD = c % 3 !== 2;
-    const hue = [0xffd84a, 0xf6a0c0, 0xffb27a][c % 9 % 3];
-    const n = 8 + Math.floor(R() * 10);
+    const isD = c % 3 !== 2 && c % 5 !== 4;
+    const hue = [0xffd84a, 0xff8a68, 0xffe27a, 0xffd84a][c % 4];
+    const n = 6 + Math.floor(R() * 8);
     for (let i = 0; i < n; i++) {
       const a = R() * 6.28, d = Math.sqrt(R()) * 1.3, x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
       if (meadowWeight(x, z) < 0.7 || !clearTrail(x, z, 0.1) || nearTree(x, z, 0.3)) continue;
@@ -238,7 +238,7 @@ export function createMeadow(ctx) {
   }
   const fm = leafMaterial(wind, { amp: 0.12, key: 'flower', tintMask: true });
   out.add(instanced(flowerGeo('daisy'), fm, daisies, ([x, y, z], i, m, im) => { q.setFromAxisAngle(Y, R() * 6.28); m.compose(p.set(x, y, z), q, sc.setScalar(0.85 + R() * 0.4)); im.setColorAt(i, col.set(0xffffff)); }));
-  out.add(instanced(flowerGeo('wild'), fm, wild, ([x, y, z, h], i, m, im) => { q.setFromAxisAngle(Y, R() * 6.28); m.compose(p.set(x, y, z), q, sc.setScalar(0.9 + R() * 0.4)); im.setColorAt(i, col.set(h)); }));
+  out.add(instanced(flowerGeo('wild'), fm, wild, ([x, y, z, h], i, m, im) => { q.setFromAxisAngle(Y, R() * 6.28); m.compose(p.set(x, y, z), q, sc.setScalar(1.0 + R() * 0.4)); im.setColorAt(i, col.set(h)); }));
 
   return { group: out, trees, hero, bench, rocks, counts: { grass: grassCount, daisies: daisies.length, wild: wild.length, trees: placed.length } };
 }

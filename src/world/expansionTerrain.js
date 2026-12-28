@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { clamp, lerp, ss, noise2, fbm2, HILLTOP, MEADOW, GROTTO, CAVE, lagoonR, FALLS, DOCK, trailInfo, WORLD_BOUNDS, lakeD, LAKE } from './expansionLayout.js';
 import { shoreU, SHORE_GLSL } from './shore.js';
 import { paintU, PAINT_GLSL, PAINT_LIGHT } from './painterly.js';
-import { ROCK_GLSL } from './natureKit.js';
+import { ROCK_GLSL, ROCK_BUMP, caveUniforms } from './natureKit.js';
 
 // 缓缓飘过丘陵的云影
 export const CLOUD_GLSL = /* glsl */`
@@ -11,7 +11,7 @@ float cN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); re
 float cloudShadow(vec2 p, float t){
   vec2 q = p * .09 + vec2(t * .035, t * .02);
   float n = cN(q) * .65 + cN(q * 2.3 + 4.) * .35;
-  return smoothstep(.45, .62, n) * .9;
+  return smoothstep(.48, .68, n) * .8;
 }
 `;
 
@@ -47,7 +47,7 @@ function meadowH(x, z) {
 }
 
 // 泻湖盆地与环绕的崖壁
-export const FALL_TIERS = [[0.0, 4.2], [2.6, 7.8], [5.2, 11.6]];
+export const FALL_TIERS = [[0.0, 12.5]];
 export function grottoH(u, v, x, z) {
   const G = GROTTO;
   const r = lagoonR(u, v);
@@ -67,17 +67,17 @@ export function grottoH(u, v, x, z) {
   const far = ss(v, -10, 10);
   // 远处左侧留出一道较低的豁口，露出天空
   const gap = Math.exp(-((u + 3.5) ** 2) / 18) * ss(v, 8, 13);
-  const cliffTop = 5.6 + 7.0 * far + 2.0 * Math.sin(a * 2.3 + 0.7) + 1.0 * Math.sin(a * 5.1) + wob * 3.0 - gap * 5.5;
-  const rise1 = ss(cd, ledge, ledge + 0.9), rise2 = ss(cd, ledge + 2.0, ledge + 3.0), rise3 = ss(cd, ledge + 3.8, ledge + 4.8);
-  const rise = rise1 * 0.38 + rise2 * 0.36 + rise3 * 0.26;
+  const cliffTop = 6.0 + 8.0 * far + 2.0 * Math.sin(a * 2.3 + 0.7) + 1.0 * Math.sin(a * 5.1) + wob * 3.0 - gap * 6.0;
+  const rise1 = ss(cd, ledge, ledge + 0.8), rise2 = ss(cd, ledge + 1.8, ledge + 2.6), rise3 = ss(cd, ledge + 3.6, ledge + 4.6);
+  const rise = rise1 * 0.45 + rise2 * 0.35 + rise3 * 0.2;
   let cliff = lerp(shoreH, cliffTop, rise);
   const fu = u - FALLS.u;
   const fallM = (1 - ss(Math.abs(fu), 2.6, 5.0)) * ss(v, 8, 10.5) * (1 - ss(v, FALLS.v + 9, FALLS.v + 12));
   if (fallM > 0) {
     const t = v - FALLS.v;
     let s = G.water - 0.3;
-    for (const [tv, ty] of FALL_TIERS) s = lerp(s, ty, ss(t, tv, tv + 0.35));
-    s = lerp(s, 13.6, ss(t, 7.4, 8.6));
+    for (const [tv, ty] of FALL_TIERS) s = lerp(s, ty, ss(t, tv, tv + 0.4));
+    s = lerp(s, 14.5, ss(t, 3.0, 4.5));
     cliff = lerp(cliff, s, fallM);
   }
   let h = d < 0 ? bed : cliff;
@@ -207,7 +207,7 @@ export function buildExpansionMesh(E, orig, colorAt) {
   const { data, nx, nz, x0, z0, cell } = E;
   const pos = new Float32Array(nx * nz * 3), col = new Float32Array(nx * nz * 3), att = new Float32Array(nx * nz * 4);
   const c = new THREE.Color(), tmp = new THREE.Color(), oc = [0, 0, 0], ti = {};
-  const grassA = new THREE.Color(0x5f8234), grassB = new THREE.Color(0x7f9a40), rock = new THREE.Color(0x8e7c68), sand = new THREE.Color(0xd8b88a), dirt = new THREE.Color(0x9c8a62), bedC = new THREE.Color(0xc8b890);
+  const grassA = new THREE.Color(0x628c32), grassB = new THREE.Color(0x7a9e3c), rock = new THREE.Color(0x9a8a78), sand = new THREE.Color(0xd8b88a), dirt = new THREE.Color(0x9a9a52), bedC = new THREE.Color(0xc8b890);
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
     const k = j * nx + i, x = x0 + i * cell, z = z0 + j * cell, y = data[k];
     pos[k * 3] = x; pos[k * 3 + 1] = y; pos[k * 3 + 2] = z;
@@ -224,7 +224,7 @@ export function buildExpansionMesh(E, orig, colorAt) {
     const sandK = (1 - ss(y, 0.35, 0.9)) * (1 - inG);
     trailInfo(x, z, ti);
     const wobble = (fbm2(x * 0.9, z * 0.9, 2) - 0.5) * 1.1;
-    const dirtK = (1 - ss(ti.d + wobble, ti.w * 0.05, ti.w * 0.95)) * 0.62;
+    const dirtK = (1 - ss(ti.d + wobble, ti.w * 0.05, ti.w * 0.95)) * 0.5;
     c.lerp(dirt, dirtK);
     c.lerp(rock, rockK);
     c.lerp(sand, sandK);
@@ -272,7 +272,7 @@ export function buildExpansionMesh(E, orig, colorAt) {
 export function terrainMaterial() {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, shoreU, paintU, { uLagY: { value: GROTTO.water }, uLagC: { value: new THREE.Vector2(GROTTO.cx, GROTTO.cz) }, uLagR: { value: new THREE.Vector2(GROTTO.rx, GROTTO.rz) }, uLagF: { value: new THREE.Vector2(GROTTO.fx, GROTTO.fz) } });
+    Object.assign(sh.uniforms, shoreU, paintU, caveUniforms(), { uLagY: { value: GROTTO.water }, uLagC: { value: new THREE.Vector2(GROTTO.cx, GROTTO.cz) }, uLagR: { value: new THREE.Vector2(GROTTO.rx, GROTTO.rz) }, uLagF: { value: new THREE.Vector2(GROTTO.fx, GROTTO.fz) } });
     sh.vertexShader = 'attribute vec4 aT; varying vec4 vT; varying vec3 vTW; varying vec3 vTN;\n' + sh.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
       vT = aT; vTW = (modelMatrix * vec4(transformed, 1.)).xyz; vTN = normalize(mat3(modelMatrix) * objectNormal);`);
@@ -287,16 +287,18 @@ export function terrainMaterial() {
         float lr = length(vec2(lp.x / ${LAKE.ru.toFixed(2)}, lp.y / ${LAKE.rv1.toFixed(2)}));
         float dapple = sNoise(sp * 1.1 + 2.) * .6 + sNoise(sp * 3.7) * .4;
         vec3 c = diffuseColor.rgb;
-        vec3 gC = paintGrade(c, vec3(.22, .38, .09), .22, .045, 1.05) * (.84 + .32 * dapple);
+        vec3 gC = paintGrade(c, vec3(.2, .36, .08), .2, .045, 1.05) * (.92 + .16 * dapple);
         float blades = sNoise(vec2(sp.x * 70., sp.y * 30.)) * .5 + sNoise(vec2(sp.x * 30., sp.y * 70.) + 4.) * .5;
-        gC *= 1. + (blades - .5) * .22 * sNear;
-        gC = mix(gC, gC * vec3(1.12, 1.08, .78), smoothstep(.55, .8, dapple) * .5);
-        gC = mix(gC, gC * vec3(.8, .95, .85), smoothstep(.45, .2, dapple) * .5);
+        gC *= 1. + (blades - .5) * .14 * sNear;
+        gC = mix(gC, gC * vec3(1.08, 1.05, .85), smoothstep(.55, .8, dapple) * .4);
+        gC = mix(gC, gC * vec3(.9, .98, .92), smoothstep(.45, .2, dapple) * .4);
         float outerG = smoothstep(1.45, 1.7, lr);
-        vec3 rBase = paintGrade(c, vec3(.5, .47, .44), .3, .05, .85);
+        vec3 rBase = paintGrade(c, vec3(.55, .48, .4), .3, .05, .9);
         vec3 rC = rBase;
+        float rockH = 0.;
         if (vT.x > .02) {
-          rC = rockShade(vTW, N0, rBase, .55 + .3 * vT.w).rgb;
+          vec4 rs = rockShade(vTW, N0, rBase, .45 + .25 * vT.w);
+          rC = rs.rgb; rockH = rs.a * vT.x;
           float ivy = pNoise(vec3(vTW.x * .7, vTW.y * .4, vTW.z * .7)) * .65 + pNoise(vTW * 2.6) * .35;
           float ivyK = outerG * smoothstep(.32, .55, ivy + N0.y * .3) * smoothstep(.3, 1.0, vTW.y);
           rC = mix(rC, vec3(.17, .31, .08) * (.8 + .45 * dapple), ivyK * .92);
@@ -305,34 +307,27 @@ export function terrainMaterial() {
         sC *= .9 + .2 * sNoise(sp * 6. + 3.) * sNear + .1 * (1. - sNear);
         float dn = sNoise(sp * 5.) * .6 + sNoise(sp * 13.) * .4;
         float dirtM = smoothstep(.15, .55, vT.z + (dn - .5) * .5) * step(.01, vT.z);
-        vec3 dC = mix(gC, sC * vec3(1.05, .98, .88), .8);
+        vec3 dC = mix(gC, sC * vec3(1.08, 1.04, .86), .6);
         float peb = smoothstep(.78, .82, sNoise(sp * 22.));
         dC = mix(dC, dC * 1.25, peb * .5 * sNear);
-        vec3 outC = mix(gC, dC, dirtM * .85);
+        vec3 outC = mix(gC, dC, dirtM * .7);
         outC = mix(outC, sC, vT.y);
         outC = mix(outC, rC, vT.x * (1. - vT.y));
         float caveM = (1. - smoothstep(2.6, 3.6, abs(lp.x))) * smoothstep(-25.5, -23.5, lp.y) * (1. - smoothstep(-16.8, -15.2, lp.y)) * (1. - smoothstep(1.7, 2.2, vTW.y));
-        float caveLight = 0.;
         if (caveM > 0.) {
-          vec2 wq = sp + (vec2(sNoise(sp * 1.3), sNoise(sp * 1.3 + 8.)) - .5) * .8;
-          vec3 cc = rCell(wq * 2.2);
-          vec3 cc2 = rCell(wq * 9. + 7.);
-          float grain = sNoise(sp * 18.) * .5 + sNoise(sp * 40.) * .5;
-          float big = sNoise(wq * 1.5) * .6 + sNoise(wq * 4.) * .4;
-          vec3 fl = mix(vec3(.3, .25, .2), vec3(.44, .37, .29), big) * (.94 + .12 * cc.z) * (.86 + .28 * grain);
-          fl = mix(fl, fl * .75, (1. - smoothstep(0., .04, cc.y)) * .35 * smoothstep(.5, .7, sNoise(sp * 3.)));
-          fl = mix(fl, fl * 1.2, smoothstep(.8, .9, cc2.z) * (1. - smoothstep(.2, .35, cc2.x)) * .6);
-          float mossF = smoothstep(.62, .8, sNoise(sp * 2.4 + 3.) * .55 + sNoise(sp * 11.) * .45 + smoothstep(1.4, 2.6, abs(lp.x)) * .4);
-          fl = mix(fl, vec3(.2, .3, .09) * (.8 + .4 * grain), mossF * .7);
+          float big = sNoise(sp * 1.2) * .6 + sNoise(sp * 4.) * .4;
+          float grain = sNoise(sp * 24.);
+          vec3 fl = mix(vec3(.36, .3, .23), vec3(.5, .42, .32), big) * (.94 + .12 * grain);
+          float mossF = smoothstep(.62, .8, sNoise(sp * 2.4 + 3.) * .55 + sNoise(sp * 11.) * .45 + smoothstep(1.6, 2.7, abs(lp.x)) * .4);
+          fl = mix(fl, vec3(.2, .3, .09) * (.85 + .3 * grain), mossF * .6);
           outC = mix(outC, fl, caveM);
-          float mouth = smoothstep(-21., -17.5, lp.y);
-          caveLight = caveM * mouth * smoothstep(.55, .7, sNoise(sp * 2.2 + uShoreT * .05) * .7 + sNoise(sp * 6.) * .3);
         }
         float sd = shoreAt(sp).x;
         float wet = (1. - smoothstep(.08, .28, vTW.y)) * (1. - smoothstep(1., 2.5, -sd));
         outC *= mix(vec3(1.), vec3(.7, .62, .55), wet * .8);
         diffuseColor.rgb = outC;
       `)
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + ROCK_BUMP)
       .replace('#include <opaque_fragment>', `
         {
           float under = smoothstep(uLagY, uLagY - .1, vTW.y) * vT.w;
@@ -340,13 +335,13 @@ export function terrainMaterial() {
             float ca = caustic(sp, uShoreT);
             outgoingLight += uShoreSunC * ca * .35 * under * (1. - uShoreDusk * .7);
           }
-          outgoingLight += diffuseColor.rgb * uShoreSunC * caveLight * .6 * (1. - uShoreDusk * .5);
+          outgoingLight = caveFloorLight(vTW, diffuseColor.rgb, outgoingLight);
           float meadowK = (1. - vT.w) * (1. - vT.y) * smoothstep(1.5, 3., vTW.y);
-          outgoingLight *= mix(vec3(1.), mix(vec3(1.06, 1.04, .96), vec3(.72, .8, .86), cloudShadow(sp, uShoreT)), meadowK);
+          outgoingLight *= mix(vec3(1.), mix(vec3(1.04, 1.03, .97), vec3(.8, .86, .9), cloudShadow(sp, uShoreT)), meadowK);
         }
         ${PAINT_LIGHT}
         #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'exp-terrain-v12';
+  m.customProgramCacheKey = () => 'exp-terrain-v13';
   return m;
 }
