@@ -17,6 +17,9 @@ export function installQA(game) {
     hud.toastEl.classList.add('hidden');
     hud.pops.replaceChildren();
     boy.setPose(idlePose(0));
+    boy.face.force(null); boy.face.timed = null; boy.gesture = null; boy.lookTarget = null; boy.look.w = 0;
+    game.explore.reset(); game.life.reset(); island.fire.stoked = -99; game.atmo.call.at = -99;
+    hud.root.style.visibility = '';
   }
   function cam(pos, look) { orbit.fixed = { pos, look }; orbit.follow(look, 0, true); }
   function settle(n = 2) { for (let i = 0; i < n; i++) game.step(1 / 60); game.render(); }
@@ -56,6 +59,93 @@ export function installQA(game) {
     hud.setCharge(null);
   }
   const shots = {
+    v10_face(name = 'celebrate') {
+      clear();
+      game.setTime('morning');
+      boy.place(1.2, island.getTerrainHeight(1.2, 7.6), 7.6, -0.7);
+      game.time = 3;
+      settle();
+      boy.setPose(idlePose(0));
+      boy.face.force(name);
+      const h = boy.rig.bonePos('Head').add(V(0, 0.1, 0));
+      cam(h.clone().add(rel(0.06, -0.02, 0.62).sub(boy.position)), h);
+      ocean.update(game.time, game.camera, boy.position);
+      hud.setPrompt(null);
+      game.render();
+    },
+    v10_beach() {
+      clear();
+      boy.place(0, island.getTerrainHeight(0, 5), 5, 0);
+      const c = game.life.crabs[0], d = game.life.crabs[1];
+      c.frozen = d.frozen = true; c.phase = 1.2; d.phase = 2.4;
+      d.pos.set(c.pos.x - 0.3, 0, c.pos.z - 0.22);
+      c.yaw = 0.35; d.yaw = -0.5;
+      const o = c.pos.clone(); o.y = island.terrain.at(o.x, o.z);
+      cam(o.clone().add(V(0.05, 0.42, 0.78)), o.clone().add(V(0, 0.0, 0.08)));
+      settle(); hud.setPrompt(null);
+    },
+    v10_water() {
+      clear();
+      boy.place(0, island.getTerrainHeight(0, 5), 5, 0);
+      game.time = 4.0;
+      cam(V(-6.4, 1.7, 7.6), V(-9.6, -0.15, 11.2));
+      settle(); hud.setPrompt(null);
+    },
+    v10_explore() {
+      clear();
+      const b = game.explore.bottles[0];
+      const bx = b.pos.x + 1.0, bz = b.pos.z - 0.2;
+      boy.place(bx, island.getTerrainHeight(bx, bz), bz, -1.2);
+      game.time = 0.55;
+      cam(b.pos.clone().add(V(0.3, 1.45, -2.4)), b.pos.clone().add(V(-0.35, 0.15, 2.2)));
+      settle();
+    },
+    v10_card() {
+      shots.v10_explore();
+      game.explore.read(game.explore.bottles[0]);
+      hud.setPrompt(null);
+    },
+    v10_pickup() {
+      shots.v10_explore();
+      const it = game.explore.items[0];
+      boy.place(it.pos.x + 0.35, island.getTerrainHeight(it.pos.x + 0.35, it.pos.z), it.pos.z, 0);
+      game.explore.pick(it);
+      for (let i = 0; i < 20; i++) game.step(1 / 60);
+      cam(boy.position.clone().add(V(0.3, 0.8, 1.3)), boy.position.clone().add(V(0, 0.4, 0)));
+      game.render();
+    },
+    v10_fire() {
+      clear();
+      const f = island.campfire;
+      boy.place(f.x + 1.3, island.getTerrainHeight(f.x + 1.3, f.z), f.z, 0);
+      game.explore.stoke();
+      for (let i = 0; i < 40; i++) game.step(1 / 60);
+      cam(V(f.x + 0.6, boy.position.y + 1.1, f.z + 2.4), V(f.x + 0.6, boy.position.y + 0.5, f.z));
+      game.render();
+    },
+    v10_bell() {
+      clear('lighthouse');
+      const p = game.explore.bellPos;
+      boy.place(p.x, p.y, p.z, 0);
+      game.explore.ringBell();
+      for (let i = 0; i < 30; i++) game.step(1 / 60);
+      const o = island.gallery.at(3.6, 2.0); o.y += 1.0;
+      cam(o, p.clone().add(V(0, 0.7, 0)));
+      game.render();
+    },
+    v10_bare() {
+      shots.v10_face('happy');
+      boy.setBarefoot(true); boy.setHatWorn(false);
+      game.render();
+    },
+    v10_journal() {
+      shots.v10_explore();
+      for (const i of [0, 1, 4, 6]) game.explore.items[i].found = true;
+      game.explore.bottles[0].found = true;
+      game.explore.equip(game.explore.items[4], true);
+      game.explore.refresh();
+      game.explore.ui.openJournal();
+    },
     v9_beach() {
       clear();
       boy.place(-2.6, island.getTerrainHeight(-2.6, 8.4), 8.4, 0.6);

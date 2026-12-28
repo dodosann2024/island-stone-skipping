@@ -185,6 +185,47 @@ export function landPose(k) {
   return pose;
 }
 
+// 弯腰拾取：屈膝前倾，右手探向地面
+export function pickupPose(k) {
+  const pose = {};
+  const drop = 0.11 * k;
+  pose.offset = [0, -drop, 0];
+  pose.Pelvis = [0.22 * k, 0, 0];
+  pose.Spine = [0.3 * k, 0, 0];
+  pose.Chest = [0.16 * k, 0, 0];
+  pose.Neck = [-0.12 * k, 0, 0];
+  pose.Head = [-0.08 * k, 0, 0];
+  for (const [side, sg] of [['L', 1], ['R', -1]]) setLeg(pose, side, 0.01 * k, HIP - drop - ANKLE, 0, 0.06 * k);
+  pose.UpperArmR = [-0.85 * k, 0, 0.12 - 0.2 * k];
+  pose.ForearmR = [-0.08 - 0.15 * k, 0, 0];
+  pose.UpperArmL = [-0.3 * k, 0, -0.12 + 0.25 * k];
+  pose.ForearmL = [-0.08 - 0.4 * k, 0, 0];
+  return pose;
+}
+
+// 烤火：双手向前伸出取暖
+export function warmPose(k, t = 0) {
+  const pose = idlePose(t);
+  const rub = Math.sin(t * 5) * 0.05 * k;
+  pose.Spine = [0.08 * k, 0, 0];
+  pose.Head = [0.06 * k, 0, 0.05 * k];
+  for (const [side, sg] of [['L', 1], ['R', -1]]) {
+    pose['UpperArm' + side] = [-1.05 * k + rub * sg, -0.25 * k * sg, -0.12 * sg];
+    pose['Forearm' + side] = [-0.08 - 0.3 * k, 0, 0];
+    pose['Hand' + side] = [-0.3 * k, 0, 0];
+  }
+  return pose;
+}
+
+// 抬手敲钟或吹海螺
+export function reachPose(k, t = 0) {
+  const pose = idlePose(t);
+  pose.UpperArmR = [-1.5 * k, 0, 0.12 - 0.25 * k];
+  pose.ForearmR = [-0.08 - 0.5 * k, 0, 0];
+  pose.Head = [-0.1 * k, 0, 0];
+  return pose;
+}
+
 // 站立时双脚贴合不平地面
 export function standOnSlope(pose, L, R) {
   if (Math.abs(L) < 0.01 && Math.abs(R) < 0.01) return pose;

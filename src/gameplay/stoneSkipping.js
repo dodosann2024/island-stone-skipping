@@ -18,7 +18,7 @@ export function launchParams(power, angle) {
 export const SWEET = [0.72, 0.9];
 export const inSweet = (power) => power >= SWEET[0] && power <= SWEET[1];
 
-export function simulate(origin, dir, power, angle, isWater, onEvent, minDist = 0) {
+export function simulate(origin, dir, power, angle, isWater, onEvent, minDist = 0, bonus = 0) {
   const { speed, lift } = launchParams(power, angle);
   const p = origin.clone();
   const v = dir.clone().multiplyScalar(speed);
@@ -45,14 +45,14 @@ export function simulate(origin, dir, power, angle, isWater, onEvent, minDist = 
       // 入射角越小、速度越高越容易弹起
       // 为越过栈桥而抬高的首段弧线，入水时按正常平抛计算
       const e = skips === 0 && minDist > 0 ? Math.min(entry, 0.22 + angle * 0.3) : entry;
-      const quality = THREE.MathUtils.clamp(1 - (e - 0.14) / 0.5, 0, 1);
-      if (hs < 3.8 || quality <= 0.02 || skips >= 16 || (skips === 0 && power < 0.15)) { onEvent?.('sink', p.clone(), t, hs); break; }
+      const quality = THREE.MathUtils.clamp(1 - (e - 0.14) / 0.5 + bonus, 0, 1);
+      if (hs < 3.8 - bonus * 4 || quality <= 0.02 || skips >= 16 || (skips === 0 && power < 0.15)) { onEvent?.('sink', p.clone(), t, hs); break; }
       skips++;
       hits.push(p.clone());
       onEvent?.('skip', p.clone(), t, hs);
       // 每次弹跳损失速度，入射越陡损失越大
       const aim = 1 - Math.min(1, Math.abs(angle - 0.2) / 0.6);
-      const keep = 0.55 + 0.17 * quality + 0.12 * aim + (inSweet(power) ? 0.035 : 0);
+      const keep = 0.55 + 0.17 * quality + 0.12 * aim + (inSweet(power) ? 0.035 : 0) + bonus * 0.15;
       v.x *= keep; v.z *= keep;
       v.y = 0.5 + hs * 0.09 * (0.6 + 0.4 * quality);
     }
@@ -116,9 +116,9 @@ class WaterFX {
     this.items.push({ o, t: -delay, life, f, keep });
     return o;
   }
-  ring(p, size, delay = 0, life = 2.0, alpha = 1) {
+  ring(p, size, delay = 0, life = 2.0, alpha = 1, color = null) {
     const m = new THREE.Mesh(this.ringGeo, rippleMaterial());
-    m.material.uniforms.uC.value.copy(this.tint);
+    m.material.uniforms.uC.value.copy(color || this.tint);
     m.position.set(p.x, 0.02, p.z);
     m.renderOrder = 3;
     this.add(m, life, (u) => { const s = 0.1 + size * (1 - Math.pow(1 - u, 2.2)); m.scale.set(s, 1, s); m.material.uniforms.uA.value = alpha * Math.pow(1 - u, 1.3) * Math.min(1, u * 10); }, delay);
@@ -310,7 +310,7 @@ export class StoneSkipping {
 
   run(onEvent) {
     const o = this.origin(), d = this.dir();
-    return simulate(o, d, this.power, this.angle, this.isWater, onEvent, this.minDist(o, d));
+    return simulate(o, d, this.power, this.angle, this.isWater, onEvent, this.minDist(o, d), this.special ? 0.08 : 0);
   }
 
   poseFor(pose) {
@@ -418,6 +418,19 @@ export class StoneSkipping {
     this.trail.visible = true;
     this.glint.visible = true;
     this.hud.setSkips(0);
+    this.buoyHit = false;
+    this.lastI = 0;
+    const col = this.special ? this.special.trail : 0xffffff;
+    this.trail.material.color.set(col);
+    this.glint.material.color.set(col);
+    this.glint.scale.setScalar(this.special ? 0.16 : 0.11);
+  }
+
+  setSpecial(s) {
+    this.special = s;
+    const m = this.stone.material;
+    if (s) { m.color.set(s.tint); m.emissive.set(s.trail); m.emissiveIntensity = 0.25; }
+    else { m.color.set(0xffffff); m.emissive.set(0x000000); m.emissiveIntensity = 1; }
   }
 
   update(dt, aimInput = 0, angleInput = 0) {
@@ -450,17 +463,26 @@ export class StoneSkipping {
         at(Math.max(0, i - k), q0); at(Math.max(0, i - k - 1), q1);
         dir.subVectors(q1, q0);
         const len = dir.length();
-        const w = len > 1e-5 ? 0.007 * (1 - k / this.trailN) : 0;
+        const w = len > 1e-5 ? (this.special ? 0.013 : 0.007) * (1 - k / this.trailN) : 0;
         qt.setFromUnitVectors(Y, len > 1e-5 ? dir.divideScalar(len) : Y);
         M.compose(q0, qt, sc.set(w, len, w));
         this.trail.setMatrixAt(k, M);
       }
       this.trail.instanceMatrix.needsUpdate = true;
+      if (this.special?.rainbow) { this.trail.material.color.setHSL((this.t * 0.8) % 1, 0.7, 0.7); this.glint.material.color.copy(this.trail.material.color); }
+      if (this.buoy && !this.buoyHit) {
+        for (let j = this.lastI; j <= i; j++) {
+          const q = this.sim.path[j];
+          if (Math.hypot(q.x - this.buoy.x, q.z - this.buoy.z) < 1.4) { this.buoyHit = true; this.onBuoy?.(this.buoy); break; }
+        }
+      }
+      this.lastI = i;
       while (this.events.length && this.events[0].t <= this.t) {
         const e = this.events.shift();
         if (e.type === 'skip') {
           this.count++;
           this.fx.splash(e.p, THREE.MathUtils.clamp(e.s / 14, 0.35, 1.2), this.flyDir);
+          if (this.special) this.fx.ring(e.p, 0.9, 0.05, 1.4, 0.8, this.trail.material.color);
           this.audio.skip(this.count);
           this.hud.setSkips(this.count, skipPraise(this.count), [3, 6, 10].includes(this.count));
         } else if (e.type === 'sink') {
@@ -486,6 +508,7 @@ export class StoneSkipping {
     else if (record) this.hud.pop('新纪录！', true);
     else if (n < 3) this.hud.toast('轻轻跳了几下，再试试吧');
     if (n >= 5 || (record && n > 0)) this.audio.chime();
+    this.onFinish?.(n, record);
   }
 
   cancel() {

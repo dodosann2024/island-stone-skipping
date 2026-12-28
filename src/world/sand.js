@@ -153,22 +153,28 @@ function enhanceSand(m, seabed = false) {
           // 冲上沙滩的薄水层与泡沫
           float behind = reach - inland;
           float front = (1. - smoothstep(0., .16, abs(behind - .06))) * (.55 + .45 * sNoise(sp * 3. + uShoreT * .3));
-          float lc = lace(sp + vec2(0., sw * .2), uShoreT);
           float ph2 = swashPhase(sp);
           float recede = smoothstep(.3, .45, ph2);
-          float foam = wash * (front * (.5 + .35 * lc) * (1. - recede * .5) + lc * .3 * (1. - smoothstep(0., .6, behind)));
-          // 退潮后留在湿沙上慢慢消散的泡沫
-          float residue = recede * (1. - smoothstep(.4, .95, ph2)) * (1. - smoothstep(.55, .8, inland)) * smoothstep(-.2, .1, inland) * lc * .25 * step(-.5, vSandW.y);
+          float foam = 0., residue = 0.;
+          if (${seabed ? 'false' : 'lowH > .01 && inland < 1. && sDist < 30.'}) {
+            vec2 fp = sp + normalize(sp + 1e-3) * sw * .25;
+            float dens = wash * (front * 1.1 * (1. - recede * .5) + .6 * (1. - smoothstep(0., .7, behind)) * (1. - recede * .4));
+            // 退潮后留在湿沙上慢慢变稀、消散的泡沫网
+            float left = recede * (1. - smoothstep(.35, .9, ph2)) * (1. - smoothstep(.5, .75, inland)) * smoothstep(-.2, .1, inland) * step(-.5, vSandW.y);
+            float rd = left * .5 * (.5 + .5 * sNoise(sp * 1.8));
+            float dd0 = max(dens, rd);
+            if (dd0 > .01) foam = foamWeb(fp, uShoreT, dd0) * (.55 + .45 * smoothstep(0., .5, dd0)) * (1. - smoothstep(14., 30., sDist));
+          }
           foam = max(foam, ${seabed ? '0.' : 'residue * (1. - smoothstep(.08, .15, vSandW.y))'});
           foam *= lowH;
           vec3 foamC = mix(vec3(.95, .97, .96), vec3(.95, .7, .52), uShoreDusk) * (.75 + .35 * lit);
           outgoingLight = mix(outgoingLight, outgoingLight * vec3(.85, 1.05, 1.05) + uShoreSky * .08, wash * .5);
-          outgoingLight = mix(outgoingLight, foamC, clamp(foam, 0., .75));
+          outgoingLight = mix(outgoingLight, foamC, clamp(foam, 0., .85));
           // 水下焦散
           float under = smoothstep(0., -.08, vSandW.y);
-          if (under > 0.) {
+          if (under > 0. && sDist < 26.) {
             float c = caustic(sp, uShoreT);
-            outgoingLight += uShoreSunC * c * .4 * (1. - smoothstep(8., 20., sDist)) * under * (1. - smoothstep(.2, 1.6, -vSandW.y)) * (1. - uShoreDusk * .7);
+            outgoingLight += uShoreSunC * c * .45 * (1. - smoothstep(10., 26., sDist)) * under * (1. - smoothstep(.3, 1.8, -vSandW.y)) * (1. - uShoreDusk * .7);
           }
         }
         ${PAINT_LIGHT}
@@ -176,7 +182,7 @@ function enhanceSand(m, seabed = false) {
         #include <opaque_fragment>
       `);
   };
-  m.customProgramCacheKey = () => 'sand-v9' + seabed;
+  m.customProgramCacheKey = () => 'sand-v10' + seabed;
   m.needsUpdate = true;
 }
 

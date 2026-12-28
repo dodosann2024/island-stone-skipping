@@ -3,19 +3,21 @@ import { SCALE } from '../config/scale.js';
 import { loadModel, loadTexture } from '../world/assets.js';
 import { Rig, blendPose, BRIM } from './rig.js';
 import { matteMaterial, cloneMatte, leatherMaterial } from './characterMaterial.js';
-import { gaitPose, gaitStride, aliveIdle, standOnSlope, jumpPose, landPose } from './gait.js';
+import { gaitPose, gaitStride, aliveIdle, standOnSlope, jumpPose, landPose, pickupPose, warmPose, reachPose } from './gait.js';
+import { Expressions } from './expressions.js';
 
 const JUMP_V = 5.0, GRAVITY = 14;
 
 export class CharacterController {
   static async create(scene) {
-    const [shod, bare, sandals, sleepMap, sleepNormal, sleepRM] = await Promise.all([
+    const [shod, bare, sandals, sleepMap, sleepNormal, sleepRM, faceAtlas] = await Promise.all([
       loadModel('straw_hat_boy_rigged'), loadModel('character_barefoot_welded'), loadModel('sandals_pair_opt'),
       loadTexture('straw_hat_boy_sleeping_basecolor.png'),
       loadTexture('straw_hat_boy_sleeping_normal.png', false),
       loadTexture('straw_hat_boy_sleeping_rm.png', false),
+      loadTexture('boy_face_atlas.png'),
     ]);
-    return new CharacterController(scene, { shod, bare, sandals, sleepMap, sleepNormal, sleepRM });
+    return new CharacterController(scene, { shod, bare, sandals, sleepMap, sleepNormal, sleepRM, faceAtlas });
   }
 
   constructor(scene, a) {
@@ -44,6 +46,12 @@ export class CharacterController {
     this.sleepMaterial.normalMap = a.sleepNormal;
     this.sleepMaterial.roughnessMap = a.sleepRM;
     this.sleepMaterial.needsUpdate = true;
+    this.face = new Expressions(a.faceAtlas);
+    this.face.attach(this.shod.body.material);
+    this.face.attach(this.awakeMaterial);
+    this.gesture = null;
+    this.lookTarget = null;
+    this.look = { yaw: 0, pitch: 0, w: 0 };
 
 
     this.hatProp = this.makeHatProp();
@@ -252,7 +260,8 @@ export class CharacterController {
     // 站定片刻后才开始好奇张望
     this.idleT = this.speed > 0.05 || this.override || this.air ? 0 : (this.idleT || 0) + dt;
     this.lookAmt = (this.lookAmt || 0) + ((this.idleT > 1.2 ? 1 : 0) - (this.lookAmt || 0)) * Math.min(1, dt * 3);
-    let pose = standOnSlope(aliveIdle(this.time, this.lookAmt), this.air ? 0 : rel('L', 0), this.air ? 0 : rel('R', 0));
+    let pose = standOnSlope(aliveIdle(this.time, this.lookAmt * (1 - this.look.w * 0.8)), this.air ? 0 : rel('L', 0), this.air ? 0 : rel('R', 0));
+    this.applyLook(pose, dt);
     if (this.gaitAmt > 0.01) {
       pose = blendPose(pose, gaitPose(this.phase, this.stride, this.gaitAmt, this.jog, this.air ? null : rel), Math.min(1, this.gaitAmt * 2));
     }
@@ -264,8 +273,49 @@ export class CharacterController {
       const k = Math.sin(Math.min(1, u * 3.5) * Math.PI / 2) * (1 - THREE.MathUtils.smoothstep(u, 0.25, 1));
       pose = blendPose(pose, landPose(k), Math.min(1, k * 1.4) * (1 - this.gaitAmt * 0.45));
     }
+    if (this.gesture) {
+      const g = this.gesture;
+      g.t += dt;
+      const u = g.t / g.dur;
+      if (u >= 1 || this.override || this.air || this.speed > 0.4) this.gesture = null;
+      else {
+        const k = THREE.MathUtils.smoothstep(u, 0, g.kind === 'pickup' ? 0.35 : 0.15) * (1 - THREE.MathUtils.smoothstep(u, g.kind === 'pickup' ? 0.5 : 0.8, 1));
+        const fn = g.kind === 'pickup' ? pickupPose : g.kind === 'warm' ? warmPose : reachPose;
+        pose = blendPose(pose, fn(k, this.time), Math.min(1, k * 3));
+      }
+    }
     if (this.override) pose = this.override(pose, dt) || pose;
     this.setPose(pose);
+  }
+
+  act(kind, dur, face = null) {
+    if (face) this.yaw = Math.atan2(face.x - this.position.x, face.z - this.position.z);
+    this.speed = 0;
+    this.gesture = { kind, dur, t: 0 };
+  }
+
+  // 头部微微转向附近的螃蟹、宝物或海面
+  applyLook(pose, dt) {
+    const L = this.look, t = this.lookTarget;
+    let yaw = 0, pitch = 0, w = 0;
+    if (t && !this.override && !this.air && !this.gesture) {
+      const dx = t.x - this.position.x, dz = t.z - this.position.z;
+      let d = Math.atan2(dx, dz) - this.yaw;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      if (Math.abs(d) < 1.9) {
+        yaw = THREE.MathUtils.clamp(d, -0.75, 0.75);
+        pitch = THREE.MathUtils.clamp(Math.atan2(this.position.y + 0.85 - t.y, Math.max(0.4, Math.hypot(dx, dz))), -0.25, 0.4);
+        w = 1;
+      }
+    }
+    const k = 1 - Math.exp(-dt * 4);
+    L.w += (w - L.w) * k;
+    if (w) { L.yaw += (yaw - L.yaw) * k; L.pitch += (pitch - L.pitch) * k; }
+    if (L.w < 0.01) return;
+    const add = (n, x, y) => { const r = pose[n] || [0, 0, 0]; pose[n] = [r[0] + x, r[1] + y, r[2], r[3] || 0]; };
+    add('Chest', 0, L.yaw * 0.15 * L.w);
+    add('Neck', L.pitch * 0.4 * L.w, L.yaw * 0.35 * L.w);
+    add('Head', L.pitch * 0.6 * L.w, L.yaw * 0.5 * L.w);
   }
 }
 

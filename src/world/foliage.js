@@ -337,7 +337,8 @@ export function createFoliage(island) {
   const sp = sg.attributes.position;
   for (let i = 0; i < sp.count; i++) { const a = Math.atan2(sp.getZ(i), sp.getX(i)); const r = 1 + 0.08 * Math.sin(a * 12); sp.setXYZ(i, sp.getX(i) * r, sp.getY(i) * 0.35, sp.getZ(i) * r); }
   sg.computeVertexNormals();
-  const shell = scatter(sg, shells, new THREE.MeshStandardMaterial({ roughness: 0.7, side: THREE.DoubleSide }), ([x, y, z], i, im) => {
+  // 贝壳改由 beachLife 的雕塑模型呈现
+  const shell = scatter(sg, [], new THREE.MeshStandardMaterial({ roughness: 0.7, side: THREE.DoubleSide }), ([x, y, z], i, im) => {
     const k = 0.015 + rnd() * 0.016;
     q.setFromEuler(e.set((rnd() - 0.5) * 0.3, rnd() * 6.28, 0));
     m4.compose(p.set(x, y + 0.002, z), q, s.set(k, k, k));

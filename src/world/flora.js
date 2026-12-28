@@ -428,7 +428,7 @@ export function createFlora(island, { tufts, free }) {
     const a = rnd() * 6.28, r = 0.25 + rnd() * 0.2, x = d[0] + Math.cos(a) * r, z = d[2] + Math.sin(a) * r;
     if (free(x, z) && clearOf(x, z)) flats.push([x, terrain.at(x, z), z]);
   }
-  const starMesh = inst(starfish(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide }), stars, ([x, y, z], i, im) => {
+  const starMesh = inst(starfish(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide }), [], ([x, y, z], i, im) => {
     place(x, y + 0.004, z, 0.035 + rnd() * 0.012); im.setColorAt(i, col.set(i % 2 ? 0xf08a7a : 0xf4a08a));
   });
   const flatMesh = inst(new THREE.SphereGeometry(1, 10, 6), new THREE.MeshStandardMaterial({ roughness: 0.8 }), flats, ([x, y, z], i, im) => {

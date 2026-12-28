@@ -126,6 +126,10 @@ export function createOcean(scene, renderer) {
     s.x += sin(ph) * .02 * (1. - smoothstep(2., 10., sd));
     return s;
   }
+  // 近岸碎浪：三道错落推进的浪脊
+  float surfPh(vec2 p, float sd, float t){ return sd * .62 + t * .16 + sNoise(p * .35) * .5 + tongue(p) * .35; }
+  float surfM(float sd){ return (1. - smoothstep(2.6, 5.2, sd)) * smoothstep(.0, .5, sd); }
+  float surfH(float r){ return smoothstep(0., .1, r) * (1. - smoothstep(.1, .55, r)); }
   `;
   const water = new THREE.Mesh(geo, new THREE.ShaderMaterial({
     uniforms: U,
@@ -140,6 +144,7 @@ export function createOcean(scene, renderer) {
         float sd = shoreAt(w.xz).x;
         float amp = smoothstep(.6, 4., sd) * (1. - smoothstep(30., 70., length(w.xz)));
         w.y += swell(w.xz, uTime, sd).x * amp * .8;
+        w.y += surfH(fract(surfPh(w.xz, sd, uTime))) * .07 * surfM(sd) * smoothstep(.4, 1.6, sd);
         vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w;
       }`,
     fragmentShader: `
@@ -174,23 +179,37 @@ export function createOcean(scene, renderer) {
         vec2 r2 = rot * p * 3.7 - uTime * vec2(.25, .4);
         vec2 r3 = rot * rot * p * 8.3 + uTime * vec2(-.5, .35);
         g += ng(r1) * .04 + ng(r2) * .026 * fade + ng(r3) * .018 * near;
+        // 高频毛细波纹
+        float capK = 1. - smoothstep(4., 22., dist);
+        vec2 cap = vec2(0.);
+        if (capK > 0.) {
+          vec2 c1 = rot * p * 13. + uTime * vec2(.9, -.6);
+          vec2 c2 = rot * rot * rot * p * 23. - uTime * vec2(.7, 1.1);
+          vec2 c3 = p * 37. + uTime * vec2(-1.3, .8);
+          cap = ng(c1) * .022 + ng(c2) * .016 + ng(c3) * .01 * (1. - smoothstep(2., 10., dist));
+          cap += wave(q, normalize(vec2(.3, 1.)), 14., 4.2, .0012) + wave(q, normalize(vec2(-.8, .5)), 21., 5.1, .0008);
+          cap *= capK;
+        }
+        g += cap;
         // 近岸浪脊
         float fn = fbm(p*1.2 + uTime*.12);
-        float rollPh = sd * .5 + uTime * .13 + fn * .5 + tongue(p) * .4;
-        float roll = fract(rollPh);
-        float rollM = (1. - smoothstep(.8, 3.4, sd)) * smoothstep(.05, .6, sd);
-        float ridge = smoothstep(.55, .92, roll) * (1. - smoothstep(.92, 1., roll));
+        float roll = fract(surfPh(p, sd, uTime));
+        float rollM = surfM(sd);
+        float ridge = surfH(roll);
         vec2 outward = normalize(p + 1e-3);
-        g += outward * (ridge - .3) * .25 * rollM;
+        g += outward * (ridge - .3) * .3 * rollM;
         g *= mix(.3, 1., fade);
         g *= mix(.4, 1., smoothstep(0., 1.5, sd));
         vec3 N = normalize(vec3(-g.x, 1., -g.y));
 
         float dd = max(0., depth + (fbm(p*.3)-.5)*.12 * smoothstep(0., 1., sd));
-        float trans = exp(-dd * 2.0);
-        vec3 shallowC = mix(uShallow * vec3(1.08, 1.02, .9), uShallow, smoothstep(.05, .4, dd));
-        vec3 body = mix(shallowC, uMid, smoothstep(.2, 1.2, dd));
-        body = mix(body, uDeep, smoothstep(1.0, 3.2, dd));
+        float trans = exp(-dd * 1.7);
+        // 四段吸收：清澈浅缘 → 透亮青绿 → 海岸青蓝 → 深海蓝宝石
+        vec3 rimC = mix(uShallow * vec3(1.1, 1.05, .9), vec3(.8, .95, .85), .12 * (1. - uDusk));
+        vec3 body = mix(rimC, uShallow, smoothstep(.02, .3, dd));
+        body = mix(body, uMid, smoothstep(.25, 1.1, dd));
+        body = mix(body, mix(uMid, uDeep, .55) * vec3(.95, 1.02, 1.08), smoothstep(.9, 2.0, dd));
+        body = mix(body, uDeep, smoothstep(1.7, 3.3, dd));
         body = mix(body, uDeep*.85, smoothstep(18., 120., length(p)));
         body *= .94 + .12*noise(p*.08 + uTime*.02);
         vec3 L = normalize(uSun);
@@ -200,8 +219,19 @@ export function createOcean(scene, renderer) {
         float sss = smoothstep(.1, .9, crestH) * (.35 + .65 * back) + ridge * rollM * .6;
         body += mix(uShallow, uMid, .3) * sss * .28 * (1. - uDusk * .6);
         body *= .9 + .16 * smoothstep(-.8, .8, crestH) * fade;
-        float ca = caustic(p + g * 2., uTime);
-        body += uSunColor * ca * .22 * (1.-smoothstep(.1, 1.2, dd)) * (1. - smoothstep(8., 22., dist)) * (1.-uDusk*.7);
+        // 折射后的沙底与跳动的焦散
+        float bedK = (1. - smoothstep(.15, 1.5, dd)) * (1. - smoothstep(10., 28., dist));
+        if (bedK > 0.) {
+          vec3 Rf = refract(-V, N, .75);
+          vec2 bp = p + Rf.xz / max(.25, -Rf.y) * dd;
+          float rip = sin(dot(bp, vec2(.8, .6)) * 11. + sNoise(bp * 1.5) * 4.) * .5 + .5;
+          vec3 bed = vec3(.78, .62, .4) * (.88 + .16 * rip) * mix(vec3(1.), uSunColor, .3);
+          bed = mix(bed, bed * uShallow * 1.4, smoothstep(0., .8, dd));
+          float ca = caustic(bp, uTime);
+          bed *= .8;
+          bed += mix(uSunColor, uShallow, .25) * ca * 1.5 * (1. - uDusk * .7);
+          body = mix(body, bed * mix(1., .55, uDusk), bedK * .48);
+        }
 
         float fres = .02 + .98*pow(1.-max(dot(N,V),0.), 5.);
         vec3 R = reflect(-V, N);
@@ -210,9 +240,14 @@ export function createOcean(scene, renderer) {
         float s = max(dot(R, L), 0.);
         skyc += uSunColor * pow(s, 10.) * .12;
         vec3 c = mix(body, skyc, clamp(fres*.65, 0., .6));
-        float sparkle = smoothstep(.62, .86, sNoise(p*14. + uTime*1.8) * .6 + sNoise(p*31. - uTime*2.2) * .5);
-        float glint = smoothstep(.96, .997, s) * sparkle;
-        c += mix(vec3(1.,.92,.75), uSunColor, .5) * (glint*1.6 + pow(s, 120.)*.25) * (1. - uDusk * .6);
+        float sparkle = smoothstep(.72, .9, sNoise(p*24. + uTime*1.8) * .6 + sNoise(p*47. - uTime*2.2) * .5);
+        float glint = smoothstep(.97, .998, s) * sparkle;
+        c += mix(vec3(1.,.92,.75), uSunColor, .5) * (glint*1.1 + pow(s, 160.)*.12) * (1. - uDusk * .6);
+        // 毛细波上的细碎闪光
+        vec3 Nc = normalize(vec3(-(g.x + cap.x * 6.), 1., -(g.y + cap.y * 6.)));
+        float sc2 = max(dot(reflect(-V, Nc), L), 0.);
+        c += uSunColor * pow(sc2, 600.) * .8 * capK * (1. - uDusk * .5);
+        c *= 1. + (Nc.x * L.x + Nc.z * L.z) * .3 * capK;
         // 散落在浪面上的细碎闪光
         vec2 cell = floor(p * 5.);
         float hs = sHash(cell);
@@ -237,25 +272,36 @@ export function createOcean(scene, renderer) {
           c += vec3(1., .5, .2) * exp(-(1.-az)/.03) * .08 * uDusk;
         }
 
-        float alpha = 1. - trans * .8;
+        float alpha = 1. - trans * .5;
         alpha = max(alpha, fres * .9 * smoothstep(0., .3, sd));
         float tg = tongue(p);
         alpha *= smoothstep(-.05, .4, sd + tg * .3);
 
         // 有机泡沫：破碎的浪舌与消散的蕾丝
         float sw = swashAt(p);
-        float lc = lace(p + g, uTime);
-        float lc2 = lace(p * .55 + 11., uTime * .7);
-        float breakup = smoothstep(.3, .62, fbm(p * .7 + vec2(uTime * .05, 0.)));
-        float shoreBand = 1. - smoothstep(.0, .55 + fn*.7, sd + tg * .5);
-        float edgeFoam = shoreBand * (.35 + .55 * max(lc, lc2*.7)) * (.65 + .35 * sw) * (.6 + .4 * fn);
-        float crest = smoothstep(.84, .95, roll) * (1. - smoothstep(.95, 1., roll));
-        float tail = smoothstep(.65, .93, roll) * (1. - smoothstep(.93, 1., roll));
-        float foam = clamp(edgeFoam * .9 + (crest * .6 * (.5 + .6 * lc2) + tail * .45 * lc) * rollM * breakup, 0., 1.);
+        float breakup = smoothstep(.25, .6, fbm(p * .7 + vec2(uTime * .05, 0.)));
+        float foam = 0.;
+        if (sd < 5.5 && dist < 60.) {
+          float shoreBand = 1. - smoothstep(.0, .5 + fn * .7, sd + tg * .5);
+          float edgeD = shoreBand * (.7 + .3 * sw) * (.75 + .25 * fn);
+          // 浪脊前缘卷起的白色浪唇，身后拖着渐稀的泡沫尾
+          float lip = smoothstep(.02, .07, roll) * (1. - smoothstep(.11, .2, roll));
+          float tail = smoothstep(.04, .1, roll) * (1. - smoothstep(.1, .62, roll));
+          float brk = rollM * (.55 + .45 * breakup) * (1. - smoothstep(2.2, 4.8, sd));
+          float dens = max(edgeD, max(lip * 1.3, tail * .55) * brk);
+          vec2 fp = p + outward * uTime * .12 + g * .5;
+          foam = dist < 28. ? foamWeb(fp, uTime, dens) : dens * .7;
+          foam *= .6 + .4 * smoothstep(0., .6, dens);
+          // 浪唇下的暗影，让浪脊更立体
+          float under = smoothstep(.0, .03, roll) * (1. - smoothstep(.03, .07, roll));
+          c *= 1. - under * .18 * rollM;
+          c += uShallow * ridge * rollM * .12;
+        }
         // 远处浪尖零星白沫
-        foam = max(foam, smoothstep(.75, 1., crestH) * lc2 * .25 * fade * smoothstep(4., 10., sd) * breakup);
+        float capW = smoothstep(.8, 1., crestH) * smoothstep(.55, .8, sNoise(p * 2.2 + uTime * .2)) * .3 * fade * smoothstep(4., 10., sd) * breakup;
+        foam = clamp(max(foam, capW), 0., 1.);
         vec3 foamC = mix(vec3(1.,.99,.96), vec3(.98,.74,.58), uDusk);
-        c = mix(c, foamC, foam*.85);
+        c = mix(c, foamC, foam*.9);
         alpha = max(alpha, foam * .9 * smoothstep(-.05, .15, sd));
 
         c = mix(c, uHorizon, smoothstep(70., 360., dist) * .9);

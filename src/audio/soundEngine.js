@@ -48,6 +48,31 @@ export class SoundEngine {
   sink() { this.tone(320, 120, 0.25, 0.14); this.burst(700, 0.5, 0.18, 'lowpass'); }
   step(wood) { this.burst(wood ? 420 : 900, wood ? 0.07 : 0.1, wood ? 0.08 : 0.035, wood ? 'bandpass' : 'lowpass', wood ? 3 : 1); }
   chime() { [660, 880, 1100].forEach((f, i) => this.tone(f, f, 0.5, 0.06, i * 0.09)); }
+  pickup() { [784, 988, 1175, 1568].forEach((f, i) => this.tone(f, f, 0.7, 0.05, i * 0.07)); }
+  paper() { this.burst(2600, 0.25, 0.06, 'bandpass', 0.7); this.tone(523, 523, 0.8, 0.04, 0.1); this.tone(784, 784, 0.9, 0.035, 0.22); }
+  bell(f = 880, vol = 0.07) {
+    for (const [m, v, d] of [[1, 1, 2.2], [2.0, 0.5, 1.6], [2.76, 0.35, 1.1], [5.4, 0.15, 0.6]]) this.tone(f * m, f * m * 0.998, d, vol * v);
+  }
+  buoy() { this.bell(1046, 0.06); setTimeout(() => this.bell(1318, 0.05), 160); }
+  towerBell() { this.bell(392, 0.1); setTimeout(() => this.bell(392, 0.07), 700); }
+  conch() {
+    const c = this.ctx; if (!c || this.muted) return;
+    const t = c.currentTime, g = c.createGain(), lp = c.createBiquadFilter();
+    lp.type = 'lowpass'; lp.frequency.value = 900;
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.09, t + 0.35);
+    g.gain.setValueAtTime(0.09, t + 1.1); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.9);
+    lp.connect(g).connect(this.master);
+    for (const [f, type, v] of [[220, 'sawtooth', 0.5], [330, 'triangle', 0.6], [440, 'sine', 0.3]]) {
+      const o = c.createOscillator(), og = c.createGain();
+      o.type = type; o.frequency.setValueAtTime(f * 0.94, t); o.frequency.exponentialRampToValueAtTime(f, t + 0.4);
+      og.gain.value = v; o.connect(og).connect(lp); o.start(t); o.stop(t + 2);
+    }
+    this.burst(600, 1.2, 0.03, 'bandpass', 2);
+  }
+  crackle() {
+    this.burst(500, 0.6, 0.12, 'lowpass');
+    for (let i = 0; i < 14; i++) setTimeout(() => this.burst(1500 + Math.random() * 3000, 0.03, 0.09, 'highpass'), i * 60 + Math.random() * 50);
+  }
 
   update(dt, sea, fire) {
     if (!this.ctx) return;

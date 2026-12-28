@@ -183,19 +183,27 @@ export function createAtmosphere(island) {
   }
   setTime('morning');
 
+  const call = { at: -99, x: 0, y: 0, z: 0 };
+  let now = 0;
+  function callGulls(p) { call.at = now; call.x = p.x; call.y = Math.max(p.y, 3); call.z = p.z; }
   function update(t, camera) {
+    now = t;
     horizon.update(t, camera);
     moteMat.uniforms.uT.value = t;
+    const ct = t - call.at;
+    const callK = ct < 0 ? 0 : THREE.MathUtils.smoothstep(ct, 0, 3) * (1 - THREE.MathUtils.smoothstep(ct, 9, 13));
     for (const b of gulls) {
-      const a = b.ph + t * b.sp;
-      const x = b.cx + Math.cos(a) * b.r, z = b.cz + Math.sin(a) * b.r;
-      const y = b.y + Math.sin(t * 0.3 + b.ph) * 0.8;
+      const a = b.ph + t * b.sp + callK * 0.8 * Math.sign(b.sp);
+      const cx = THREE.MathUtils.lerp(b.cx, call.x, callK * 0.75), cz = THREE.MathUtils.lerp(b.cz, call.z, callK * 0.75);
+      const r = b.r * (1 - callK * 0.45);
+      const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
+      const y = THREE.MathUtils.lerp(b.y, call.y + 2.5 + (b.ph % 2), callK * 0.8) + Math.sin(t * 0.3 + b.ph) * 0.8;
       b.g.position.set(x, y, z);
       const dir = Math.sign(b.sp);
       b.g.rotation.set(0, Math.atan2(-Math.sin(a) * dir, Math.cos(a) * dir), 0);
       b.g.rotateZ(0.28 * dir);
       // 多数时间滑翔，偶尔扇翅
-      const flapAmt = THREE.MathUtils.smoothstep(Math.sin(t * 0.45 + b.ph * 2), 0.55, 0.9);
+      const flapAmt = Math.max(callK * 0.8, THREE.MathUtils.smoothstep(Math.sin(t * 0.45 + b.ph * 2), 0.55, 0.9));
       const f = Math.sin(t * 7 + b.ph) * 0.55 * flapAmt;
       for (const w of b.wings) { w.root.rotation.z = 0.12 + f; w.tip.rotation.z = -0.22 + f * 0.6; }
     }
@@ -219,5 +227,5 @@ export function createAtmosphere(island) {
       core.position.x += dx / dl * 1.1; core.position.z += dz / dl * 1.1;
     }
   }
-  return { group, horizon, beacon, gulls, fireflies, motes, setTime, update };
+  return { group, horizon, beacon, gulls, fireflies, motes, setTime, update, callGulls, call };
 }

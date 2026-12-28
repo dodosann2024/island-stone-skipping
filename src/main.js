@@ -16,6 +16,8 @@ import { createFoliage } from './world/foliage.js';
 import { createDecor } from './world/decor.js';
 import { createPost } from './world/post.js';
 import { gaitDuty, gaitPose } from './character/gait.js';
+import { createBeachLife } from './world/beachLife.js';
+import { Exploration } from './gameplay/exploration.js';
 
 const loading = document.createElement('div');
 loading.className = 'loading';
@@ -67,6 +69,8 @@ async function boot() {
   hud.setTime(ocean.time);
   const furniture = game.furniture = new FurnitureSystem({ boy, island, cabin, hud });
   const skip = game.skip = new StoneSkipping({ scene, boy, island, hud, audio });
+  const life = game.life = createBeachLife(island, dust);
+  const explore = game.explore = new Exploration(game);
   const foot = new THREE.Vector3();
   boy.onStep = (side) => {
     const lay = island.layerAt(boy.position.x, boy.position.z);
@@ -148,14 +152,17 @@ async function boot() {
   game.transition = transition;
 
   game.context = () => {
-    if (game.busy) return null;
+    if (game.busy || explore.modal) return null;
     if (furniture.active) return furniture.active.i === furniture.active.seq.length - 1 ? { key: 'E', text: furniture.active.it.kind === 'bed' ? '起床' : '起身', fn: () => furniture.exit() } : null;
     if (skip.busy) return null;
     const p = boy.position;
     if (game.space === 'cabin' && Math.hypot(p.x - cabin.exit.x, p.z - cabin.exit.z) < 0.6) return { key: 'E', text: '走出木屋', fn: () => transition('island') };
+    const ex = explore.context(game.space);
+    if (ex?.d != null) return ex;
     const it = furniture.nearest(game.space);
     if (it) return { key: 'E', text: it.label, fn: () => furniture.enter(it) };
-    if (game.space === 'lighthouse') return Math.hypot(p.x - gallery.exit.x, p.z - gallery.exit.z) < 0.75 ? { key: 'E', text: '下灯塔', fn: () => transition('island') } : null;
+    if (game.space === 'lighthouse') return Math.hypot(p.x - gallery.exit.x, p.z - gallery.exit.z) < 0.75 ? { key: 'E', text: '下灯塔', fn: () => transition('island') } : ex;
+    if (ex) return ex;
     if (game.space === 'island' && Math.hypot(p.x - island.cabinDoor.x, p.z - island.cabinDoor.z) < 1.1 && Math.abs(p.y - island.cabinDoor.y) < 0.3) return { key: 'E', text: '进入木屋', fn: () => transition('cabin') };
     if (game.space === 'island' && Math.hypot(p.x - gallery.entry.x, p.z - gallery.entry.z) < 1.5) return { key: 'E', text: '登塔观景', fn: () => transition('lighthouse') };
     if (game.space === 'island' && skip.zone()) return { key: 'F', text: '按住蓄力打水漂', fn: () => { if (skip.begin()) setTimeout(() => skip.release(), 900); } };
@@ -166,6 +173,10 @@ async function boot() {
   const keys = new Set();
   addEventListener('keydown', (e) => {
     audio.init();
+    if (explore.modal) {
+      if ((e.code === 'Escape' || e.code === 'KeyE') && !e.repeat) explore.ui.close();
+      return;
+    }
     keys.add(e.code);
     if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) game.jump(); }
     if (e.code === 'KeyF' && !e.repeat) game.throwStart();
@@ -173,9 +184,9 @@ async function boot() {
   });
   addEventListener('keyup', (e) => { keys.delete(e.code); if (e.code === 'KeyF') skip.release(); });
   addEventListener('blur', () => { keys.clear(); skip.release(); });
-  game.canThrow = () => game.space === 'island' && !furniture.active && !game.busy && !skip.busy && !boy.airborne && !!skip.zone();
+  game.canThrow = () => !explore.modal && game.space === 'island' && !furniture.active && !game.busy && !skip.busy && !boy.airborne && !!skip.zone();
   game.throwStart = () => { if (game.canThrow()) skip.begin(); };
-  game.canJump = () => !furniture.active && !game.busy && !skip.busy && !boy.locked;
+  game.canJump = () => !explore.modal && !furniture.active && !game.busy && !skip.busy && !boy.locked;
   game.jump = () => { if (game.canJump()) boy.jump(); };
   const touch = game.touch = new TouchControls({
     onWake: () => audio.init(),
@@ -211,7 +222,7 @@ async function boot() {
     const fwd = k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown') || touch.y;
     const side = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft') || touch.x;
     const move = new THREE.Vector3();
-    if (!skip.busy && !game.busy && (fwd || side)) {
+    if (!skip.busy && !game.busy && !explore.modal && (fwd || side)) {
       const f = orbit.forward(), r = new THREE.Vector3(-f.z, 0, f.x);
       move.addScaledVector(f, fwd).addScaledVector(r, side);
       if (move.length() > 1) move.normalize();
@@ -246,6 +257,8 @@ async function boot() {
     }
     furniture.update(dt);
     island.update(game.time);
+    life.update(dt, game.time, game.space === 'island' ? boy.position : null);
+    explore.update(dt, game.time);
     atmo.update(game.time, camera);
     foliage.flora.update(game.time);
     decor.update(game.time);
@@ -286,7 +299,7 @@ async function boot() {
     hud.setThrow(canT, skip.state === 'charge');
     touch.update(c?.key === 'E', canT, c?.key === 'E' ? c.text : '', game.canJump());
     const fd = Math.hypot(boy.position.x - island.campfire.x, boy.position.z - island.campfire.z);
-    audio.update(dt, game.space === 'cabin' ? 0.35 : 1, game.space === 'cabin' ? 0 : Math.max(0, 1 - fd / 6));
+    audio.update(dt, game.space === 'cabin' ? 0.35 : 1, game.space === 'cabin' ? 0 : Math.max(0, 1 - fd / 6) * (1 + island.fire.boost));
   };
   game.render = () => post.render();
 

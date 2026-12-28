@@ -22,7 +22,7 @@ function quads(n, fill) {
 export function createCampfire() {
   const group = new THREE.Group(); group.name = 'campfireFx';
   let s = 31; const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
-  const U = { uT: { value: 0 }, uDusk: { value: 0 } };
+  const U = { uT: { value: 0 }, uDusk: { value: 0 }, uBoost: { value: 0 }, uBurst: { value: 9 } };
 
   // 炭床与烧焦的柴
   const bedMat = new THREE.ShaderMaterial({
@@ -62,13 +62,14 @@ export function createCampfire() {
   // 多层火舌
   const flameMat = new THREE.ShaderMaterial({
     uniforms: U, transparent: true, depthWrite: false, side: THREE.DoubleSide,
-    vertexShader: `attribute vec4 aI; uniform float uT; varying vec2 vUv; varying vec4 vI;
+    vertexShader: `attribute vec4 aI; uniform float uT, uBoost; varying vec2 vUv; varying vec4 vI;
       void main(){
         vUv = uv; vI = aI;
         vec3 c = vec3(cos(aI.x) * aI.y, .15, sin(aI.x) * aI.y);
         vec4 mv = modelViewMatrix * vec4(c, 1.);
         float h = aI.z * (.88 + .12 * sin(uT * 7. + aI.x * 3.) + .06 * sin(uT * 13. + aI.w));
-        float w = aI.z * .42;
+        h *= 1. + uBoost * .55;
+        float w = aI.z * .42 * (1. + uBoost * .25);
         vec3 up = normalize((viewMatrix * vec4(0., 1., 0., 0.)).xyz);
         mv.xyz += vec3(position.x * w, 0., 0.) + up * (position.y + .5) * h;
         gl_Position = projectionMatrix * mv;
@@ -99,15 +100,22 @@ export function createCampfire() {
   // 火星
   const sparkMat = new THREE.ShaderMaterial({
     uniforms: U, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    vertexShader: `attribute vec4 aI; uniform float uT, uDusk; varying vec2 vUv; varying float vA;
+    vertexShader: `attribute vec4 aI; uniform float uT, uDusk, uBoost, uBurst; varying vec2 vUv; varying float vA;
       void main(){
         vUv = uv;
         float k = fract(uT * (.28 + aI.y * .25) + aI.x);
         vec3 p = vec3(cos(aI.z) * .15, .3, sin(aI.z) * .15);
-        p.y += k * (1.0 + aI.w * 1.1);
+        p.y += k * (1.0 + aI.w * 1.1) * (1. + uBoost * .6);
         p.x += k * k * .7 + sin(k * 9. + aI.x * 30.) * .08 * k;
         p.z += k * k * .45 + cos(k * 7. + aI.z) * .07 * k;
-        vA = smoothstep(0., .08, k) * (1. - k) * (.6 + .4 * sin(uT * 17. + aI.x * 50.)) * mix(.75, 1.3, uDusk);
+        vA = smoothstep(0., .08, k) * (1. - k) * (.6 + .4 * sin(uT * 17. + aI.x * 50.)) * mix(.75, 1.3, uDusk) * (1. + uBoost * .8);
+        if (uBurst < 1.6) {
+          float bt = uBurst * (.7 + aI.y * .6);
+          vec3 bp = vec3(cos(aI.z) * bt * .45, .3 + bt * (1.6 + aI.w) - bt * bt * .9, sin(aI.z) * bt * .45);
+          float bw = 1. - smoothstep(.8, 1.6, uBurst);
+          p = mix(p, bp, bw);
+          vA = max(vA, bw * 1.4);
+        }
         vec4 mv = modelViewMatrix * vec4(p, 1.);
         mv.xy += position.xy * (.05 + aI.y * .03) * (1. - k * .5);
         gl_Position = projectionMatrix * mv;
@@ -149,14 +157,19 @@ export function createCampfire() {
   light.position.y = 0.75; group.add(light);
 
   return {
-    group, light, dusk: 0,
+    group, light, dusk: 0, stoked: -99,
+    stoke() { this.stoked = U.uT.value; },
+    get boost() { return U.uBoost.value; },
     update(t) {
       U.uT.value = t; U.uDusk.value = this.dusk;
+      const st = t - this.stoked;
+      const bo = st < 0 ? 0 : THREE.MathUtils.smoothstep(st, 0, 0.4) * (1 - THREE.MathUtils.smoothstep(st, 6, 8.5));
+      U.uBoost.value = bo; U.uBurst.value = st < 0 ? 9 : st;
       const fl = 1 + Math.sin(t * 11) * 0.08 + Math.sin(t * 7.3) * 0.07 + Math.sin(t * 17.1) * 0.04;
-      light.intensity = (1.4 + this.dusk * 7) * fl;
-      glow.material.opacity = (0.16 + this.dusk * 0.4) * fl;
-      glow.scale.setScalar(1.3 + this.dusk * 1.4);
-      pool.material.opacity = (0.08 + this.dusk * 0.3) * fl;
+      light.intensity = (1.4 + this.dusk * 7 + bo * 3) * fl;
+      glow.material.opacity = (0.16 + this.dusk * 0.4 + bo * 0.2) * fl;
+      glow.scale.setScalar(1.3 + this.dusk * 1.4 + bo * 0.6);
+      pool.material.opacity = (0.08 + this.dusk * 0.3 + bo * 0.12) * fl;
       for (const s of smoke) {
         const k = (t * 0.12 + s.o) % 1;
         s.m.position.set(k * k * 1.2 + Math.sin(k * 7 + t * 0.6) * 0.12 * k, 0.85 + k * 1.8, k * k * 0.8 + Math.cos(k * 6 + t * 0.5) * 0.1 * k);

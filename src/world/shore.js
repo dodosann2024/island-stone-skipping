@@ -39,25 +39,58 @@ float swashAt(vec2 p){
 }
 // 浪舌：沿岸不规则地伸出
 float tongue(vec2 p){ return (sNoise(p * .9 + 3.) - .5) * .55 + (sNoise(p * 2.7) - .5) * .22; }
-// 泡沫蕾丝
-float lace(vec2 p, float t){
-  vec2 q = p * 3.2 + vec2(sNoise(p * 1.3 + t * .2), sNoise(p * 1.3 - t * .2 + 4.)) * 1.4;
-  float a = abs(sNoise(q + t * .15) - .5);
-  float b = abs(sNoise(q * 2.3 - t * .2) - .5);
-  float c = abs(sNoise(q * 4.1 + 7. - t * .1) - .5);
-  return 1. - smoothstep(.0, .1, min(min(a, b * 1.2), c * 1.8));
-}
-// 焦散
-float caustic(vec2 p, float t){
-  float c = 0.;
-  for (int i = 0; i < 2; i++) {
-    float fi = float(i);
-    vec2 w = p * (1.7 + fi * .9) + vec2(t * (.35 - fi * .6), t * (.2 + fi * .15));
-    w += vec2(sNoise(w * .7 + t * .3), sNoise(w * .7 - t * .25 + 7.)) * 1.2;
-    float v = abs(sNoise(w) - sNoise(w * 1.13 + 3.1));
-    c += 1. - smoothstep(0., .07, v);
+// 细胞噪声：x 最近距离，y 胞壁距离
+vec2 sCell(vec2 p, float t){
+  vec2 i = floor(p), f = fract(p);
+  float d1 = 8., d2 = 8.;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 o = vec2(float(x), float(y));
+    vec2 h = vec2(sHash(i + o), sHash(i + o + 17.3));
+    h = .5 + .4 * sin(t + 6.2831 * h);
+    float d = length(o + h - f);
+    if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d;
   }
-  return c * .5;
+  return vec2(d1, d2 - d1);
+}
+// 泡沫蕾丝：域扭曲的多层细胞网
+float lace(vec2 p, float t){
+  vec2 w = vec2(sNoise(p * 1.4 + t * .15), sNoise(p * 1.4 - t * .12 + 4.)) - .5;
+  vec2 q = p + w * .45;
+  vec2 c1 = sCell(q * 4.2, t * .5);
+  vec2 c2 = sCell(q * 9.5 + 3.1, t * .7);
+  float a = 1. - smoothstep(.0, .16, c1.y);
+  float b = 1. - smoothstep(.0, .2, c2.y);
+  float fine = sNoise(q * 28. + t * .3);
+  float web = max(a * .9, b * .55 * (.4 + .6 * a + .3));
+  return clamp(web * (.7 + .5 * fine), 0., 1.);
+}
+// 按密度消散的泡沫：density 越高越密实
+float foamWeb(vec2 p, float t, float density){
+  vec2 w = vec2(sNoise(p * 1.7 + t * .1), sNoise(p * 1.7 - t * .1 + 7.)) - .5;
+  vec2 w2 = vec2(sNoise(p * 5.3 + 3.), sNoise(p * 5.3 + 11.)) - .5;
+  vec2 q = p + w * .7 + w2 * .12;
+  vec2 c1 = sCell(q * 6.5, t * .35);
+  vec2 c2 = sCell(q * 14. + 5.2, t * .5);
+  float patchy = sNoise(q * 2.4 + 1.3);
+  float d = density * (.65 + .7 * patchy);
+  float th = .02 + d * .4;
+  float a = 1. - smoothstep(th * .3, th, c1.y);
+  float b = (1. - smoothstep(th * .3, th, c2.y)) * .6;
+  float bub = sNoise(q * 40.);
+  float froth = sNoise(q * 18. + 2.) * .6 + bub * .4;
+  float solid = smoothstep(.55, .95, d) * smoothstep(.2, .55, froth + (d - .8) * .6);
+  return clamp(max(max(a, b * smoothstep(.1, .4, d)), solid) * (.7 + .4 * bub) * smoothstep(.02, .15, d), 0., 1.);
+}
+// 焦散：两层交错的细胞光网
+float caustic(vec2 p, float t){
+  vec2 w = vec2(sNoise(p * 1.3 + t * .25), sNoise(p * 1.3 - t * .2 + 5.)) - .5;
+  vec2 w2 = vec2(sNoise(p * 3.7 - t * .3), sNoise(p * 3.7 + t * .3 + 2.)) - .5;
+  vec2 q = p + w * .8 + w2 * .18;
+  float a = sCell(q * 2.6 + vec2(t * .12, t * .05), t * .9).y;
+  float b = sCell(mat2(.6, .8, -.8, .6) * q * 3.7 - vec2(t * .1, -t * .08), t * 1.1).y;
+  float ca = exp(-a * 16.), cb = exp(-b * 14.);
+  float vary = .45 + .9 * sNoise(p * .9 + t * .1);
+  return clamp((ca * .7 + cb * .35 + ca * cb * 1.2) * vary, 0., 1.4);
 }
 `;
 
