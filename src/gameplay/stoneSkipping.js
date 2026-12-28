@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { blendPose } from '../character/rig.js';
+import { blendPose, FINGER_CURL } from '../character/rig.js';
 import { glowTexture } from '../world/island.js';
-import { chargePose, whipPose, followPose } from '../character/throwPose.js';
+import { chargePose, whipPose, followPose, throwPose } from '../character/throwPose.js';
 import { createPebble } from './pebble.js';
 import { GROTTO, CAVE, lakeD, onDock, lagoonWaterY } from '../world/expansionLayout.js';
 
@@ -366,12 +366,13 @@ export class StoneSkipping {
 
   poseFor(pose) {
     const chargePower = this.power;
+    this.boy.grip = this.state === 'charge' || this.state === 'throw';
     if (this.state === 'charge') {
       return blendPose(pose, chargePose(chargePower, this.t), easeOut(this.t * 6));
     }
     if (this.state === 'throw') {
       const u = THREE.MathUtils.clamp(this.t / this.throwTime, 0, 1);
-      return blendPose(chargePose(chargePower, 0), whipPose(chargePower), u * u * (3 - 2 * u));
+      return throwPose(chargePower, u);
     }
     if (this.state === 'fly') {
       const follow = blendPose(whipPose(chargePower), followPose(chargePower), easeOut(this.t / 0.1));
@@ -388,8 +389,15 @@ export class StoneSkipping {
     const hand = this.boy.rig.bones.HandR;
     if (this.stone.parent !== hand) hand.add(this.stone);
     this.stone.scale.setScalar(1);
-    this.stone.position.set(0.0, -0.1, 0.02);
-    this.stone.rotation.set(0, 0.3, Math.PI / 2);
+    const c = FINGER_CURL.Right;
+    if (c) {
+      const i1 = c.segs.Index1;
+      this.stone.position.copy(i1.p).addScaledVector(c.dir, 0.012).addScaledVector(c.palm, 0.028).addScaledVector(c.across, 0.012);
+      this.stone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), c.palm);
+    } else {
+      this.stone.position.set(0.0, -0.1, 0.02);
+      this.stone.rotation.set(0, 0.3, Math.PI / 2);
+    }
     this.stone.visible = true;
   }
 

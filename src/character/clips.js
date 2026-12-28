@@ -1,12 +1,10 @@
 import * as THREE from 'three';
-import { BONES, PARENT, RIG_REST, rigQuat, rigEuler, solveLimb, canon, ALIAS, REST_ARM_OUT, FOOT } from './rig.js';
+import { BONES, PARENT, RIG_REST, rigQuat, rigEuler, solveLimb, canon, ALIAS, FOOT, FINGER_CURL } from './rig.js';
 
-const D = Math.PI / 180;
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const Q = (x = 0, y = 0, z = 0, r = 0) => rigQuat([x, y, z, r]);
 const clamp01 = (t) => Math.min(1, Math.max(0, t));
 const ss = (t) => { t = clamp01(t); return t * t * (3 - 2 * t); };
-const mix = (a, b, t) => a + (b - a) * t;
 const SIDES = [['Left', 1], ['Right', -1]];
 
 // Catmull-Rom 关键帧曲线。keys: [[t, v], ...]，t ∈ [0,1]
@@ -34,9 +32,23 @@ export function curve(keys, t, loop = true) {
   return (2 * u3 - 3 * u2 + 1) * p1[1] + (u3 - 2 * u2 + u) * m1 + (-2 * u3 + 3 * u2) * p2[1] + (u3 - u2) * m2;
 }
 
+
+export function frameQ(dir, side) {
+  const y = dir.clone().normalize();
+  const x = side.clone().addScaledVector(y, -side.dot(y));
+  if (x.lengthSq() < 1e-10) x.set(1, 0, 0).addScaledVector(y, -y.x);
+  if (x.lengthSq() < 1e-10) x.set(0, 0, 1).addScaledVector(y, -y.z);
+  x.normalize();
+  const z = new THREE.Vector3().crossVectors(x, y);
+  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+}
+export const alignQ = (rd, rs, d, s) => frameQ(d, s).multiply(frameQ(rd, rs).invert());
+const perp = (v, n) => v.clone().addScaledVector(n, -v.dot(n)).normalize();
+
 // 角色空间的正向运动学姿态
 export class Pose {
   constructor() { this.q = {}; for (const b of BONES) this.q[b] = new THREE.Quaternion(); this.off = V(); }
+  clone() { const p = new Pose(); for (const b of BONES) p.q[b].copy(this.q[b]); p.off.copy(this.off); return p; }
   set(b, x = 0, y = 0, z = 0, r = 0) { rigQuat([x, y, z, r], this.q[canon(b)]); return this; }
   wq(b) { const p = PARENT[b]; return p ? this.wq(p).multiply(this.q[b]) : this.q[b].clone(); }
   wp(b) {
@@ -46,8 +58,31 @@ export class Pose {
     if (b === 'Hips') o.add(this.off);
     return o.applyQuaternion(this.wq(p)).add(this.wp(p));
   }
-  // 让骨骼在角色空间朝向给定累计旋转
   setWorld(b, w) { this.q[b].copy(this.wq(PARENT[b]).invert().multiply(w)); }
+  // 旋转骨骼并保持其子骨骼的世界朝向
+  turnKeep(b, dq, keep = []) {
+    const saved = keep.map((k) => [k, this.wq(k)]);
+    this.setWorld(b, dq.clone().multiply(this.wq(b)));
+    for (const [k, w] of saved) this.setWorld(k, w);
+  }
+  dirOf(a, b) { return this.wp(b).sub(this.wp(a)).normalize(); }
+  bend(a, b, c) { return this.dirOf(a, b).angleTo(this.dirOf(b, c)); }
+  // 以最小摆动把骨段指向新方向
+  aim(a, b, dir) {
+    const cur = this.dirOf(a, b);
+    const dq = new THREE.Quaternion().setFromUnitVectors(cur, dir.clone().normalize());
+    this.setWorld(a, dq.multiply(this.wq(a)));
+  }
+  // 改变关节屈曲角，保持弯曲平面
+  flex(a, b, c, ang, fallback) {
+    const d1 = this.dirOf(a, b), d2 = this.dirOf(b, c);
+    let n = new THREE.Vector3().crossVectors(d1, d2);
+    if (n.lengthSq() < 1e-3) n.crossVectors(d1, fallback);
+    n.normalize();
+    const cur = d1.angleTo(d2);
+    const dq = new THREE.Quaternion().setFromAxisAngle(n, ang - cur);
+    this.setWorld(b, dq.multiply(this.wq(b)));
+  }
   leg(S, ankle, footQ, pole) {
     const s = S === 'Left' ? 1 : -1;
     const T = S + 'UpLeg', K = S + 'Leg', F = S + 'Foot';
@@ -58,7 +93,28 @@ export class Pose {
     this.q[F].copy(ik.q2.clone().invert().multiply(footQ));
     return ik;
   }
-  // 头部保持水平，抵消躯干的倾斜
+  // 保持动捕扭转的两段腿 IK
+  reachLeg(S, ankle) {
+    const T = S + 'UpLeg', K = S + 'Leg', F = S + 'Foot';
+    const hip = this.wp(T), knee = this.wp(K), foot = this.wp(F);
+    const q1 = this.wq(T), q2 = this.wq(K), q3 = this.wq(F);
+    const l1 = hip.distanceTo(knee), l2 = knee.distanceTo(foot);
+    const to = ankle.clone().sub(hip);
+    const d = THREE.MathUtils.clamp(to.length(), Math.abs(l1 - l2) + 0.02, (l1 + l2) * 0.9995);
+    const n = to.normalize();
+    const along = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
+    const h = Math.sqrt(Math.max(0, l1 * l1 - along * along));
+    const old = foot.clone().sub(hip).normalize();
+    let pole = knee.clone().sub(hip); pole.addScaledVector(old, -pole.dot(old));
+    const fwd = V(0, 0, 1).applyQuaternion(q1);
+    pole.addScaledVector(perp(fwd, old), 0.01);
+    pole = perp(pole, n);
+    const mid = hip.clone().addScaledVector(n, along).addScaledVector(pole, h);
+    const end = hip.clone().addScaledVector(n, d);
+    const n1 = new THREE.Quaternion().setFromUnitVectors(knee.clone().sub(hip).normalize(), mid.clone().sub(hip).normalize()).multiply(q1);
+    const n2 = new THREE.Quaternion().setFromUnitVectors(foot.clone().sub(knee).normalize(), end.clone().sub(mid).normalize()).multiply(q2);
+    this.setWorld(T, n1); this.setWorld(K, n2); this.setWorld(F, q3);
+  }
   steadyHead(k = 0.8, extra = [0, 0, 0]) {
     const c = this.wq('Chest');
     const want = new THREE.Quaternion().slerp(c, 1 - k).multiply(Q(...extra));
@@ -67,13 +123,55 @@ export class Pose {
     this.q.Neck.copy(half);
     this.q.Head.copy(half.clone().invert().multiply(rel));
   }
-  arm(S, swing, out, flex, twist = 0, wrist = 0) {
-    const s = S === 'Left' ? 1 : -1;
-    // 静止姿态外展 14°，out 为相对竖直的外展角
-    this.set(S + 'UpperArm', swing, s * twist, s * (out - REST_ARM_OUT));
-    this.set(S + 'Forearm', -flex, 0, 0);
-    this.set(S + 'Hand', wrist, 0, 0);
+  // 手臂：上臂方向与前臂方向（角色空间），肘关节铰链约束扭转
+  armDirs(S, up, fore, palm = null, handDir = null) {
+    const U = S + 'UpperArm', F = S + 'Forearm', H = S + 'Hand';
+    const r1 = RIG_REST[F].clone().sub(RIG_REST[U]).normalize();
+    const r2 = RIG_REST[H].clone().sub(RIG_REST[F]).normalize();
+    const d1 = up.clone().normalize(), d2 = fore.clone().normalize();
+    let hinge = new THREE.Vector3().crossVectors(d1, d2);
+    if (hinge.lengthSq() < 4e-3) hinge = new THREE.Vector3().crossVectors(d1, V(0, 0, 1).applyQuaternion(this.wq('Chest')));
+    hinge.normalize();
+    // 静止时前臂向前屈曲
+    const restHinge = new THREE.Vector3().crossVectors(r1, V(0, 0, 1)).normalize();
+    const q1 = alignQ(r1, restHinge, d1, hinge);
+    const q2 = alignQ(r2, restHinge, d2, hinge);
+    this.setWorld(U, q1);
+    this.setWorld(F, q2);
+    this.q[H].identity();
+    if (palm) this.hand(S, handDir || d2, palm);
   }
+  // 两段手臂 IK：腕部到达 target，肘尖朝 pole
+  armIK(S, target, pole, palm = null, handDir = null) {
+    const U = S + 'UpperArm', F = S + 'Forearm', H = S + 'Hand';
+    const root = this.wp(U);
+    const l1 = RIG_REST[U].distanceTo(RIG_REST[F]), l2 = RIG_REST[F].distanceTo(RIG_REST[H]);
+    const to = target.clone().sub(root);
+    const d = THREE.MathUtils.clamp(to.length(), Math.abs(l1 - l2) + 0.03, (l1 + l2) * 0.995);
+    const n = to.normalize();
+    const along = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
+    const h = Math.sqrt(Math.max(0, l1 * l1 - along * along));
+    const mid = root.clone().addScaledVector(n, along).addScaledVector(perp(pole, n), h);
+    const end = root.clone().addScaledVector(n, d);
+    this.armDirs(S, mid.clone().sub(root), end.clone().sub(mid), palm, handDir);
+    return end;
+  }
+  // 手掌朝向：dir 为手指方向，palm 为掌心法线；扭转的一部分交给前臂
+  hand(S, dir, palm, share = 0.6) {
+    const c = FINGER_CURL[S];
+    const F = S + 'Forearm', H = S + 'Hand';
+    if (!c) return;
+    const want = alignQ(c.dir, c.palm, dir, palm);
+    const fq = this.wq(F);
+    const ax = this.dirOf(F, H);
+    const cur = perp(c.palm.clone().applyQuaternion(fq), ax);
+    const tgt = perp(c.palm.clone().applyQuaternion(want), ax);
+    const tw = Math.atan2(new THREE.Vector3().crossVectors(cur, tgt).dot(ax), cur.dot(tgt));
+    this.setWorld(F, new THREE.Quaternion().setFromAxisAngle(ax, tw * share).multiply(fq));
+    this.setWorld(H, want);
+  }
+  palmOf(S) { return FINGER_CURL[S].palm.clone().applyQuaternion(this.wq(S + 'Hand')); }
+  handDirOf(S) { return FINGER_CURL[S].dir.clone().applyQuaternion(this.wq(S + 'Hand')); }
   toDict() {
     const o = {};
     for (const b of BONES) {
@@ -96,11 +194,16 @@ export class Pose {
 }
 const KEY = Object.fromEntries(Object.entries(ALIAS).map(([a, b]) => [b, a]));
 
-// 脚掌几何（相对踝关节）
-export const ANKLE_H = RIG_REST.LeftFoot.y; // 仅作兼容保留，实际取值见 footGeom()
+export function mixPose(a, b, t) {
+  const p = new Pose();
+  for (const n of BONES) p.q[n].slerpQuaternions(a.q[n], b.q[n], t);
+  p.off.lerpVectors(a.off, b.off, t);
+  return p;
+}
+
+export const ANKLE_H = RIG_REST.LeftFoot.y;
 const HEEL = { get z() { return FOOT.heelZ; } }, BALL = { get z() { return FOOT.ballZ; } };
 export const footGeom = () => FOOT;
-// 由平放时踝下地面点 ref 与脚掌俯仰求踝关节位置
 export function ankleFor(ref, pitch, yaw = 0, out = V()) {
   const piv = V(0, -FOOT.ankleH, pitch > 0 ? BALL.z : HEEL.z);
   const q = Q(pitch, yaw, 0), qy = Q(0, yaw, 0);
@@ -109,196 +212,88 @@ export function ankleFor(ref, pitch, yaw = 0, out = V()) {
   const rel = piv.clone().negate().applyQuaternion(q);
   return out.copy(base).add(pv).add(rel);
 }
+export const legLength = () => RIG_REST.LeftUpLeg.distanceTo(RIG_REST.LeftLeg) + RIG_REST.LeftLeg.distanceTo(RIG_REST.LeftFoot);
 
-// ---------------- 步态 ----------------
+// ---------------- 动捕片段 ----------------
+// 由 tools/bake_mocap.mjs 从 Mixamo 真人动捕重定向烘焙，stride/duty 为实测值
 export const GAITS = {
-  Walk: {
-    speed: 1.7, stride: 1.2, duty: 0.6, front: 0.42, width: 0.075,
-    lift: 0.07, heel: -0.25, toe: 0.55, drop: 0.055, bob: 0.016, lean: 3 * D,
-    sway: 0.018, hipYaw: 7 * D, hipRoll: 3.5 * D, chestYaw: 9 * D,
-    armSwing: 0.32, armOut: 7 * D, elbow: 0.22, elbowK: 0.25, swingPeak: 0.35, kick: 0.0,
-  },
-  Jog: {
-    speed: 3.6, stride: 2.2, duty: 0.32, front: 0.45, width: 0.06,
-    lift: 0.18, heel: -0.12, toe: 0.75, drop: 0.07, bob: 0.035, lean: 11 * D,
-    sway: 0.012, hipYaw: 8 * D, hipRoll: 3 * D, chestYaw: 11 * D,
-    armSwing: 0.55, armOut: 11 * D, elbow: 1.25, elbowK: 0.3, swingPeak: 0.3, kick: 0.12, drive: 0.7,
-  },
-  Sprint: {
-    speed: 5.6, stride: 3.0, duty: 0.24, front: 0.45, width: 0.055,
-    lift: 0.26, heel: -0.05, toe: 0.8, drop: 0.08, bob: 0.045, lean: 17 * D,
-    sway: 0.01, hipYaw: 10 * D, hipRoll: 3 * D, chestYaw: 14 * D,
-    armSwing: 0.95, armOut: 12 * D, elbow: 1.4, elbowK: 0.4, swingPeak: 0.3, kick: 0.18, drive: 0.85,
-  },
+  Walk: { speed: 1.7, stride: 1.3, duty: 0.6 },
+  Jog: { speed: 3.6, stride: 2.3, duty: 0.3 },
+  Sprint: { speed: 5.6, stride: 3.0, duty: 0.25 },
 };
-
-// 单脚在周期中的状态：u=0 为着地
-export function footCycle(G, u) {
-  u = ((u % 1) + 1) % 1;
-  const travel = G.stride * G.duty;
-  const z0 = travel * G.front, z1 = z0 - travel;
-  if (u < G.duty) {
-    const t = u / G.duty;
-    const pitch = curve([[0, G.heel], [0.18, 0], [0.55, 0], [0.8, G.toe * 0.45], [1, G.toe]], t, false);
-    return { stance: true, t, z: mix(z0, z1, t), y: 0, pitch: t > 0.18 && t < 0.55 ? 0 : pitch };
+export const MOCAP = {};
+export function loadMocap(gltf) {
+  for (const c of gltf.animations) {
+    MOCAP[c.name] = c;
+    const ex = c.userData || {};
+    if (GAITS[c.name]) Object.assign(GAITS[c.name], { stride: ex.stride ?? GAITS[c.name].stride, duty: ex.duty ?? GAITS[c.name].duty });
   }
-  const t = (u - G.duty) / (1 - G.duty);
-  // 摆动：先向后上方收腿，再向前送出
-  const z = curve([[0, z1], [0.2, z1 + travel * 0.12 - G.kick * 0.3], [0.55, mix(z1, z0, 0.65)], [0.85, z0 + 0.01], [1, z0]], t, false);
-  const y = Math.max(0, curve([[0, 0], [0.12, G.lift * 0.55], [G.swingPeak + 0.08, G.lift], [0.7, G.lift * (G.drive || 0.6)], [0.9, G.lift * 0.22], [1, 0]], t, false));
-  const pitch = curve([[0, G.toe], [0.25, G.toe * 0.9], [0.6, 0.05], [0.88, G.heel * 1.1], [1, G.heel]], t, false);
-  return { stance: false, t, z, y, pitch };
 }
-
-export function gaitPoseAt(G, ph) {
+const samplers = new WeakMap();
+export function sampleClip(clip, u) {
+  let S = samplers.get(clip);
+  if (!S) {
+    S = clip.tracks.map((t) => { const [b, prop] = t.name.split('.'); return { b, prop, I: t.createInterpolant() }; });
+    samplers.set(clip, S);
+  }
   const p = new Pose();
-  const run = G.duty < 0.5;
-  // 骨盆起伏：走路在过中时最高，跑步在支撑中段最低、腾空时最高
-  const half = (ph * 2) % 1;
-  const lowAt = run ? G.duty : 0.08;
-  const bob = run
-    ? curve([[0, 0.1], [G.duty * 1.0, -1], [G.duty * 2 + 0.05, 0.6], [0.8, 1]], half)
-    : curve([[0, -0.6], [0.12, -1], [0.5, 1], [0.8, 0.3]], half);
-  const side = Math.sin(ph * Math.PI * 2); // + 左腿支撑中段
-  const cyc = Math.cos(ph * Math.PI * 2); // + 左脚在前
-  p.off.set(G.sway * Math.sin((ph - 0.05) * Math.PI * 2), -G.drop + G.bob * bob, run ? 0.02 : 0);
-  const hy = -G.hipYaw * cyc; // 左脚在前时左髋前送（负 Y）
-  const hr = G.hipRoll * side * (run ? 0.6 : 1);
-  p.set('Hips', G.lean * 0.75, hy, hr);
-  const cy = G.chestYaw * cyc;
-  const twist = cy - hy;
-  p.set('Spine', G.lean * 0.3, twist * 0.3, -hr * 0.5);
-  p.set('Spine1', G.lean * 0.15, twist * 0.35, -hr * 0.3);
-  p.set('Chest', G.lean * 0.05, twist * 0.35, -hr * 0.2);
-  p.steadyHead(0.85, [run ? 0.03 : 0.02, 0, 0]);
-  for (const [S, s] of SIDES) {
-    const u = s > 0 ? ph : ph + 0.5;
-    const f = footCycle(G, u);
-    const yaw = s * 0.06;
-    const ref = V(s * G.width, f.y, f.z);
-    const ankle = ankleFor(ref, f.pitch, yaw);
-    p.leg(S, ankle, Q(f.pitch, yaw, 0));
-    // 蹬离时脚趾保持贴地
-    p.set(S + 'ToeBase', f.stance && f.pitch > 0 ? -f.pitch : 0);
-    // 手臂与同侧腿反向，略滞后
-    const a = Math.cos((u - 0.06) * Math.PI * 2);
-    const swing = G.armSwing * a + (run ? 0.08 : 0.02);
-    const lag = Math.cos((u - 0.14) * Math.PI * 2);
-    const flex = G.elbow + G.elbowK * Math.max(0, -lag) + (run ? 0 : 0.05);
-    p.set(S + 'Shoulder', 0, -s * 0.06 * a * (run ? 1.5 : 1), s * (run ? 0.03 : 0));
-    p.arm(S, swing, G.armOut + (run ? 0.03 * Math.abs(a) : 0), flex, run ? -0.18 : -0.05, 0.08 * lag);
-    if (run) p.q[S + 'Forearm'].premultiply(Q(0, 0, -s * 0.12));
+  const t = clamp01(u) * clip.duration;
+  for (const s of S) {
+    const v = s.I.evaluate(t);
+    if (s.prop === 'quaternion') p.q[s.b].fromArray(v).normalize();
+    else p.off.set(v[0] - RIG_REST.Hips.x, v[1] - RIG_REST.Hips.y, v[2] - RIG_REST.Hips.z);
   }
   return p;
 }
-
-// ---------------- 待机 ----------------
-export function idleAt(t) {
-  const p = new Pose();
-  const br = Math.sin(t * Math.PI * 2 * 2); // 每循环两次呼吸
-  const sh = Math.sin(t * Math.PI * 2);
-  p.off.set(0.022 + 0.006 * sh, -0.018 + 0.003 * br, 0);
-  p.set('Hips', 0.01, 0.06, 0.045 + 0.008 * sh);
-  p.set('Spine', 0.01 - 0.006 * br, -0.02, -0.03);
-  p.set('Spine1', -0.01 - 0.008 * br, -0.02, -0.02);
-  p.set('Chest', -0.02 - 0.012 * br, -0.03, -0.01);
-  p.steadyHead(0.7, [0.03 + 0.01 * br, 0.12 * sh, 0.02 * sh]);
-  // 重心落在左腿，右腿放松前伸
-  const fw = Math.max(0.085, Math.abs(RIG_REST.LeftFoot.x) * 0.92);
-  const L = V(fw, 0, -0.01), R = V(-fw - 0.025, 0, 0.07);
-  p.leg('Left', ankleFor(L, 0, 0.1), Q(0, 0.1, 0));
-  p.leg('Right', ankleFor(R, 0.04, -0.22), Q(0.04, -0.22, 0), V(-0.3, 0, 1));
-  for (const [S, s] of SIDES) {
-    p.set(S + 'Shoulder', 0, 0, s * 0.012 * br);
-    p.arm(S, 0.03 + 0.015 * br * s, 8 * D + 0.01 * br, 0.2 + 0.02 * br, -0.08, 0.05);
-  }
-  return p;
-}
-
-// ---------------- 跳跃 ----------------
-function crouch(k, lean = 0.25) {
-  const p = new Pose();
-  p.off.set(0, -0.24 * k, -0.04 * k);
-  p.set('Hips', lean * k * 0.5, 0, 0);
-  p.set('Spine', lean * k * 0.3, 0, 0);
-  p.set('Spine1', lean * k * 0.2, 0, 0);
-  p.steadyHead(0.8, [0, 0, 0]);
-  for (const [S, s] of SIDES) p.leg(S, ankleFor(V(s * 0.1, 0, 0.0), 0, s * 0.1), Q(0, s * 0.1, 0), V(s * 0.2, 0, 1));
-  return p;
-}
-
-// 起跳：下蹲蓄力 → 蹬伸
-export function jumpStartAt(t) {
-  const c = curve([[0, 0.15], [0.45, 1], [0.7, 0.4], [1, -0.1]], t, false);
-  const p = crouch(Math.max(0, c), 0.4);
-  if (c < 0) {
-    p.off.y = 0.02;
-    for (const [S, s] of SIDES) p.leg(S, ankleFor(V(s * 0.09, 0, 0), 0.6, s * 0.1), Q(0.6, s * 0.1, 0));
-  }
-  const sw = curve([[0, 0.2], [0.45, 0.75], [1, -1.1]], t, false);
-  for (const [S] of SIDES) p.arm(S, sw, 14 * D, 0.35 + 0.3 * clamp01(t), -0.1, 0.1);
-  return p;
-}
-
-// 腾空：一膝高抬，双臂张开保持平衡
-export function airborneAt(t) {
-  const p = new Pose();
-  const w = Math.sin(t * Math.PI * 2);
-  p.off.set(0, 0, 0);
-  p.set('Hips', 0.08, -0.08, 0);
-  p.set('Spine', 0.05, 0.04, 0);
-  p.set('Chest', 0.02, 0.05, 0);
-  p.steadyHead(0.8, [0.05, 0, 0]);
-  p.set('LeftUpLeg', -1.15 + 0.05 * w, 0.05, 0.08);
-  p.set('LeftLeg', 1.55 - 0.05 * w);
-  p.set('LeftFoot', 0.35);
-  p.set('RightUpLeg', 0.15 - 0.04 * w, -0.05, -0.08);
-  p.set('RightLeg', 0.75 + 0.05 * w);
-  p.set('RightFoot', 0.5);
-  p.arm('Left', 0.35 + 0.05 * w, 48 * D, 0.55, -0.2, 0.1);
-  p.arm('Right', -0.75 - 0.05 * w, 40 * D, 0.7, -0.2, -0.1);
-  return p;
-}
-
-// 落地：屈膝缓冲 → 回正
-export function landAt(t) {
-  const k = curve([[0, 0.25], [0.18, 1], [0.5, 0.45], [1, 0]], t, false);
-  const p = crouch(Math.max(0, k), 0.4);
-  for (const [S] of SIDES) p.arm(S, -0.35 * k, mix(8, 28, clamp01(k)) * D, 0.25 + 0.35 * k, -0.1, 0.05);
-  return p;
-}
+export const idleAt = (t) => sampleClip(MOCAP.Idle, t);
+export const gaitPoseAt = (name, t) => sampleClip(MOCAP[name], t);
 
 // ---------------- 手势 ----------------
+function grounded(p, feet) {
+  for (const [S, s] of SIDES) {
+    const f = feet[S];
+    p.leg(S, ankleFor(V(f.x, 0, f.z), f.pitch || 0, f.yaw ?? s * 0.1), Q(f.pitch || 0, f.yaw ?? s * 0.1, 0), V(s * 0.25, 0, 1));
+  }
+}
 export function pickupAt(k) {
-  const p = new Pose();
-  p.off.set(0, -0.36 * k, -0.06 * k);
-  p.set('Hips', 0.35 * k); p.set('Spine', 0.25 * k); p.set('Spine1', 0.15 * k); p.set('Chest', 0.1 * k);
-  p.set('Neck', -0.2 * k); p.set('Head', -0.15 * k);
-  p.leg('Left', ankleFor(V(0.11, 0, 0.1), 0, 0.15), Q(0, 0.15, 0), V(0.3, 0, 1));
-  p.leg('Right', ankleFor(V(-0.11, 0, -0.12), 0.5 * k, -0.15), Q(0.5 * k, -0.15, 0), V(-0.3, 0, 1));
-  p.set('RightToeBase', -0.5 * k);
-  p.arm('Right', -1.25 * k, 10 * D, 0.15, 0, 0.2);
-  p.arm('Left', -0.5 * k, 12 * D, 0.6, 0, 0.1);
-  return p;
+  const base = idleAt(0);
+  const p = base.clone();
+  const feet = {};
+  for (const [S] of SIDES) { const f = base.wp(S + 'Foot'); feet[S] = { x: f.x, z: f.z }; }
+  p.off.y -= 0.3 * k; p.off.z -= 0.05 * k;
+  p.q.Hips.premultiply(Q(0.35 * k));
+  p.q.Spine.multiply(Q(0.25 * k)); p.q.Spine1.multiply(Q(0.15 * k)); p.q.Chest.multiply(Q(0.1 * k));
+  p.steadyHead(0.5, [0.3 * k, 0, 0]);
+  grounded(p, feet);
+  const sh = p.wp('RightUpperArm');
+  const tgt = V(sh.x + 0.04, Math.max(0.12, sh.y - 0.4), sh.z + 0.22);
+  const arm = p.clone();
+  arm.armIK('Right', tgt, V(-0.6, 0, -1), V(0.3, -1, 0.2));
+  const ls = p.wp('LeftUpperArm');
+  arm.armIK('Left', V(ls.x + 0.02, ls.y - 0.3, ls.z + 0.18), V(0.6, 0, -1), V(-1, -0.3, 0));
+  return mixPose(p, arm, ss(k * 1.5));
 }
 export function warmAt(t) {
   const p = idleAt(0);
   const r = Math.sin(t * Math.PI * 2 * 2);
-  p.set('Spine', 0.08); p.set('Chest', 0.05);
+  p.q.Spine.multiply(Q(0.08)); p.q.Chest.multiply(Q(0.05));
   p.steadyHead(0.6, [0.12, 0, 0]);
-  for (const [S, s] of SIDES) p.arm(S, -0.95 + 0.04 * r * s, 6 * D, 0.45, -0.25, -0.4);
+  for (const [S, s] of SIDES) {
+    const sh = p.wp(S + 'UpperArm');
+    p.armIK(S, V(s * 0.13, sh.y - 0.2 + 0.01 * r * s, sh.z + 0.3), V(s * 0.5, -1, -0.3), V(-s * 0.2, -0.2, 1), V(-s * 0.1, 1, 0.3));
+  }
   return p;
 }
 export function reachAt(t) {
   const p = idleAt(0);
   const w = Math.sin(t * Math.PI * 2);
-  p.set('Chest', -0.05, 0.1, 0);
+  p.q.Chest.multiply(Q(-0.05, 0.1, 0));
   p.steadyHead(0.6, [-0.15, 0, 0]);
-  p.arm('Right', -2.5 + 0.08 * w, 18 * D, 0.25 + 0.1 * w, 0, -0.1);
+  const sh = p.wp('RightUpperArm');
+  p.armIK('Right', V(sh.x - 0.06, sh.y + 0.36 + 0.015 * w, sh.z + 0.16), V(-0.8, -0.4, -0.2), V(0.6, 0, 1));
   return p;
 }
 
-// ---------------- 烘焙为 AnimationClip ----------------
 export function bakeClip(name, dur, fn, { loop = true, samples = 48 } = {}) {
   const times = [];
   const tracks = Object.fromEntries(BONES.filter((b) => b !== 'Root').map((b) => [b, []]));
@@ -323,18 +318,14 @@ export function bakeClip(name, dur, fn, { loop = true, samples = 48 } = {}) {
 }
 
 export function buildClips(extra = {}) {
-  const C = {
-    Idle: bakeClip('Idle', 6, idleAt, { samples: 36 }),
-    Walk: bakeClip('Walk', GAITS.Walk.stride / GAITS.Walk.speed, (t) => gaitPoseAt(GAITS.Walk, t), { samples: 60 }),
-    Jog: bakeClip('Jog', GAITS.Jog.stride / GAITS.Jog.speed, (t) => gaitPoseAt(GAITS.Jog, t), { samples: 60 }),
-    Sprint: bakeClip('Sprint', GAITS.Sprint.stride / GAITS.Sprint.speed, (t) => gaitPoseAt(GAITS.Sprint, t), { samples: 60 }),
-    JumpStart: bakeClip('JumpStart', 0.16, jumpStartAt, { loop: false, samples: 12 }),
-    Airborne: bakeClip('Airborne', 0.8, airborneAt, { samples: 16 }),
-    Land: bakeClip('Land', 0.36, landAt, { loop: false, samples: 16 }),
-    Pickup: bakeClip('Pickup', 1, (t) => pickupAt(t), { loop: false, samples: 10 }),
-    Warm: bakeClip('Warm', 1.6, warmAt, { samples: 16 }),
-    Reach: bakeClip('Reach', 1.2, reachAt, { samples: 12 }),
-  };
+  const C = {};
+  for (const n of ['Idle', 'Walk', 'Jog', 'Sprint', 'JumpStart', 'Airborne', 'Land']) {
+    if (!MOCAP[n]) throw new Error('缺少动捕片段 ' + n);
+    C[n] = MOCAP[n];
+  }
+  C.Pickup = bakeClip('Pickup', 1, (t) => pickupAt(t), { loop: false, samples: 10 });
+  C.Warm = bakeClip('Warm', 1.6, warmAt, { samples: 16 });
+  C.Reach = bakeClip('Reach', 1.2, reachAt, { samples: 12 });
   for (const [k, v] of Object.entries(extra)) C[k] = bakeClip(k, v.dur, v.fn, v);
   return C;
 }

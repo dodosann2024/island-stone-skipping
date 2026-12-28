@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import { buildClips, GAITS, Pose, footCycle } from './clips.js';
+import { buildClips, GAITS, Pose } from './clips.js';
 import { sitPose, seatedLife } from '../interactions/poses.js';
 import { chargePose, whipPose, followPose } from './throwPose.js';
 import { blendPose } from './rig.js';
 
-// 基于 THREE.AnimationMixer 的动画状态机
+// 基于 THREE.AnimationMixer 的动画状态机，移动与跳跃使用重定向后的 Mixamo 真人动捕
 // 地面移动层：Idle / Walk / Jog / Sprint 按速度混合并共享步态相位
 // 动作层：JumpStart → Airborne → Land、手势、投掷，通过交叉淡入淡出覆盖
 export const LOCO = ['Walk', 'Jog', 'Sprint'];
@@ -115,4 +115,3 @@ export class Animator {
     this.phase = 0;
   }
 }
-export { footCycle };

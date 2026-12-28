@@ -83,6 +83,7 @@ export const FOOT = { ankleH: RIG_REST.LeftFoot.y, heelZ: -0.05, ballZ: 0.1 };
 export function setFootGeometry(ankleH, heelZ, ballZ) { FOOT.ankleH = ankleH; FOOT.heelZ = heelZ; FOOT.ballZ = ballZ; }
 // 手指自然弯曲轴（角色空间），由绑定时手掌朝向计算
 export const FINGER_CURL = { Left: null, Right: null };
+export const FINGERS = ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky'];
 export let REST_ARM_OUT = 14 * Math.PI / 180;
 
 function retargetMixamo(rig) {
@@ -145,24 +146,23 @@ function retargetMixamo(rig) {
   const ua = RIG_REST.LeftUpperArm, hd = RIG_REST.LeftHand;
   REST_ARM_OUT = Math.atan2(Math.abs(hd.x - ua.x), Math.abs(hd.y - ua.y));
 
-  // 手指弯曲轴：绕 “手指方向 × 手掌外法线”… 取手掌平面法线与手指方向的叉积
+  // 手掌坐标系：dir 由腕指向中指根，across 由小指指向食指，palm 为掌心法线
   for (const S of ['Left', 'Right']) {
-    const hand = worldOf.get(rig.bones[S + 'Hand']);
-    const idx = worldOf.get(rig.bones[S + 'HandIndex1']);
-    const pky = worldOf.get(rig.bones[S + 'HandPinky1']);
-    const mid = worldOf.get(rig.bones[S + 'HandMiddle4']) || worldOf.get(rig.bones[S + 'HandMiddle3']);
-    const dir = mid.clone().sub(hand).normalize();
-    const across = idx.clone().sub(pky).normalize();
-    // 法线
-    let n = new THREE.Vector3().crossVectors(dir, across).normalize();
-    // 掌心朝向：A-pose 时掌心朝向身体后方偏内；用拇指位置判断掌心侧
-    const thumb = worldOf.get(rig.bones[S + 'HandThumb2']);
-    const tn = thumb.clone().sub(hand);
-    // 拇指位于掌心一侧
-    if (tn.dot(n) < 0) n.negate();
-    // 弯曲：指尖朝掌心方向转动。旋转轴 = n × dir
-    const axis = new THREE.Vector3().crossVectors(n, dir).normalize();
-    FINGER_CURL[S] = { axis, dir, palm: n };
+    const at = (n) => worldOf.get(rig.bones[S + n]);
+    const hand = at('Hand');
+    const dir = at('HandMiddle1').clone().sub(hand).normalize();
+    const across = at('HandIndex1').clone().sub(at('HandPinky1')).normalize();
+    const palm = new THREE.Vector3().crossVectors(dir, across).normalize();
+    if (S === 'Right') palm.negate();
+    across.crossVectors(palm, dir).normalize();
+    if (S === 'Right') across.negate();
+    const segs = {};
+    for (const f of FINGERS) for (let i = 1; i <= 3; i++) {
+      const a = at('Hand' + f + i), b = at('Hand' + f + (i + 1));
+      if (a && b) segs[f + i] = { p: a.clone().sub(hand), d: b.clone().sub(a).normalize(), len: a.distanceTo(b) };
+    }
+    // 绕 dir × palm 正向旋转时指尖朝掌心弯曲
+    FINGER_CURL[S] = { dir, palm, across, axis: new THREE.Vector3().crossVectors(dir, palm).normalize(), segs };
   }
   // 脚掌尺寸：量化顶点不在米制空间，改由骨骼位置推算（模型原始尺寸：鞋跟 z≈-0.097，鞋尖 z≈0.125? 由脚趾末端推算）
   {
@@ -270,19 +270,18 @@ export class Rig {
     return p;
   }
 
-  // 手指自然微曲：绕绑定姿态算出的弯曲轴旋转各指节
-  relaxFingers(k = 1) {
-    if (!this.fingers) return;
-    for (const [n, b] of Object.entries(this.fingers)) {
-      const S = n.startsWith('Left') ? 'Left' : 'Right';
-      const c = FINGER_CURL[S];
-      if (!c) continue;
-      const thumb = n.includes('Thumb');
-      const seg = +n[n.length - 1];
-      const ang = (thumb ? [0.12, 0.18, 0.15] : [0.22, 0.38, 0.28])[seg - 1] * k;
-      b.quaternion.setFromAxisAngle(c.axis, ang);
+  // 手指姿态：按手型混合各指节的弯曲
+  setHand(S, shape, w = 1, other = null) {
+    if (!this.fingers || !FINGER_CURL[S]) return;
+    const A = handQuats(S, shape), B = other ? handQuats(S, other) : null;
+    for (const k in A) {
+      const b = this.fingers[S + 'Hand' + k];
+      if (!b) continue;
+      if (B) b.quaternion.slerpQuaternions(A[k], B[k], w);
+      else b.quaternion.copy(A[k]);
     }
   }
+  relaxFingers() { this.setHand('Left', 'relax'); this.setHand('Right', 'relax'); }
 
   bonePos(n, out = new THREE.Vector3()) {
  return this.bones[n].getWorldPosition(out); }
@@ -290,13 +289,15 @@ export class Rig {
 const _v = new THREE.Vector3();
 const ALIAS_OF = Object.fromEntries(Object.entries(ALIAS).map(([a, b]) => [b, a]));
 
+const _ba = new THREE.Quaternion(), _bb = new THREE.Quaternion();
 export function blendPose(a, b, t) {
   const out = {};
   const na = norm(a), nb = norm(b);
   for (const k of new Set([...Object.keys(na), ...Object.keys(nb)])) {
     const p = na[k] || [0, 0, 0], q = nb[k] || [0, 0, 0];
-    out[k] = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t];
-    if (p[3] || q[3]) out[k][3] = (p[3] || 0) + ((q[3] || 0) - (p[3] || 0)) * t;
+    if (k === 'offset') { out[k] = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t]; continue; }
+    rigQuat(p, _ba); rigQuat(q, _bb);
+    out[k] = rigEuler(_ba.slerp(_bb, t));
   }
   return out;
 }
@@ -342,4 +343,41 @@ export function solveLimb(a, b, c, root, target, pole, restBend) {
   const q1 = limbFrame(mid.clone().sub(root), hinge).multiply(limbFrame(r1, restHinge).invert());
   const q2 = limbFrame(end.clone().sub(mid), hinge).multiply(limbFrame(r2, restHinge).invert());
   return { q1, q2, mid, end };
+}
+
+// 各指节弯曲角（度）：近节、中节、远节
+export const HAND_SHAPES = {
+  relax: { Index: [18, 22, 15], Middle: [24, 28, 18], Ring: [30, 34, 22], Pinky: [36, 40, 25], Thumb: [10, 14, 12], opp: 14, spread: 0 },
+  fist: { Index: [52, 68, 42], Middle: [56, 72, 46], Ring: [58, 72, 46], Pinky: [60, 70, 44], Thumb: [18, 28, 22], opp: 34, spread: -4 },
+  grip: { Index: [38, 48, 30], Middle: [42, 52, 32], Ring: [55, 65, 40], Pinky: [60, 68, 42], Thumb: [14, 20, 16], opp: 40, spread: -2 },
+  rest: { Index: [10, 14, 10], Middle: [13, 17, 12], Ring: [16, 20, 14], Pinky: [20, 24, 16], Thumb: [6, 10, 8], opp: 8, spread: 2 },
+  open: { Index: [8, 10, 8], Middle: [10, 12, 9], Ring: [13, 15, 11], Pinky: [16, 18, 13], Thumb: [4, 8, 6], opp: 6, spread: 6 },
+};
+const handCache = {};
+export function handQuats(S, shape) {
+  const key = S + shape;
+  if (handCache[key]) return handCache[key];
+  const c = FINGER_CURL[S], H = HAND_SHAPES[shape], out = {};
+  const D = Math.PI / 180;
+  const spreadSign = S === 'Left' ? 1 : -1;
+  FINGERS.forEach((f, fi) => {
+    for (let i = 1; i <= 3; i++) {
+      const s = c.segs[f + i];
+      if (!s) continue;
+      const q = new THREE.Quaternion();
+      if (f === 'Thumb') {
+        // 拇指朝掌心与食指方向对掌
+        const toward = c.palm.clone().addScaledVector(c.across, -0.8).normalize();
+        const ax = new THREE.Vector3().crossVectors(s.d, toward).normalize();
+        q.setFromAxisAngle(ax, H.Thumb[i - 1] * D);
+        if (i === 1) q.premultiply(new THREE.Quaternion().setFromAxisAngle(c.dir, spreadSign * H.opp * D));
+      } else {
+        const ax = new THREE.Vector3().crossVectors(s.d, c.palm).normalize();
+        q.setFromAxisAngle(ax, H[f][i - 1] * D);
+        if (i === 1 && H.spread) q.premultiply(new THREE.Quaternion().setFromAxisAngle(c.palm, -spreadSign * (fi - 2.5) * H.spread * D));
+      }
+      out[f + i] = q;
+    }
+  });
+  return (handCache[key] = out);
 }

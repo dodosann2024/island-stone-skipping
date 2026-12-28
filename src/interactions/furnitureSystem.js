@@ -3,7 +3,8 @@ import { SCALE } from '../config/scale.js';
 import { Heightfield } from '../world/heightfield.js';
 import { blendPose, RIG_REST, solveLimb, rigQuat, rigEuler } from '../character/rig.js';
 import { idlePose, gaitPose } from '../character/gait.js';
-import { sitPose, seatedLife, climbPose, crossLegPose, supinePose, loungePose } from './poses.js';
+import { sitPose, seatedLife, climbPose, crossLegPose, supinePose, loungePose, handsOnThighs, loungeArms } from './poses.js';
+import { Pose } from '../character/clips.js';
 
 const ease = (t) => { t = THREE.MathUtils.clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 const SUPPORT = (b) => b === 'Pelvis' || b.startsWith('Thigh');
@@ -54,7 +55,9 @@ export class FurnitureSystem {
     b.root.rotation.set(0, it.f.yaw, 0);
     b.pivot.position.copy(s.pos);
     b.pivot.rotation.set(s.tilt || 0, s.yaw || 0, 0, 'YXZ');
+    b.handShape = s.pose && s.pose.ThighL && Math.abs(s.pose.ThighL[0]) > 0.6 ? 'rest' : 'relax';
     b.setPose(s.pose);
+    b.handShape = null;
     b.root.updateMatrixWorld(true);
   }
 
@@ -145,17 +148,20 @@ export class FurnitureSystem {
     this.stage(it, s);
     const f = b.rig.bonePos('FootL');
     const ground = world.getTerrainHeight(f.x, f.z);
-    if (f.y - 0.08 >= ground - 0.01) return;
+    const ah = RIG_REST.FootL.y;
+    if (f.y - ah >= ground - 0.01) return;
     const inv = b.pivot.matrixWorld.clone().invert();
     for (const [side, sg] of [['L', 1], ['R', -1]]) {
       const hip = b.rig.bonePos('Thigh' + side).applyMatrix4(inv);
       const knee = b.rig.bonePos('Shin' + side).applyMatrix4(inv);
-      const gy = ground - it.f.pos.y - s.pos.y + 0.08;
+      const gy = ground - it.f.pos.y - s.pos.y + ah;
       const shin = RIG_REST.ShinL.distanceTo(RIG_REST.FootL);
       const dy = THREE.MathUtils.clamp(knee.y - gy, 0.05, shin * 0.98);
-      const tgt = new THREE.Vector3(knee.x + sg * 0.02, gy, knee.z + Math.sqrt(Math.max(0, shin * shin - dy * dy)) * 0.95);
+      // 小腿尽量竖直下落，脚掌平踩地面
+      const fwd = Math.sqrt(Math.max(0, shin * shin - dy * dy));
+      const tgt = new THREE.Vector3(knee.x + sg * 0.02, gy, knee.z + Math.min(fwd, 0.12) * 0.8);
       const pq = rigQuat(s.pose.Pelvis || [0, 0, 0]);
-      const ik = solveLimb(RIG_REST['Thigh' + side], RIG_REST['Shin' + side], RIG_REST['Foot' + side], hip, tgt, new THREE.Vector3(sg * 0.1, 1, 0.6), new THREE.Vector3(0, 0, 1));
+      const ik = solveLimb(RIG_REST['Thigh' + side], RIG_REST['Shin' + side], RIG_REST['Foot' + side], hip, tgt, new THREE.Vector3(sg * 0.15, 0.7, 1), new THREE.Vector3(0, 0, 1));
       s.pose['Thigh' + side] = rigEuler(pq.clone().invert().multiply(ik.q1));
       s.pose['Shin' + side] = rigEuler(ik.q1.clone().invert().multiply(ik.q2));
       s.pose['Foot' + side] = rigEuler(ik.q2.clone().invert().multiply(rigQuat([0, sg * 0.1, 0])));
@@ -199,35 +205,9 @@ export class FurnitureSystem {
 
   // 把手臂摆到大腿上方，手掌自然搭在腿上
   restHands(it, s) {
-    const rig = this.boy.rig;
-    const inv = new THREE.Matrix4();
-    this.stage(it, s);
-    inv.copy(this.boy.pivot.matrixWorld).invert();
-    const at = (n) => rig.bonePos(n).applyMatrix4(inv);
-    for (const [side, sg] of [['L', 1], ['R', -1]]) {
-      const hip = at('Thigh' + side), knee = at('Shin' + side);
-      const target = hip.clone().lerp(knee, 0.7).add(new THREE.Vector3(0.02 * sg, 0.1, 0.02));
-      let best = null, bc = Infinity;
-      const tryArm = (ux, uz, fx, fz) => {
-        const pose = { ...s.pose, ['UpperArm' + side]: [ux, 0, uz * sg], ['Forearm' + side]: [fx, 0, fz * sg] };
-        rig.applyPose(pose);
-        this.boy.root.updateMatrixWorld(true);
-        const h = at('Hand' + side), e = at('Forearm' + side);
-        // 手肘保持在身体外侧，不向前僵直伸出
-        const c = h.distanceToSquared(target) + Math.max(0, 0.15 - e.x * sg) ** 2 * 4 + Math.max(0, e.z - h.z) ** 2 * 2;
-        if (c < bc) { bc = c; best = [ux, uz, fx, fz]; }
-      };
-      for (let ux = -0.8; ux <= 0.3; ux += 0.15) for (let uz = -0.3; uz <= 0.1; uz += 0.1)
-        for (let fx = -1.4; fx <= -0.2; fx += 0.2) for (const fz of [-0.35, -0.15]) tryArm(ux, uz, fx, fz);
-      for (const st of [0.08, 0.04]) {
-        const c0 = best;
-        for (let i = 0; i < 4; i++) for (const d of [-st, st]) { const q = [...c0]; q[i] += d; tryArm(...q); }
-      }
-      const [ux, uz, fx, fz] = best;
-      s.pose['UpperArm' + side] = [ux, 0, uz * sg];
-      s.pose['Forearm' + side] = [fx, 0, fz * sg];
-      s.pose['Hand' + side] = [0.2, 0, 0];
-    }
+    const p = Pose.from(s.pose);
+    handsOnThighs(p);
+    s.pose = p.toDict();
     this.stage(it, s);
   }
 
@@ -275,6 +255,10 @@ export class FurnitureSystem {
       s.pose.ThighL[0] = v; s.pose.ThighR[0] = v;
       this.stage(it, s);
     }
+    const lp = Pose.from(s.pose);
+    loungeArms(lp);
+    s.pose = lp.toDict();
+    this.stage(it, s);
     it.seat = s;
     it.approach = it.f.toWorld(new THREE.Vector3(SCALE.lounger.width / 2 + 0.3, 0, 0.2));
     it.approach.y = this.island.getTerrainHeight(it.approach.x, it.approach.z);

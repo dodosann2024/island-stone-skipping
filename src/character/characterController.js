@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { loadModel } from '../world/assets.js';
-import { Rig, RIG_REST, solveLimb, rigQuat } from './rig.js';
+import { Rig, RIG_REST, rigQuat } from './rig.js';
 import { gouacheCharacter, leatherMaterial, painterlyCharacter } from './characterMaterial.js';
 import { Expressions } from './expressions.js';
 import { Animator } from './animator.js';
-import { GAITS, footGeom } from './clips.js';
+import { GAITS, footGeom, loadMocap } from './clips.js';
 
 const JUMP_V = 5.6, GRAVITY = 15;
 const legLen = () => RIG_REST.LeftUpLeg.distanceTo(RIG_REST.LeftLeg) + RIG_REST.LeftLeg.distanceTo(RIG_REST.LeftFoot);
@@ -24,7 +24,8 @@ const damp = (a, b, r, dt) => a + (b - a) * (1 - Math.exp(-dt * r));
 
 export class CharacterController {
   static async create(scene) {
-    const [model, sandals] = await Promise.all([loadModel('botw_hero_v20'), loadModel('sandals_pair_opt')]);
+    const [model, sandals, mocap] = await Promise.all([loadModel('botw_hero_v20'), loadModel('sandals_pair_opt'), loadModel('botw_mocap_clips')]);
+    loadMocap(mocap);
     return new CharacterController(scene, { model, sandals });
   }
 
@@ -102,7 +103,7 @@ export class CharacterController {
   setEyesClosed(on) { this.face.setClosed(on); }
   get hatWorn() { return this.hatOn !== false; }
 
-  setPose(pose) { this._pose = pose; this.rig.applyPose(pose); this.external = true; }
+  setPose(pose) { this._pose = pose; this.rig.applyPose(pose); this.external = true; const h = this.handShape || 'relax'; this.rig.setHand('Left', h); this.rig.setHand('Right', h); }
   get pose() { return this.external || this.override ? this._pose : this.rig.readPose(); }
   set pose(v) { this._pose = v; }
 
@@ -122,6 +123,7 @@ export class CharacterController {
   resetFeet() {
     this.feet = { Left: { lock: null, off: new THREE.Vector3(), g: 0, n: UP.clone() }, Right: { lock: null, off: new THREE.Vector3(), g: 0, n: UP.clone() } };
     this.hipDrop = 0;
+    this.ikW = 0;
   }
   resetGait() {
     this.anim.reset();
@@ -197,8 +199,8 @@ export class CharacterController {
     this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
     if (this.windup) {
       this.windup += dt;
-      this.anim.time.JumpStart = this.windup * 1.5;
-      if (this.windup > 0.09) { this.windup = 0; this.launch(world); }
+      this.anim.time.JumpStart = this.windup * 1.4;
+      if (this.windup > 0.11) { this.windup = 0; this.launch(world); }
     }
     if (!this.air && world.canAir && gy < this.position.y - 0.35) {
       this.air = true; this.vy = 0; this.airT = 0.15; this.coyote = 0.1; this.takeoff = this.position.y; this.windup = 0;
@@ -254,7 +256,7 @@ export class CharacterController {
     const A = this.anim;
     // 动作层
     A.fade('JumpStart', this.windup ? 1 : 0, dt, this.windup ? 40 : 18);
-    if (this.air) A.time.Airborne = (this.airT * 0.9) % A.clips.Airborne.duration;
+    if (this.air) A.time.Airborne = Math.min(A.clips.Airborne.duration, this.airT * 1.05);
     A.fade('Airborne', this.air ? 1 : 0, dt, this.air ? 16 : 22);
     const landing = !this.air && this.landT < A.clips.Land.duration;
     if (landing) A.time.Land = this.landT;
@@ -280,7 +282,7 @@ export class CharacterController {
     const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
     const slope = Math.abs(world.getTerrainHeight(this.position.x + fx * 0.4, this.position.z + fz * 0.4) - world.getTerrainHeight(this.position.x - fx * 0.4, this.position.z - fz * 0.4)) / 0.8;
     this.slope = damp(this.slope || 0, Math.min(1, slope), 6, dt);
-    A.strideK = 1 - 0.4 * THREE.MathUtils.smoothstep(this.slope, 0.15, 0.7);
+    A.strideK = 1;
     // 停下时把迈出的脚收完
     let dist = this.air ? 0 : moved;
     if (!this.air && this.speed < 0.5 && A.w.Idle < 0.98 && A.w.Idle > 0.3) dist += dt * 0.6;
@@ -327,98 +329,106 @@ export class CharacterController {
       this.root.updateMatrixWorld(true);
       if (!this.air) this.footIK(dt, world, true);
     } else this.external = false;
-    R.relaxFingers?.();
+    // 手型：待机与行走自然微曲，奔跑握成松拳，蓄力投掷时右手捏住卵石
+    if (this.override) {
+      R.setHand('Left', 'relax');
+      R.setHand('Right', this.grip ? 'grip' : 'relax');
+    } else {
+      const run = THREE.MathUtils.clamp(this.jog, 0, 1) * (this.air ? 0.3 : 1);
+      R.setHand('Left', 'relax', run, 'fist');
+      R.setHand('Right', 'relax', run, 'fist');
+    }
   }
 
-  // 动画之后的双脚地形 IK：射线取地面高度与法线，下沉骨盆，两段式 IK，支撑脚锁定
+  // 双脚地形 IK：平地上完全保留动捕姿态；只在台阶或斜坡上平滑介入
   footIK(dt, world, still = false) {
     const R = this.rig, B = R.bones, A = this.anim;
     const surf = world.surfaceAt || world.getTerrainHeight;
     _m.copy(this.root.matrixWorld).invert();
     const toLocal = (v) => v.applyMatrix4(_m);
-    const rootQ = this.root.quaternion;
-    const invRoot = _q2.copy(rootQ).invert();
-    const info = [];
+    const invRoot = _q2.copy(this.root.quaternion).invert();
     const moving = A.w.Idle < 0.85 && !still && !this.gesture && !this.windup && this.landT > 0.3;
+    const info = [];
+    let rough = 0;
     for (const S of ['Left', 'Right']) {
       const f = this.feet[S];
       const F = B[S + 'Foot'];
       const w = F.getWorldPosition(new THREE.Vector3());
       const fq = F.getWorldQuaternion(new THREE.Quaternion()).premultiply(invRoot);
       const l = toLocal(w.clone());
-      if (moving) l.z *= A.strideK ?? 1;
       const planted = moving ? A.stance(S) : true;
-      // 支撑脚世界锁定
-      if (moving && planted) {
-        // 锁定脚掌的着地基准点：由踝关节与脚掌朝向反推平放时的落点
-        const ref = refOf(l, fq);
-        const c = this.root.localToWorld(ref.clone());
-        if (!f.lock) f.lock = { x: c.x, z: c.z };
-        const lw = toLocal(new THREE.Vector3(f.lock.x, c.y, f.lock.z));
-        const dx = lw.x - ref.x, dz = lw.z - ref.z, d = Math.hypot(dx, dz);
-        if (d > 0.2) { f.off.set(dx * 0.2 / d, 0, dz * 0.2 / d); const cw = this.root.localToWorld(ref.clone().add(f.off)); f.lock.x = cw.x; f.lock.z = cw.z; }
-        else f.off.set(dx, 0, dz);
-      } else {
-        f.lock = null;
-        f.off.multiplyScalar(Math.exp(-dt * 12));
-      }
-      l.x += f.off.x; l.z += f.off.z;
-      const wx = this.root.localToWorld(l.clone());
-      // 向下射线：取脚下可行走表面
-      let g = surf(wx.x, wx.z);
+      const g = surf(w.x, w.z);
       const rel = g - this.position.y;
       const gRel = Math.abs(rel) > 0.55 ? 0 : THREE.MathUtils.clamp(rel, -0.35, 0.35);
       f.g = damp(f.g, gRel, planted ? 30 : 14, dt);
-      // 表面法线
       const e = 0.06;
-      const hx = surf(wx.x + e, wx.z) - surf(wx.x - e, wx.z), hz = surf(wx.x, wx.z + e) - surf(wx.x, wx.z - e);
+      const hx = surf(w.x + e, w.z) - surf(w.x - e, w.z), hz = surf(w.x, w.z + e) - surf(w.x, w.z - e);
       const n = new THREE.Vector3(-hx / (2 * e), 1, -hz / (2 * e));
       if (Math.abs(hx) > 0.08 || Math.abs(hz) > 0.08) n.set(0, 1, 0);
-      n.normalize().applyQuaternion(invRoot);
+      n.normalize();
+      const slope = Math.acos(THREE.MathUtils.clamp(n.y, -1, 1)) * THREE.MathUtils.RAD2DEG;
+      n.applyQuaternion(invRoot);
       f.n.lerp(n, 1 - Math.exp(-dt * 12)).normalize();
+      rough = Math.max(rough, THREE.MathUtils.smoothstep(Math.abs(gRel), 0.025, 0.07), THREE.MathUtils.smoothstep(slope, 4, 10));
       info.push({ S, f, l, fq, planted });
     }
-    // 骨盆下沉，让较低的脚够到地面
-    let drop = Math.min(0, info[0].f.g, info[1].f.g);
+    this.ikW = damp(this.ikW || 0, rough, rough > (this.ikW || 0) ? 14 : 6, dt);
+    if (this.ikW < 0.002 && rough === 0) { this.ikW = 0; this.hipDrop = 0; return; }
+    const W = this.ikW;
     const hips = B.Hips;
     const hq = hips.quaternion.clone();
     const hp = hips.position.clone();
+    const L = legLen();
+    let drop = Math.min(0, info[0].f.g + 0.01, info[1].f.g + 0.01);
     for (const it of info) {
-      const T = B[it.S + 'UpLeg'];
-      const hip = T.position.clone().applyQuaternion(hq).add(hp);
-      const tgt = it.l.clone(); tgt.y += it.f.g;
+      const hip = B[it.S + 'UpLeg'].position.clone().applyQuaternion(hq).add(hp);
+      // 只补偿地形带来的额外伸展，不压缩动捕本身的腿长
+      const orig = hip.distanceTo(it.l);
+      const tgt = it.l.clone(); tgt.y += Math.sign(it.f.g) * Math.max(0, Math.abs(it.f.g) - 0.01);
+      const reach = Math.max(orig, L * 0.995);
       const horiz = Math.hypot(tgt.x - hip.x, tgt.z - hip.z);
-      const reach = legLen() * 0.985;
       const maxUp = Math.sqrt(Math.max(0, reach * reach - horiz * horiz));
-      const need = (tgt.y + maxUp) - hip.y;
+      const need = tgt.y + maxUp - hip.y;
       if (it.planted && need < drop) drop = Math.max(-0.35, need);
     }
-    this.hipDrop = damp(this.hipDrop, drop, 14, dt);
-    hips.position.y += this.hipDrop;
+    this.hipDrop = damp(this.hipDrop, drop * W, 14, dt);
     const hqInv = hq.clone().invert();
     for (const it of info) {
-      const S = it.S, s = S === 'Left' ? 1 : -1;
+      const S = it.S;
       const T = B[S + 'UpLeg'], K = B[S + 'Leg'], F = B[S + 'Foot'];
-      const hip = T.position.clone().applyQuaternion(hq).add(hips.position);
-      // 保留动画中的膝盖朝向
-      const knee = K.position.clone().applyQuaternion(T.quaternion).applyQuaternion(hq);
-      const mid = it.l.clone().sub(hip).normalize();
-      const pole = knee.clone().addScaledVector(mid, -knee.dot(mid));
-      if (pole.lengthSq() < 1e-4) pole.set(s * 0.05, 0, 1);
-      pole.normalize().add(_v.set(s * 0.05, 0, 0.6));
+      const q1 = hq.clone().multiply(T.quaternion), q2 = q1.clone().multiply(K.quaternion);
+      const hip0 = T.position.clone().applyQuaternion(hq).add(hp);
+      const knee0 = K.position.clone().applyQuaternion(q1).add(hip0);
+      const hip = hip0.clone(); hip.y += this.hipDrop;
+      const l1 = K.position.length(), l2 = F.position.length();
       const tgt = it.l.clone();
-      tgt.y += it.f.g;
-      // 摆动脚也不得低于地面
-      const minY = it.f.g + footGeom().ankleH * 0.9;
-      if (tgt.y < minY) tgt.y = minY;
-      const ik = solveLimb(RIG_REST[S + 'UpLeg'], RIG_REST[S + 'Leg'], RIG_REST[S + 'Foot'], hip, tgt, pole, new THREE.Vector3(0, 0, 1));
-      T.quaternion.copy(hqInv).multiply(ik.q1);
-      K.quaternion.copy(ik.q1).invert().multiply(ik.q2);
+      // 细小起伏留出死区，避免平缓沙地上也屈膝
+      const dz = Math.sign(it.f.g) * Math.max(0, Math.abs(it.f.g) - 0.01);
+      tgt.y += dz * W;
+      const to = tgt.clone().sub(hip);
+      const d = THREE.MathUtils.clamp(to.length(), Math.abs(l1 - l2) + 0.02, (l1 + l2) * 0.9995);
+      const n = to.normalize();
+      const along = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
+      const h = Math.sqrt(Math.max(0, l1 * l1 - along * along));
+      const old = it.l.clone().sub(hip0).normalize();
+      const pole = knee0.clone().sub(hip0);
+      pole.addScaledVector(old, -pole.dot(old));
+      const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(q1);
+      fwd.addScaledVector(old, -fwd.dot(old)).normalize();
+      pole.addScaledVector(fwd, 0.02);
+      pole.addScaledVector(n, -pole.dot(n)).normalize();
+      const mid = hip.clone().addScaledVector(n, along).addScaledVector(pole, h);
+      const end = hip.clone().addScaledVector(n, d);
+      const n1 = new THREE.Quaternion().setFromUnitVectors(knee0.clone().sub(hip0).normalize(), mid.clone().sub(hip).normalize()).multiply(q1);
+      const n2 = new THREE.Quaternion().setFromUnitVectors(it.l.clone().sub(knee0).normalize(), end.clone().sub(mid).normalize()).multiply(q2);
+      T.quaternion.copy(hqInv).multiply(n1);
+      K.quaternion.copy(n1).invert().multiply(n2);
       const tilt = new THREE.Quaternion().setFromUnitVectors(UP, it.f.n);
       const contact = it.planted ? 1 : 1 - THREE.MathUtils.smoothstep(it.l.y - footGeom().ankleH, 0.02, 0.12);
-      const fq = new THREE.Quaternion().slerp(tilt, contact * 0.85).multiply(it.fq);
-      F.quaternion.copy(ik.q2).invert().multiply(fq);
+      const fq = new THREE.Quaternion().slerp(tilt, contact * 0.85 * W).multiply(it.fq);
+      F.quaternion.copy(n2).invert().multiply(fq);
     }
+    hips.position.y += this.hipDrop;
     this.root.updateMatrixWorld(true);
   }
 
