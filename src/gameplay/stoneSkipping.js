@@ -218,6 +218,18 @@ export function skipPraise(n) {
   return `${n} 跳`;
 }
 
+function blendFingers(a, b, t) {
+  if (!a) return b;
+  if (!b) return a;
+  const out = {};
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    const qa = a[k], qb = b[k];
+    if (qa && qb) out[k] = qa.clone().slerp(qb, t);
+    else out[k] = (qa || qb).clone();
+  }
+  return out;
+}
+
 export class StoneSkipping {
   constructor({ scene, boy, island, hud, audio }) {
     Object.assign(this, { scene, boy, island, hud, audio });
@@ -333,6 +345,11 @@ export class StoneSkipping {
     this.animT = 0;
     this.enterT = 0;
     this.releaseStartT = THROW_TIMELINE.stages.coil[1];
+    this.gripLocal = null;
+    this.earlyBlendDur = 0;
+    this.earlyBlendT = 0;
+    this.releaseFromT = 0;
+    this.releaseFromFingers = null;
     this.lastFingers = null;
     this.power = 0;
     this.boy.yaw = this.baseYaw;
@@ -388,6 +405,14 @@ export class StoneSkipping {
       return blendPose(pose, sample.dict, enterW);
     }
     if (this.state === 'throw') {
+      if (this.earlyBlendDur > 0 && this.earlyBlendT < this.earlyBlendDur) {
+        const u = Math.min(1, Math.max(0, this.earlyBlendT / this.earlyBlendDur));
+        const w = u * u * (3 - 2 * u);
+        const from = sampleThrowClip(this.releaseFromT || 0);
+        const to = sampleThrowClip(THROW_TIMELINE.stages.coil[1]);
+        this.lastFingers = blendFingers(from.fingers, to.fingers, w);
+        return blendPose(from.dict, to.dict, w);
+      }
       return sample.dict;
     }
     if (this.state === 'fly' || this.state === 'done') {
@@ -406,6 +431,21 @@ export class StoneSkipping {
   // 松手后需完整走完阶段四(1.05-1.20s 下肢腰胯发力) + 阶段五(1.20-1.40s 低位侧手横扫) 至阶段六(1.40s 释放)
   get throwTime() { return Math.max(0.28, THROW_TIMELINE.release - (this.releaseStartT ?? 1.05)); }
 
+  // 右手局部空间中，拇指、食指、中指捏点中心
+  pinchCenterLocal(hand) {
+    const B = this.boy.rig.bones;
+    const need = ['RightHandThumb3', 'RightHandThumb4', 'RightHandIndex2', 'RightHandIndex3', 'RightHandMiddle2', 'RightHandMiddle3'];
+    if (need.some((n) => !B[n])) return null;
+    this.boy.root.updateMatrixWorld(true);
+    const inv = hand.matrixWorld.clone().invert();
+    const lp = (n) => B[n].getWorldPosition(new THREE.Vector3()).applyMatrix4(inv);
+    const thumb = lp('RightHandThumb3').lerp(lp('RightHandThumb4'), 0.55);
+    const index = lp('RightHandIndex2').lerp(lp('RightHandIndex3'), 0.55);
+    const middle = lp('RightHandMiddle2').lerp(lp('RightHandMiddle3'), 0.62);
+    // 石片中心落在拇指与中指之间、略靠食指一侧，使三指都接触石片
+    return thumb.clone().multiplyScalar(0.34).addScaledVector(middle, 0.40).addScaledVector(index, 0.26);
+  }
+
   // 卵石捏在右手指尖内侧
   holdStone() {
     const hand = this.boy.rig.bones.HandR;
@@ -413,12 +453,17 @@ export class StoneSkipping {
     this.stone.scale.setScalar(1);
     const c = FINGER_CURL.Right;
     if (c) {
-      const i1 = c.segs.Index1;
-      // 扁平石片稳稳夹于中指托底、拇指压顶与食指外缘之间，绝不穿入掌心
-      this.stone.position.copy(i1.p)
-        .addScaledVector(c.dir, 0.026)
-        .addScaledVector(c.palm, 0.024)
-        .addScaledVector(c.across, 0.008);
+      // 扁平石片夹在掌心侧的三指捏点：中指指腹托底、拇指压顶、食指包住外缘。
+      // 位置由当前握持指节在手骨局部空间的实际位置决定，并在释放前锁定，避免手指弹开时石片跟着滑走。
+      if (!this.gripLocal || (this.animT || 0) < 1.34) {
+        const local = this.pinchCenterLocal(hand);
+        if (local) this.gripLocal = local;
+      }
+      if (this.gripLocal) this.stone.position.copy(this.gripLocal);
+      else {
+        const i1 = c.segs.Index1;
+        this.stone.position.copy(i1.p).addScaledVector(c.dir, 0.026).addScaledVector(c.palm, 0.024);
+      }
       this.stone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), c.palm);
     } else {
       this.stone.position.set(0.0, -0.1, 0.02);
@@ -476,9 +521,22 @@ export class StoneSkipping {
   release() {
     if (this.state !== 'charge') return;
     this.power = Math.max(0.08, this.power);
-    // 确保从蓄力姿态连贯进入阶段四下肢与腰胯发力（1.05s）
-    this.animT = Math.max(this.animT || 0, THROW_TIMELINE.stages.coil[1]);
-    this.releaseStartT = this.animT;
+    const coilEnd = THROW_TIMELINE.stages.coil[1];
+    const now = this.animT || 0;
+    this.releaseFromT = now;
+    this.releaseStartT = now;
+    if (now < coilEnd - 1e-4) {
+      // 未蓄满就松手：从当前姿态平滑过渡到阶段四，而不是把 animT 直接跳到 1.05s
+      this.earlyBlendDur = 0.34;
+      this.earlyBlendT = 0;
+      this.releaseFromFingers = this.lastFingers;
+      this.animT = now;
+    } else {
+      this.earlyBlendDur = 0;
+      this.earlyBlendT = 0;
+      this.animT = Math.max(now, coilEnd);
+      this.releaseStartT = this.animT;
+    }
     this.state = 'throw';
     this.t = 0;
     this.showArc(false);
@@ -543,9 +601,18 @@ export class StoneSkipping {
       this.hud.setCharge(this.power, this.angle, inSweet(this.power));
     } else if (this.state === 'throw') {
       // 阶段四+五真实播放至阶段六(1.40s)精确释放事件；释放前石片严格绑定右手
-      this.animT = Math.min(THROW_TIMELINE.release, (this.animT || THROW_TIMELINE.stages.coil[1]) + dt);
-      this.holdStone();
-      if (this.animT >= THROW_TIMELINE.release - 1e-4) this.launch();
+      if (this.earlyBlendDur > 0 && this.earlyBlendT < this.earlyBlendDur) {
+        this.earlyBlendT = Math.min(this.earlyBlendDur, this.earlyBlendT + dt);
+        if (this.earlyBlendT >= this.earlyBlendDur - 1e-6) {
+          this.animT = THROW_TIMELINE.stages.coil[1];
+          this.earlyBlendDur = 0;
+        }
+        this.holdStone();
+      } else {
+        this.animT = Math.min(THROW_TIMELINE.release, (this.animT || THROW_TIMELINE.stages.coil[1]) + dt);
+        this.holdStone();
+        if (this.animT >= THROW_TIMELINE.release - 1e-4) this.launch();
+      }
     } else if (this.state === 'fly') {
       this.animT = (this.animT || THROW_TIMELINE.release) + dt;
       const maxI = this.sim.path.length - 1;
