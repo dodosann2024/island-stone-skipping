@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { idlePose } from './character/gait.js';
+import { GROTTO as G, CAVE } from './world/expansionLayout.js';
 
 // 验收钩子：全部走与真实游玩相同的姿态与锚点函数
 export function installQA(game) {
@@ -15,6 +16,7 @@ export function installQA(game) {
     game.setSpace(space);
     game.setTime('morning');
     hud.toastEl.classList.add('hidden');
+    game.zones.add('grotto'); game.zones.add('meadow');
     hud.pops.replaceChildren();
     boy.setPose(idlePose(0));
     boy.face.force(null); boy.face.timed = null; boy.gesture = null; boy.lookTarget = null; boy.look.w = 0;
@@ -58,7 +60,57 @@ export function installQA(game) {
     skip.showArc(false);
     hud.setCharge(null);
   }
+  const at = (x, z, yaw) => boy.place(x, island.getTerrainHeight(x, z), z, yaw);
+  const gl = (u, v, yaw) => { const [x, z] = G.w(u, v); at(x, z, yaw); };
+  const shotEnd = (pos, look, fov = 50) => {
+    game.camera.fov = fov; game.camera.updateProjectionMatrix();
+    cam(pos, look); settle(); hud.setPrompt(null); hud.toastEl.classList.add('hidden');
+    ocean.update(game.time, game.camera, look);
+    game.render();
+  };
   const shots = {
+    v11_cave() {
+      clear(); game.time = 6.2;
+      gl(-3.05, 0.4, G.yaw + 0.8);
+      shotEnd(G.v3(0.0, CAVE.floor + 1.45, CAVE.v0 + 1.8), G.v3(0.3, 3.1, 4), 66);
+    },
+    v11_dock() {
+      clear(); game.time = 2.1;
+      gl(-3.05, 0.2, G.yaw + 0.6);
+      shotEnd(G.v3(-0.4, 3.1, -5.8), G.v3(-2.4, 2.4, 1.6), 66);
+    },
+    v11_meadow() {
+      clear(); game.time = 5;
+      at(-4.6, -18.0, Math.PI * 0.8);
+      const y = island.getTerrainHeight(-1.0, -14.0);
+      shotEnd(V(-1.0, y + 1.6, -14.0), V(-8, island.getTerrainHeight(-8, -22) + 0.8, -22), 58);
+    },
+    v11_forest() {
+      clear(); game.time = 5;
+      at(-4.4, -17.6, Math.PI * 0.85);
+      const y = island.getTerrainHeight(-1.2, -13.2);
+      shotEnd(V(-1.2, y + 3.4, -13.2), V(-6.5, 8.6, -26), 66);
+    },
+    v11_overview() {
+      clear(); game.time = 5;
+      at(0, 8, 0);
+      shotEnd(V(22, 22, 38), V(4, 6, -14), 58);
+    },
+    v11_seat() {
+      clear(); game.time = 3;
+      const it = use('dockEdge');
+      shotEnd(it.f.toWorld(V(1.8, 1.6, 1.6)), it.f.toWorld(V(0, 0.8, 0)), 50);
+    },
+    v11_bench() {
+      clear(); game.time = 3;
+      const it = use('oakBench');
+      shotEnd(it.f.toWorld(V(1.6, 1.3, 2.2)), it.f.toWorld(V(0, 0.6, 0)), 50);
+    },
+    v11_beach() {
+      clear(); game.time = 4;
+      at(1.2, 7.4, 0.4);
+      shotEnd(V(-7.5, 2.6, 13.5), V(2.5, 1.0, 4.5), 55);
+    },
     v10_face(name = 'celebrate') {
       clear();
       game.setTime('morning');

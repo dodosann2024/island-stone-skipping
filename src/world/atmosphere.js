@@ -198,7 +198,9 @@ export function createAtmosphere(island) {
       const r = b.r * (1 - callK * 0.45);
       const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
       const y = THREE.MathUtils.lerp(b.y, call.y + 2.5 + (b.ph % 2), callK * 0.8) + Math.sin(t * 0.3 + b.ph) * 0.8;
-      b.g.position.set(x, y, z);
+      const lift = island.terrain.isNew?.(x, z) ? Math.max(0, island.terrain.at(x, z) + 9 - y) : 0;
+      b.lift = (b.lift ?? lift) + (lift - (b.lift ?? lift)) * 0.02;
+      b.g.position.set(x, y + b.lift, z);
       const dir = Math.sign(b.sp);
       b.g.rotation.set(0, Math.atan2(-Math.sin(a) * dir, Math.cos(a) * dir), 0);
       b.g.rotateZ(0.28 * dir);

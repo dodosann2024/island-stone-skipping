@@ -94,6 +94,19 @@ export class Heightfield {
   }
 }
 
+// 原岛高度场与扩建地形合并：取两者较高者
+export class CombinedField {
+  constructor(base, ext) {
+    this.base = base; this.ext = ext; this.cell = base.cell; this.floor = base.floor;
+  }
+  at(x, z) {
+    const a = this.base.at(x, z), b = this.ext.at(x, z);
+    return b > a ? b : a;
+  }
+  normalY(x, z, r = 0.12) { return Heightfield.prototype.normalY.call(this, x, z, r); }
+  isNew(x, z) { return this.ext.at(x, z) > this.base.at(x, z) + 0.01; }
+}
+
 // 多层可站立表面：地形之上叠加道具、门廊、台阶等独立表面
 export class SurfaceStack {
   constructor(ground) {

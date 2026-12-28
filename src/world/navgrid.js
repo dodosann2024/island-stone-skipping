@@ -8,9 +8,11 @@ export function onPath(x, z) {
   return Math.abs(x - cx) < hw;
 }
 
-export function buildNav(heightAt, blocked, seed, { cell = 0.1, R = 13, zMax = 17, free = () => false, stairs = () => false, surface = null, solid = blocked, reach = 0.85, dry = (x, z, h) => h >= 0.03 } = {}) {
-  const x0 = -R, z0 = -R;
-  const nx = Math.round(2 * R / cell), nz = Math.round((zMax - z0) / cell);
+export function buildNav(heightAt, blocked, seed, { cell = 0.1, R = 13, zMax = 17, free = () => false, stairs = () => false, surface = null, solid = blocked, reach = 0.85, dry = (x, z, h) => h >= 0.03, bounds = null } = {}) {
+  const bx0 = bounds ? -R - Math.ceil((-R - bounds.x0) / cell) * cell : -R, bz0 = bounds ? -R - Math.ceil((-R - bounds.z0) / cell) * cell : -R;
+  const bx1 = bounds ? Math.max(R, bounds.x1) : R;
+  const x0 = bx0, z0 = bz0;
+  const nx = Math.round((bx1 - x0) / cell), nz = Math.round((zMax - z0) / cell);
   const H = new Float32Array(nx * nz);
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) H[j * nx + i] = heightAt(x0 + i * cell, z0 + j * cell);
   const ok = new Uint8Array(nx * nz);

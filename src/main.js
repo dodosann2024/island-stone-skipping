@@ -18,6 +18,7 @@ import { createPost } from './world/post.js';
 import { gaitDuty, gaitPose } from './character/gait.js';
 import { createBeachLife } from './world/beachLife.js';
 import { Exploration } from './gameplay/exploration.js';
+import { onDock } from './world/expansionLayout.js';
 
 const loading = document.createElement('div');
 loading.className = 'loading';
@@ -63,7 +64,7 @@ async function boot() {
   game.hud = hud;
   game.setTime = (k) => {
     ocean.setTime(k); atmo.setTime(k); prints.setTime(k); dust.setTime(k); hud.setTime(k);
-    cabin.setTime(k); decor.setTime(k); post.setTime(k);
+    cabin.setTime(k); decor.setTime(k); post.setTime(k); island.expansion.setTime(k);
     if (game.skip) game.skip.fx.tint.set(k === 'dusk' ? 0xffd8b0 : 0xffffff);
   };
   hud.setTime(ocean.time);
@@ -74,7 +75,7 @@ async function boot() {
   const foot = new THREE.Vector3();
   boy.onStep = (side) => {
     const lay = island.layerAt(boy.position.x, boy.position.z);
-    audio.step(game.space !== 'island' || island.onPier(boy.position.x, boy.position.z) || !!lay);
+    audio.step(game.space !== 'island' || island.onPier(boy.position.x, boy.position.z) || onDock(boy.position.x, boy.position.z) || !!lay);
     if (game.space !== 'island' || boy.gaitAmt < 0.3 || lay) return;
     // 落脚点：按当前步态相位推算脚掌位置
     const duty = gaitDuty(boy.jog);
@@ -91,7 +92,7 @@ async function boot() {
   boy.onLand = () => {
     const p = boy.position;
     const lay = island.layerAt(p.x, p.z);
-    audio.step(game.space !== 'island' || island.onPier(p.x, p.z) || !!lay);
+    audio.step(game.space !== 'island' || island.onPier(p.x, p.z) || onDock(p.x, p.z) || !!lay);
     if (game.space === 'island' && !lay) dust.burst(p.x, p.z);
   };
 
@@ -217,6 +218,7 @@ async function boot() {
   resize();
 
   const k = (...c) => c.some((x) => keys.has(x)) ? 1 : 0;
+  game.zones = new Set();
   game.step = (dt) => {
     game.time += dt;
     const fwd = k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown') || touch.y;
@@ -259,6 +261,10 @@ async function boot() {
     island.update(game.time);
     life.update(dt, game.time, game.space === 'island' ? boy.position : null);
     explore.update(dt, game.time);
+    if (game.space === 'island') {
+      const zn = island.expansion.zoneAt(boy.position.x, boy.position.z);
+      if (zn && !game.zones.has(zn)) { game.zones.add(zn); hud.toast(zn === 'grotto' ? '发现了「秘境瀑布泻湖」' : '发现了「风吹丘陵草甸」'); }
+    }
     atmo.update(game.time, camera);
     foliage.flora.update(game.time);
     decor.update(game.time);

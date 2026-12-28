@@ -153,9 +153,9 @@ export function buildGroundAO(blobs) {
   shoreU.uGroundAO.value = tex;
 }
 
-export function buildShore(hf) {
+export function buildShore(hf, { N = 512, R = shoreU.uShoreR.value, upload = true } = {}) {
   if (!shoreU.uGroundAO.value) buildGroundAO([]);
-  const N = 512, R = shoreU.uShoreR.value, step = 2 * R / N;
+  const step = 2 * R / N;
   const mask = new Uint8Array(N * N);
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const x = -R + (i + 0.5) * step, z = -R + (j + 0.5) * step;
@@ -164,7 +164,7 @@ export function buildShore(hf) {
   const out = distField(mask, N, step, 1), inn = distField(mask, N, step, 0);
   const sd = new Float32Array(N * N);
   for (let k = 0; k < N * N; k++) sd[k] = mask[k] ? -inn[k] : out[k];
-  const sm = blur(sd, N, 3, 3);
+  const sm = blur(sd, N, Math.max(1, Math.round(3 * (56 / 512) / step)), 3);
   // 海床：近岸平缓，向外逐渐加深
   const depthOf = (d) => d <= 0 ? 0 : 0.02 + 3.9 * (1 - Math.exp(-d * 0.075)) ;
   const data = new Uint8Array(N * N * 4);
@@ -178,7 +178,7 @@ export function buildShore(hf) {
   tex.magFilter = tex.minFilter = THREE.LinearFilter;
   tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.needsUpdate = true;
-  shoreU.uShoreMap.value = tex;
+  if (upload) { shoreU.uShoreMap.value = tex; shoreU.uShoreR.value = R; }
   const at = (x, z) => {
     const i = THREE.MathUtils.clamp(Math.floor((x + R) / step), 0, N - 1), j = THREE.MathUtils.clamp(Math.floor((z + R) / step), 0, N - 1);
     return sm[j * N + i];

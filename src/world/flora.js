@@ -189,7 +189,7 @@ function plantMaterial(wind, amp, hgt, key) {
   return m;
 }
 
-function butterflyGeometry() {
+export function butterflyGeometry() {
   const p = [], c = [], i = [];
   const wing = (sx, pts, col) => {
     const s = p.length / 3;
@@ -228,8 +228,9 @@ function starfish() {
 
 export function createFlora(island, { tufts, free }) {
   seed = 404;
-  const { terrain, group } = island;
-  const shore = island.beach.shore;
+  const { group } = island;
+  const terrain = island.coreTerrain || island.terrain;
+  const shore = island.beach.coreShore;
   const L = island.props.lighthouse;
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), col = new THREE.Color();
   const out = new THREE.Group(); out.name = 'flora'; group.add(out);

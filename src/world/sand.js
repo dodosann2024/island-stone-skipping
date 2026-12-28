@@ -186,9 +186,12 @@ function enhanceSand(m, seabed = false) {
   m.needsUpdate = true;
 }
 
-export function createBeach(group, base, terrain) {
-  const shore = buildShore(terrain);
+export function createBeach(group, base, terrain, core = null) {
+  const coreShore = core ? buildShore(core, { N: 512, R: 28, upload: false }) : null;
+  const shore = core ? buildShore(terrain, { N: 1024, R: 56 }) : buildShore(terrain);
   const bedY = (x, z) => -shore.depthOf(Math.max(0, shore.at(x, z))) - 0.02;
+  const bs = coreShore || shore;
+  const baseBedY = (x, z) => -bs.depthOf(Math.max(0, bs.at(x, z))) - 0.02;
   base.updateMatrixWorld(true);
   base.traverse((o) => {
     if (!o.isMesh) return;
@@ -198,8 +201,8 @@ export function createBeach(group, base, terrain) {
     for (let i = 0; i < p.count; i++) {
       v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld);
       if (v.y >= 0.12) continue;
-      const d = shore.at(v.x, v.z);
-      const target = bedY(v.x, v.z) - 0.06 * THREE.MathUtils.smoothstep(d, 0, 0.6);
+      const d = bs.at(v.x, v.z);
+      const target = baseBedY(v.x, v.z) - 0.06 * THREE.MathUtils.smoothstep(d, 0, 0.6);
       if (v.y < 0) v.y = Math.min(v.y, target);
       else if (d > -0.8) {
         // 近岸沙坡平滑过渡到海床
@@ -250,7 +253,7 @@ export function createBeach(group, base, terrain) {
     o.geometry.computeBoundingSphere();
   });
   // 环岛浅滩海床，让近岸海水透出沙底
-  const S = 56, N = 220;
+  const S = core ? 112 : 56, N = core ? 360 : 220;
   const geo = new THREE.PlaneGeometry(S, S, N, N).rotateX(-Math.PI / 2);
   const p = geo.attributes.position;
   for (let i = 0; i < p.count; i++) {
@@ -269,5 +272,5 @@ export function createBeach(group, base, terrain) {
   bed.name = 'seabed';
   bed.receiveShadow = true;
   group.add(bed);
-  return { shore, bed };
+  return { shore, coreShore: coreShore || shore, bed };
 }

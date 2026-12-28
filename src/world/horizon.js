@@ -1,3 +1,4 @@
+import { createMountains } from './mountains.js';
 import * as THREE from 'three';
 import { TIME_PRESETS } from './ocean.js';
 
@@ -186,6 +187,8 @@ export function createHorizon(parent) {
     group.add(m); lands.push(m);
   }
 
+  const mountains = createMountains(group, U);
+
   // 远海上的小白帆船
   const boat = new THREE.Group();
   const sailMat = new THREE.MeshBasicMaterial({ color: 0xfffaf0, side: THREE.DoubleSide, fog: false, transparent: true, opacity: 0.92, depthWrite: false });
@@ -230,5 +233,5 @@ export function createHorizon(parent) {
     boat.rotation.set(0, az + 0.5, Math.sin(t * 0.7) * 0.03);
   }
   setTime('morning');
-  return { group, boat, lands, cloudMesh, setTime, update };
+  return { group, boat, lands, cloudMesh, mountains, setTime, update };
 }

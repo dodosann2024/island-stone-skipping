@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 import { SCALE } from '../config/scale.js';
 import { loadModel, styleObject } from './assets.js';
-import { Heightfield, SurfaceStack } from './heightfield.js';
+import { Heightfield, SurfaceStack, CombinedField } from './heightfield.js';
+import { createExpansionTerrain, buildExpansionMesh } from './expansionTerrain.js';
+import { WORLD_BOUNDS, GROTTO, lagoonR, onDock, DOCK } from './expansionLayout.js';
+import { bakeColors } from './foliage.js';
+import { createExpansion } from './expansion.js';
 import { K, PORCH, CABIN_DOOR_X } from './cabinLayout.js';
 import { createLighthouseGallery } from './lighthouseGallery.js';
 import { buildNav, onPath } from './navgrid.js';
@@ -63,8 +67,12 @@ export async function createIsland(scene) {
 
   const base = styleObject(gltfs.island_base.scene);
   group.add(base);
-  const terrain = new Heightfield(base, { cell: 0.08 });
-  const beach = createBeach(group, base, terrain);
+  const coreTerrain = new Heightfield(base, { cell: 0.08 });
+  const ext = createExpansionTerrain(coreTerrain);
+  const terrain = new CombinedField(coreTerrain, ext);
+  const beach = createBeach(group, base, terrain, coreTerrain);
+  const colorAt = bakeColors(base);
+  group.add(buildExpansionMesh(ext, coreTerrain, colorAt));
 
   const colliders = [];
   const props = {};
@@ -87,7 +95,7 @@ export async function createIsland(scene) {
     let lo = Infinity;
     for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
       const lx = i / 2 * size.x / 2 * foot, lz = j / 2 * size.z / 2 * foot;
-      const h = terrain.at(x + lx * c + lz * s, z - lx * s + lz * c);
+      const h = coreTerrain.at(x + lx * c + lz * s, z - lx * s + lz * c);
       if (h > -1) lo = Math.min(lo, h);
     }
     holder.position.set(x, lo - sink, z);
@@ -105,7 +113,7 @@ export async function createIsland(scene) {
   pier.add(pierInner);
   const deckLocal = 1.35;
   const pierZ = 12.4;
-  const deckY = terrain.at(0, pierZ - 3.8) + 0.1;
+  const deckY = coreTerrain.at(0, pierZ - 3.8) + 0.1;
   pier.position.set(0, deckY - deckLocal, pierZ);
   group.add(pier);
   pier.updateMatrixWorld(true);
@@ -116,7 +124,7 @@ export async function createIsland(scene) {
   const postPad = 0.24;
   for (const q of pierPosts) colliders.push({ type: 'circle', x: q.x, z: q.z, r: q.radius + postPad, topY: q.topY, tag: 'pierPost' });
   const deckAt = plankHeight(pierField, deckY);
-  colliders.push(...pierSideColliders(pier, pierRect, deckY, (x, z) => terrain.at(x, z)));
+  colliders.push(...pierSideColliders(pier, pierRect, deckY, (x, z) => coreTerrain.at(x, z)));
 
   const lighthouse = prop('lighthouse', { x: -2.0, z: -8.0, yaw: 0.25, sink: 0.25, foot: 0.6 });
   // 灯塔塔身实心；石基与下层台阶可跳上去
@@ -129,7 +137,7 @@ export async function createIsland(scene) {
   // 抬高木屋，让门廊露出草坡、最下一级台阶贴地
   cabin.holder.updateMatrixWorld(true);
   const foot = cabinLocal(0.16 * K, 0, 2.8 * K);
-  cabin.holder.position.y = terrain.at(foot.x, foot.z) - 0.1;
+  cabin.holder.position.y = coreTerrain.at(foot.x, foot.z) - 0.1;
   cabin.holder.updateMatrixWorld(true);
   const sc = document.createElement('canvas'); sc.width = 512; sc.height = 256;
   const sg = sc.getContext('2d'); sg.fillStyle = '#9c8a72'; sg.fillRect(0, 0, 512, 256);
@@ -204,7 +212,7 @@ export async function createIsland(scene) {
     const lx = -0.78, lz = -0.12, c = Math.cos(lounger.yaw), s = Math.sin(lounger.yaw);
     const x = lounger.x + lx * c + lz * s, z = lounger.z - lx * s + lz * c;
     let y = Infinity;
-    for (const [dx, dz] of [[0, 0], [0.18, 0.14], [-0.18, 0.14], [0.18, -0.14], [-0.18, -0.14]]) y = Math.min(y, terrain.at(x + dx, z + dz));
+    for (const [dx, dz] of [[0, 0], [0.18, 0.14], [-0.18, 0.14], [0.18, -0.14], [-0.18, -0.14]]) y = Math.min(y, coreTerrain.at(x + dx, z + dz));
     colliders.push({ type: 'circle', x, z, r: 0.24, tag: 'sideTable' });
     return { x, y, z };
   })();
@@ -222,7 +230,7 @@ export async function createIsland(scene) {
     holder.add(p);
     holder.rotation.y = yaw;
     let lo = Infinity;
-    for (const [dx, dz] of [[0, 0], [0.25, 0], [-0.25, 0], [0, 0.25], [0, -0.25]]) lo = Math.min(lo, terrain.at(x + dx, z + dz));
+    for (const [dx, dz] of [[0, 0], [0.25, 0], [-0.25, 0], [0, 0.25], [0, -0.25]]) lo = Math.min(lo, coreTerrain.at(x + dx, z + dz));
     holder.position.set(x, lo - 0.08, z);
     addPalmSway(p, wind);
     group.add(holder);
@@ -272,11 +280,11 @@ export async function createIsland(scene) {
     blobs.push({ x: 0, z: pierZ, hx: 1.0, hz: 3.6, soft: 0.5, k: 0.8 });
     // 礁石脚下
     for (let z = -11; z < 11; z += 0.5) for (let x = -11; x < 11; x += 0.5) {
-      const h = terrain.at(x, z);
+      const h = coreTerrain.at(x, z);
       if (h < 0.1) continue;
       let hi = 0;
-      for (const [dx, dz] of [[0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4]]) hi = Math.max(hi, terrain.at(x + dx, z + dz) - h);
-      if (hi > 0.25 && terrain.normalY(x, z, 0.12) > 0.8) blobs.push({ x, z, hx: 0.15, round: true, soft: 0.4, k: 0.45, soil: 0.5 });
+      for (const [dx, dz] of [[0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4]]) hi = Math.max(hi, coreTerrain.at(x + dx, z + dz) - h);
+      if (hi > 0.25 && coreTerrain.normalY(x, z, 0.12) > 0.8) blobs.push({ x, z, hx: 0.15, round: true, soft: 0.4, k: 0.45, soil: 0.5 });
     }
     buildGroundAO(blobs);
   }
@@ -287,13 +295,14 @@ export async function createIsland(scene) {
   const stairH = [];
   for (let z = -7.5; z <= 0.5; z += 0.1) {
     let s = 0, n = 0;
-    for (let d = -0.3; d <= 0.31; d += 0.1) for (const x of [-0.6, -0.4, -0.2]) { s += terrain.at(x, z + d); n++; }
+    for (let d = -0.3; d <= 0.31; d += 0.1) for (const x of [-0.6, -0.4, -0.2]) { s += coreTerrain.at(x, z + d); n++; }
     stairH.push(s / n);
   }
   function ramp(z) { const f = THREE.MathUtils.clamp((z + 7.5) / 0.1, 0, stairH.length - 1.001), i = Math.floor(f); return stairH[i] + (stairH[i + 1] - stairH[i]) * (f - i); }
 
   function baseHeight(x, z) {
     const g = terrain.at(x, z);
+    if (onDock(x, z)) return Math.max(g, DOCK.y);
     if (z < -0.4 && z > -6.8 && onPath(x, z)) {
       const w = THREE.MathUtils.smoothstep(-z, 0.4, 0.9) * (1 - THREE.MathUtils.smoothstep(-z, 6.2, 6.8));
       return g + (ramp(z) - g) * w;
@@ -332,8 +341,25 @@ export async function createIsland(scene) {
   };
   const onStairs = (x, z) => { const L = layerAt(x, z); return L ? L.walk : apron(x, z); };
 
+  const hash = new Map(), HC = 4;
+  let hashed = 0;
+  function near(x, z) {
+    if (hashed !== colliders.length) {
+      hash.clear();
+      for (const c of colliders) {
+        const e = (c.type === 'circle' ? c.r : Math.hypot(Math.abs(c.ox) + c.hx, Math.abs(c.oz) + c.hz) + (c.pad || 0)) + 0.6;
+        for (let i = Math.floor((c.x - e) / HC); i <= Math.floor((c.x + e) / HC); i++) for (let j = Math.floor((c.z - e) / HC); j <= Math.floor((c.z + e) / HC); j++) {
+          const k = i * 1000 + j; let a = hash.get(k); if (!a) hash.set(k, (a = [])); a.push(c);
+        }
+      }
+      hashed = colliders.length;
+    }
+    return hash.get(Math.floor(x / HC) * 1000 + Math.floor(z / HC));
+  }
   function blocked(x, z, r = SCALE.child.radius, solidOnly = false) {
-    for (const c of colliders) {
+    const list = r <= 0.6 ? near(x, z) : colliders;
+    if (!list) return false;
+    for (const c of list) {
       if (solidOnly && c.standable) continue;
       if (c.type === 'circle') {
         if (Math.hypot(x - c.x, z - c.z) < c.r + r) return true;
@@ -370,18 +396,27 @@ export async function createIsland(scene) {
     }
     return null;
   }
+  // 泻湖深水不可行走，岸边浅滩可以踩水
+  function inLagoon(x, z, h) {
+    if (h > GROTTO.water + 0.05) return false;
+    const [u, v] = GROTTO.l(x, z);
+    return lagoonR(u, v) < 1.3 && h < GROTTO.water - 0.06;
+  }
   // 沙滩可行走范围止于冲滩浪最高处之上，栈桥桥面除外
   const SHORE_MIN = SCALE.sea + 0.14, SHORE_INLAND = 1.15;
   function dry(x, z, h = getTerrainHeight(x, z)) {
     if (onPier(x, z)) return h >= 0.03;
+    if (onDock(x, z)) return true;
+    if (inLagoon(x, z, h)) return false;
     const L = layerAt(x, z);
     if (L && L.tag === 'pier') return h >= 0.03;
     if (h < SHORE_MIN) return false;
-    if (h < 0.4 && -beach.shore.at(x, z) < SHORE_INLAND) return false;
+    if (h < 0.4 && -(terrain.isNew(x, z) ? beach.shore : beach.coreShore).at(x, z) < SHORE_INLAND) return false;
     return true;
   }
   // 身体周围若有高出脚底的礁石或陡坎，不让脚边贴进去
   function rockNear(x, z, h = terrain.at(x, z)) {
+    if (onDock(x, z, 0.25) && Math.abs(getTerrainHeight(x, z) - DOCK.y) < 0.2) return false;
     if (onPier(x, z) || onPier(x, z + 0.3) || onPath(x, z) || onStairs(x, z) || layerAt(x, z)) return false;
     for (let i = 0; i < 8; i++) {
       const a = i / 8 * Math.PI * 2;
@@ -391,8 +426,9 @@ export async function createIsland(scene) {
     }
     return false;
   }
+  const expansion = createExpansion({ group, terrain, colliders, wind });
   const nav = buildNav(getTerrainHeight, (x, z) => blocked(x, z) || (layerAt(x, z) && !onStairs(x, z)) || rockNear(x, z), [0, 7.5], {
-    free: (x, z) => onPier(x, z) || onPier(x, z + 0.3), stairs: onStairs, solid, dry,
+    free: (x, z) => onPier(x, z) || onPier(x, z + 0.3) || onDock(x, z), stairs: (x, z) => onStairs(x, z) || (onDock(x, z, 0.25) && Math.abs(getTerrainHeight(x, z) - DOCK.y) < 0.2), solid, dry, bounds: WORLD_BOUNDS,
   });
   const REACH = 0.85;
   // 身体半径内的最高表面，防止脚边穿进台阶或石块
@@ -488,6 +524,7 @@ export async function createIsland(scene) {
   // from：视线起点；起点本身所在的遮挡体不计入
   function occludes(p, from) {
     if (p.y < terrain.at(p.x, p.z) + 0.2) return true;
+    if (p.z < -6 && expansion.occludes(p, from)) return true;
     if (inLighthouse(p) && !(from && inLighthouse(from))) return true;
     if (inCabin(p) && !(from && inCabin(from))) return true;
     for (const t of trunks) {
@@ -512,6 +549,7 @@ export async function createIsland(scene) {
   function seaDirection(x, z) {
     if (onPier(x, z) && z > pierZ) return new THREE.Vector3(0, 0, 1);
     if (terrain.at(x, z) > 1.0) return null; // 悬崖上不能打水漂
+    if (onDock(x, z)) return null;
     let best = null, bd = 99;
     for (let i = 0; i < 32; i++) {
       const a = i / 32 * Math.PI * 2, dx = Math.sin(a), dz = Math.cos(a);
@@ -529,6 +567,7 @@ export async function createIsland(scene) {
 
   function update(t) {
     wind.value = t;
+    expansion.update(t);
     fire.update(t);
     lamp.material.opacity = (fire.dusk ? 0.95 : 0.4) + Math.sin(t * 1.5) * 0.1;
     lamp.scale.setScalar(fire.dusk ? 3.6 : 2.4);
@@ -548,6 +587,6 @@ export async function createIsland(scene) {
     for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; if (!nav.at(x + Math.cos(a) * 0.6, z + Math.sin(a) * 0.6)) return; }
     nav.climber = false;
   }
-  const surfaceAt = (x, z) => (onPier(x, z) || layerAt(x, z) ? getTerrainHeight(x, z) : terrain.at(x, z));
-  return { group, base, terrain, beach, props, palms, palmHolders, isSand, pier, pierRect, pierPosts, deckY, cabinDoor, cabinLocal, campfire, log, bench, lounger, sideTable, lamp, occludes, getTerrainHeight, baseHeight, surfaceAt, canWalk, canAir, onLanded, onGround, slideAround, dry, nav, colliders, surfaces, layerAt, solid, gallery, wind, fire, onPier, seaDirection, update };
+  const surfaceAt = (x, z) => (onPier(x, z) || onDock(x, z) || layerAt(x, z) ? getTerrainHeight(x, z) : terrain.at(x, z));
+  return { group, base, terrain, expansion, coreTerrain, ext, colorAt, worldBounds: WORLD_BOUNDS, beach, props, palms, palmHolders, isSand, pier, pierRect, pierPosts, deckY, cabinDoor, cabinLocal, campfire, log, bench, lounger, sideTable, lamp, occludes, getTerrainHeight, baseHeight, surfaceAt, canWalk, canAir, onLanded, onGround, slideAround, dry, nav, colliders, surfaces, layerAt, solid, gallery, wind, fire, onPier, seaDirection, update };
 }

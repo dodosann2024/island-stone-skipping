@@ -73,7 +73,7 @@ function burrow() {
 export function createBeachLife(island, dust) {
   seed = 977;
   const { terrain } = island;
-  const shore = island.beach.shore;
+  const shore = island.beach.coreShore;
   const group = new THREE.Group(); group.name = 'beachLife';
   island.group.add(group);
 

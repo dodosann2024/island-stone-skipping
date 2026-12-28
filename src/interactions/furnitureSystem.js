@@ -42,6 +42,7 @@ export class FurnitureSystem {
     add('lounger', '躺上沙滩椅', 'lounge', island.lounger.holder, 'island');
     add('chair', '坐到书桌前', 'seat', cabin.chair, 'cabin', { probe: 0.04, side: cabin.chairSide ?? -0.5, backrest: true });
     add('bed', '上床睡觉', 'bed', cabin.bed, 'cabin');
+    for (const s of island.expansion?.seats || []) add(s.id, s.label, 'seat', s.obj, 'island', { probe: s.probe, approachZ: s.approachZ });
     for (const it of this.items) this.solve(it);
     this.reset();
   }
@@ -128,7 +129,7 @@ export class FurnitureSystem {
       it.back = back;
       it.seatY = seatY;
       it.front = front;
-      it.approach = it.f.toWorld(it.side ? new THREE.Vector3(it.side, 0, 0.05) : new THREE.Vector3(0, 0, front + 0.32));
+      it.approach = it.f.toWorld(it.approachZ != null ? new THREE.Vector3(0, 0, it.approachZ) : it.side ? new THREE.Vector3(it.side, 0, 0.05) : new THREE.Vector3(0, 0, front + 0.32));
       it.approach.y = (it.space === 'cabin' ? this.cabin : this.island).getTerrainHeight(it.approach.x, it.approach.z);
     } else if (it.kind === 'lounge') {
       this.solveLounge(it);

@@ -367,8 +367,12 @@ export function createOcean(scene, renderer) {
     sky.position.copy(camera.position);
     // 阴影范围贴合整座小岛，并按纹素对齐避免闪烁
     const texel = (2 * SH) / 2048;
-    const fx = THREE.MathUtils.clamp(focus.x * 0.35, -2.5, 2.5), fz = THREE.MathUtils.clamp(3 + (focus.z - 3) * 0.3, 0.5, 5.5);
-    sun.target.position.set(Math.round(fx / texel) * texel, 0, Math.round(fz / texel) * texel);
+    const ox = THREE.MathUtils.clamp(focus.x * 0.35, -2.5, 2.5), oz = THREE.MathUtils.clamp(3 + (focus.z - 3) * 0.3, 0.5, 5.5);
+    // 走出原岛后，阴影范围平滑地跟随角色
+    const away = THREE.MathUtils.smoothstep(Math.max(-focus.z - 6, Math.abs(focus.x) - 8), 0, 8);
+    const fx = THREE.MathUtils.lerp(ox, focus.x, away), fz = THREE.MathUtils.lerp(oz, focus.z, away);
+    const fy = THREE.MathUtils.lerp(0, Math.max(0, focus.y), away);
+    sun.target.position.set(Math.round(fx / texel) * texel, Math.round(fy * 4) / 4, Math.round(fz / texel) * texel);
     sun.position.copy(sun.target.position).addScaledVector(U.uSun.value, 45);
   }
 

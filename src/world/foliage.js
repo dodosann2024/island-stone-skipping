@@ -9,7 +9,7 @@ let seed = 2027;
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 
 // 把地表贴图颜色烘焙成俯视颜色图
-function bakeColors(base, R = 13, cell = 0.1) {
+export function bakeColors(base, R = 13, cell = 0.1) {
   const N = Math.round(2 * R / cell);
   const col = new Uint8Array(N * N * 3), hgt = new Float32Array(N * N).fill(-99);
   base.updateMatrixWorld(true);
@@ -118,8 +118,10 @@ function windMaterial(wind, opts, amp) {
 
 export function createFoliage(island) {
   seed = 2027;
-  const { terrain, group } = island;
-  const colorAt = bakeColors(island.base);
+  const { group } = island;
+  const terrain = island.coreTerrain || island.terrain;
+  const before = new Set(group.children);
+  const colorAt = island.colorAt || bakeColors(island.base);
   const c = [0, 0, 0];
   const C = island.props.wooden_cabin, L = island.props.lighthouse;
   const cc = Math.cos(C.yaw), cs = Math.sin(C.yaw);
@@ -151,7 +153,7 @@ export function createFoliage(island) {
   }
 
   // 围绕物体根部生长的草丛
-  const shore = island.beach.shore;
+  const shore = island.beach.coreShore;
   const free = (x, z) => {
     if (onPath(x, z) || island.onPier(x, z) || Math.abs(x) < 1.25 && z > island.pierRect.z0 - 0.1) return false;
     const dx = x - C.x, dz = z - C.z, lx = dx * cc - dz * cs, lz = dx * cs + dz * cc;
@@ -350,5 +352,22 @@ export function createFoliage(island) {
     m4.compose(p.set(x, y + 0.008, z), q, s.set(k, 0.8, 1));
   });
   wood.castShadow = true;
+  if (island.coreTerrain) {
+    // 被新地形覆盖的原有草花贴到新地面上
+    const mm = new THREE.Matrix4(), pp = new THREE.Vector3();
+    for (const ch of group.children) {
+      if (before.has(ch)) continue;
+      ch.traverse((o) => {
+        if (!o.isInstancedMesh) return;
+        let dirty = false;
+        for (let i = 0; i < o.count; i++) {
+          o.getMatrixAt(i, mm); pp.setFromMatrixPosition(mm);
+          const d = island.terrain.at(pp.x, pp.z) - terrain.at(pp.x, pp.z);
+          if (d > 0.01) { mm.elements[13] += d; o.setMatrixAt(i, mm); dirty = true; }
+        }
+        if (dirty) { o.instanceMatrix.needsUpdate = true; o.computeBoundingSphere(); }
+      });
+    }
+  }
   return { grass, flowers: fh, clover, moss, pebble, shell, wood, counts: { grass: tufts.length + roots.length, clover: clovers.length, moss: mosses.length, flowers: flowers.length, pebbles: pebbles.length, shells: shells.length, woods: woods.length, ...flora.counts }, colorAt, flora };
 }
