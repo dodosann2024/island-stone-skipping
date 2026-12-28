@@ -161,7 +161,7 @@ function flower(kind) {
 }
 
 function plantMaterial(wind, amp, hgt, key) {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide });
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide , envMapIntensity: 0.2 });
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uWind = wind;
     Object.assign(sh.uniforms, paintU);
@@ -429,10 +429,10 @@ export function createFlora(island, { tufts, free }) {
     const a = rnd() * 6.28, r = 0.25 + rnd() * 0.2, x = d[0] + Math.cos(a) * r, z = d[2] + Math.sin(a) * r;
     if (free(x, z) && clearOf(x, z)) flats.push([x, terrain.at(x, z), z]);
   }
-  const starMesh = inst(starfish(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide }), [], ([x, y, z], i, im) => {
+  const starMesh = inst(starfish(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide , envMapIntensity: 0.2 }), [], ([x, y, z], i, im) => {
     place(x, y + 0.004, z, 0.035 + rnd() * 0.012); im.setColorAt(i, col.set(i % 2 ? 0xf08a7a : 0xf4a08a));
   });
-  const flatMesh = inst(new THREE.SphereGeometry(1, 10, 6), new THREE.MeshStandardMaterial({ roughness: 0.8 }), flats, ([x, y, z], i, im) => {
+  const flatMesh = inst(new THREE.SphereGeometry(1, 10, 6), new THREE.MeshStandardMaterial({ roughness: 1 , envMapIntensity: 0.2 }), flats, ([x, y, z], i, im) => {
     const k = 0.012 + rnd() * 0.016;
     q.setFromAxisAngle(up, rnd() * 6.28); m4.compose(p.set(x, y + k * 0.12, z), q, s.set(k * 1.25, k * 0.32, k));
     im.setColorAt(i, col.set([0xb0a294, 0xc8baa8, 0xa8a49e, 0xd2c2ac][i % 4]));
@@ -441,7 +441,7 @@ export function createFlora(island, { tufts, free }) {
   const tp = twigG.attributes.position;
   for (let i = 0; i < tp.count; i++) tp.setZ(i, tp.getZ(i) + Math.sin((tp.getX(i) + 0.5) * 3) * 0.04);
   twigG.computeVertexNormals();
-  const twigMesh = inst(twigG, new THREE.MeshStandardMaterial({ color: 0xd8c8b0, roughness: 1 }), twigs, ([x, y, z]) => {
+  const twigMesh = inst(twigG, new THREE.MeshStandardMaterial({ color: 0xd8c8b0, roughness: 1 , envMapIntensity: 0.2 }), twigs, ([x, y, z]) => {
     q.setFromAxisAngle(up, rnd() * 6.28); m4.compose(p.set(x, y + 0.006, z), q, s.set(0.2 + rnd() * 0.2, 1, 1));
   }, true);
 

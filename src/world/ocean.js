@@ -321,8 +321,8 @@ export function createOcean(scene, renderer) {
   const sc = sun.shadow.camera;
   const SH = 16;
   sc.left = -SH; sc.right = SH; sc.top = SH; sc.bottom = -SH; sc.near = 1; sc.far = 90;
-  sun.shadow.bias = -0.0003;
-  sun.shadow.normalBias = 0.018;
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.025;
   sun.shadow.radius = 1.5;
   sun.shadow.intensity = 0.9;
   scene.add(sun, sun.target);

@@ -24,6 +24,33 @@ vec3 paintGrade(vec3 c, vec3 tint, float tintK, float lift, float sat){
 }
 `
 
+// 哑光水粉：去掉塑料高光，暗部偏冷紫、亮部偏暖
+export const MATTE_GLSL = /* glsl */`
+#include <lights_fragment_end>
+reflectedLight.directSpecular *= .04;
+reflectedLight.indirectSpecular *= .04;
+`;
+export const GOUACHE_GLSL = /* glsl */`
+{
+  float gl0 = dot(outgoingLight, vec3(.299, .587, .114));
+  float ga0 = max(dot(diffuseColor.rgb, vec3(.299, .587, .114)), .02);
+  float gk = gl0 / ga0;
+  float gLit = smoothstep(.25, .95, gk);
+  // 柔和的分段明暗
+  float gBand = .45 * smoothstep(.2, .42, gk) + .55 * smoothstep(.55, .85, gk);
+  float gNew = mix(gk, mix(.35, max(gk, .9), gBand), .2 * smoothstep(.1, .3, gk));
+  outgoingLight *= clamp(gNew / max(gk, .05), .8, 1.25);
+  outgoingLight *= mix(vec3(.9, .92, 1.12), vec3(1.05, 1.01, .93), gLit);
+}
+`;
+export function matte(m) {
+  m.roughness = 1; m.metalness = 0; m.envMapIntensity = 0.15;
+  return m;
+}
+export function matteShader(sh) {
+  sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_end>', MATTE_GLSL);
+}
+
 export const PAINT_LIGHT = /* glsl */`
 {
   float pl = dot(outgoingLight, vec3(.299, .587, .114));
@@ -66,19 +93,19 @@ export function paintShader(sh, kind) {
         diffuseColor.rgb = c;
       }
     `)
-    .replace('#include <opaque_fragment>', PAINT_LIGHT + '\n#include <opaque_fragment>');
+    .replace('#include <opaque_fragment>', PAINT_LIGHT + GOUACHE_GLSL + '\n#include <opaque_fragment>');
+  matteShader(sh);
 }
 
 export function paintMaterial(m, kind) {
   if (!m.isMeshStandardMaterial || m.userData.painted) return m;
   m.userData.painted = kind;
   m.roughnessMap = null;
-  m.roughness = 0.95;
-  m.metalness = 0;
+  matte(m);
   if (m.normalScale) m.normalScale.set(0.3, 0.3);
   if (m.aoMap) m.aoMapIntensity = 0.5;
   m.onBeforeCompile = (sh) => paintShader(sh, kind);
-  m.customProgramCacheKey = () => 'paint-v8-' + kind;
+  m.customProgramCacheKey = () => 'paint-v14-' + kind;
   m.needsUpdate = true;
   return m;
 }

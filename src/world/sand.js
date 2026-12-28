@@ -266,7 +266,7 @@ export function createBeach(group, base, terrain, core = null) {
     p.setY(i, y);
   }
   geo.computeVertexNormals();
-  const m = new THREE.MeshStandardMaterial({ color: 0xe0c090, roughness: 1 });
+  const m = new THREE.MeshStandardMaterial({ color: 0xe0c090, roughness: 1 , envMapIntensity: 0.2 });
   enhanceSand(m, true);
   const bed = new THREE.Mesh(geo, m);
   bed.name = 'seabed';

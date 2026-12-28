@@ -1,10 +1,11 @@
 import * as THREE from 'three';
-import { Geo, rockGeo, rockColor, leafMaterial, solidMaterial, instanced } from './natureKit.js';
+import { Geo, cragGeo, rockColor, leafMaterial, solidMaterial, instanced } from './natureKit.js';
 import { pineGeo, oakGeo, birchGeo, bushGeo } from './trees.js';
 import { rng, fbm2, noise2, ss, HILLTOP, MEADOW, GROTTO, CAVE, lakeD, trailInfo, WORLD_BOUNDS, onDock } from './expansionLayout.js';
-import { paintU, PAINT_LIGHT } from './painterly.js';
+import { paintU, PAINT_LIGHT, GOUACHE_GLSL, matte, matteShader } from './painterly.js';
 import { CLOUD_GLSL } from './expansionTerrain.js';
 import { Craft } from './craft.js';
+import { woodify } from './woodMat.js';
 
 const C = (h) => new THREE.Color(h);
 
@@ -32,7 +33,7 @@ function grassTuft() {
 }
 
 function grassMaterial(wind) {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide });
+  const m = matte(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide }));
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uWind = wind;
     Object.assign(sh.uniforms, paintU);
@@ -53,9 +54,10 @@ function grassMaterial(wind) {
       vWave = wave * aSway; vGW = ip.xz;`);
     sh.fragmentShader = 'uniform vec3 uPaintFill; uniform float uWind; varying float vWave; varying vec2 vGW;\n' + CLOUD_GLSL + sh.fragmentShader
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
-      .replace('#include <opaque_fragment>', 'outgoingLight *= mix(vec3(.95, .98, .95), vec3(1.14, 1.12, .98), vWave);\noutgoingLight = mix(outgoingLight, diffuseColor.rgb * 1.05, .18);\noutgoingLight *= mix(vec3(1.04, 1.03, .97), vec3(.8, .86, .9), cloudShadow(vGW, uWind));\n' + PAINT_LIGHT + '\n#include <opaque_fragment>');
+      .replace('#include <opaque_fragment>', 'outgoingLight *= mix(vec3(.95, .98, .95), vec3(1.14, 1.12, .98), vWave);\noutgoingLight = mix(outgoingLight, diffuseColor.rgb * 1.05, .18);\noutgoingLight *= mix(vec3(1.04, 1.03, .97), vec3(.8, .86, .9), cloudShadow(vGW, uWind));\n' + PAINT_LIGHT + GOUACHE_GLSL + '\n#include <opaque_fragment>');
+    matteShader(sh);
   };
-  m.customProgramCacheKey = () => 'meadow-grass-v13';
+  m.customProgramCacheKey = () => 'meadow-grass-v14';
   return m;
 }
 
@@ -150,7 +152,7 @@ export function createMeadow(ctx) {
   bc.box(1.2, 0.07, 0.36, 0x9a6e4a, 0, 0.3, 0);
   for (const sx of [-0.45, 0.45]) bc.box(0.1, 0.5, 0.3, 0x7a5638, sx, 0.05, 0);
   const bench = new THREE.Group();
-  bench.add(bc.build('wood'));
+  bench.add(woodify(bc.build('wood')));
   bench.position.set(benchX, by, benchZ); bench.rotation.y = benchYaw;
   out.add(bench);
   colliders.push({ type: 'box', x: benchX, z: benchZ, yaw: benchYaw, hx: 0.62, hz: 0.2, ox: 0, oz: 0, tag: 'oakBench' });
@@ -169,8 +171,8 @@ export function createMeadow(ctx) {
     rocks.push({ x, y: y - s * 0.15, z, s, ry: R() * 6.28 });
     colliders.push({ type: 'circle', x, z, r: s * 0.95, tag: 'meadowRock' });
   }
-  const rg = new Geo(); rg.add(rockGeo(5, 3, 0.16), new THREE.Matrix4(), rockColor(0xc8c2b4, 0.25));
-  const rockMat = solidMaterial('meadowRock', { strata: 0.5 });
+  const rg = new Geo(); rg.add(cragGeo(5), new THREE.Matrix4(), rockColor(0xb4aea2, 0.25));
+  const rockMat = solidMaterial('meadowRock', { strata: 0.5, rock: 0.3 });
   out.add(instanced(rg.build(), rockMat, rocks, (r, i, m) => { q.setFromAxisAngle(Y, r.ry); m.compose(p.set(r.x, r.y, r.z), q, sc.set(r.s * 1.2, r.s * 0.7, r.s)); }, { cast: true }));
 
   // 灌木

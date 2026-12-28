@@ -94,7 +94,7 @@ function tuftGeometry() {
 }
 
 function windMaterial(wind, opts, amp) {
-  const m = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0, side: THREE.DoubleSide, ...opts });
+  const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, envMapIntensity: 0.2, side: THREE.DoubleSide, ...opts });
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uWind = wind;
     Object.assign(sh.uniforms, paintU);
@@ -284,7 +284,7 @@ export function createFoliage(island) {
 
   const mosses = roots.filter((r, i) => i % 5 === 0 && r[1] > 0.7 && r[2] < 4.5 && (colorAt(r[0], r[2], c), isGrass(c[0], c[1], c[2])));
   const mossG = new THREE.SphereGeometry(1, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2);
-  const moss = new THREE.InstancedMesh(mossG, new THREE.MeshStandardMaterial({ roughness: 1 }), Math.max(1, mosses.length));
+  const moss = new THREE.InstancedMesh(mossG, new THREE.MeshStandardMaterial({ roughness: 1 , envMapIntensity: 0.2 }), Math.max(1, mosses.length));
   moss.count = mosses.length;
   mosses.forEach(([x, y, z], i) => {
     const k = 0.05 + rnd() * 0.08;
@@ -329,7 +329,7 @@ export function createFoliage(island) {
     return im;
   };
   const e = new THREE.Euler();
-  const pebble = scatter(new THREE.IcosahedronGeometry(1, 1), pebbles, new THREE.MeshStandardMaterial({ roughness: 0.9 }), ([x, y, z], i, im) => {
+  const pebble = scatter(new THREE.IcosahedronGeometry(1, 1), pebbles, new THREE.MeshStandardMaterial({ roughness: 1 , envMapIntensity: 0.2 }), ([x, y, z], i, im) => {
     const k = 0.007 + Math.pow(rnd(), 3) * 0.02;
     q.setFromEuler(e.set(0, rnd() * 6.28, 0));
     m4.compose(p.set(x, y + k * 0.15, z), q, s.set(k * 1.3, k * 0.55, k));
@@ -340,13 +340,13 @@ export function createFoliage(island) {
   for (let i = 0; i < sp.count; i++) { const a = Math.atan2(sp.getZ(i), sp.getX(i)); const r = 1 + 0.08 * Math.sin(a * 12); sp.setXYZ(i, sp.getX(i) * r, sp.getY(i) * 0.35, sp.getZ(i) * r); }
   sg.computeVertexNormals();
   // 贝壳改由 beachLife 的雕塑模型呈现
-  const shell = scatter(sg, [], new THREE.MeshStandardMaterial({ roughness: 0.7, side: THREE.DoubleSide }), ([x, y, z], i, im) => {
+  const shell = scatter(sg, [], new THREE.MeshStandardMaterial({ roughness: 1, side: THREE.DoubleSide , envMapIntensity: 0.2 }), ([x, y, z], i, im) => {
     const k = 0.015 + rnd() * 0.016;
     q.setFromEuler(e.set((rnd() - 0.5) * 0.3, rnd() * 6.28, 0));
     m4.compose(p.set(x, y + 0.002, z), q, s.set(k, k, k));
     im.setColorAt(i, colr.set([0xf6e6d4, 0xf2c4a8, 0xe8d2b0, 0xfaf4ea][i % 4]));
   });
-  const wood = scatter(new THREE.CylinderGeometry(0.014, 0.022, 1, 8).rotateZ(Math.PI / 2), woods, new THREE.MeshStandardMaterial({ color: 0xb89c7c, roughness: 1 }), ([x, y, z]) => {
+  const wood = scatter(new THREE.CylinderGeometry(0.014, 0.022, 1, 8).rotateZ(Math.PI / 2), woods, new THREE.MeshStandardMaterial({ color: 0xb89c7c, roughness: 1 , envMapIntensity: 0.2 }), ([x, y, z]) => {
     const k = 0.18 + rnd() * 0.16;
     q.setFromEuler(e.set(0, rnd() * 6.28, 0));
     m4.compose(p.set(x, y + 0.008, z), q, s.set(k, 0.8, 1));

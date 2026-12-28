@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { paintU, PAINT_GLSL, PAINT_LIGHT } from './painterly.js';
+import { paintU, PAINT_GLSL, PAINT_LIGHT, GOUACHE_GLSL, matte, matteShader } from './painterly.js';
+import { canyonTextures, barkTexture, brushTexture } from './gouache.js';
 import { noise2, fbm2, clamp, ss, rng } from './expansionLayout.js';
 
 // 顶点色几何拼装
@@ -101,26 +102,38 @@ export function rockGeo(seed = 1, detail = 2, rough = 0.22) {
   return g;
 }
 
-// 平滑雕刻的峡谷岩柱：圆角块体 + 柔和的竖向沟槽与层理
-export function cragGeo(seed = 1, detail = 3) {
-  let g = new THREE.IcosahedronGeometry(1, Math.max(detail, 4));
-  g.deleteAttribute('normal'); g.deleteAttribute('uv');
-  g = mergeVertices(g);
-  const p = g.attributes.position, v = new THREE.Vector3();
-  const sq = (c) => Math.sign(c) * Math.pow(Math.abs(c), 0.42);
-  for (let i = 0; i < p.count; i++) {
-    v.fromBufferAttribute(p, i);
-    let x = sq(v.x) * 0.8, y = sq(v.y) * 0.85, z = sq(v.z) * 0.8;
-    const a = Math.atan2(z, x);
-    // 竖向岩柱沟槽与阶梯状层理
-    const flute = Math.sin(a * 5 + seed * 2.1 + y * 0.5) * 0.07 + Math.sin(a * 9 + seed) * 0.03;
-    const n = (fbm2(x * 1.4 + seed * 4.3 + y * 0.4, z * 1.4 - y * 0.6 + seed, 3) - 0.5) * 0.32;
-    const st = (y + 1) * 2.2 + seed * 0.37 + n * 1.5;
-    const f = st - Math.floor(st);
-    const ledge = (ss(f, 0.0, 0.25) - ss(f, 0.7, 1.0)) * 0.07 - 0.03;
-    const taper = 1 - (y + 1) * 0.06;
-    const k = (1 + flute + n + ledge) * taper;
-    p.setXYZ(i, x * k, y * (1 + n * 0.5), z * k);
+// 凿刻的峡谷岩块：棱角分明的阶梯岩板，边缘带细微倒角
+export function cragGeo(seed = 1) {
+  const R = rng(seed * 977);
+  const N = 6 + Math.floor(R() * 3);
+  const ang = [], rad = [];
+  for (let i = 0; i < N; i++) { ang.push(i / N * Math.PI * 2 + (R() - 0.5) * 0.35); rad.push(0.78 + R() * 0.22); }
+  // 每层一个轮廓：[y, 缩放]
+  const levels = [[-1, 0.95], [-0.55, 1.0], [-0.5, 0.93], [0.05, 0.95], [0.1, 0.86], [0.62, 0.86], [0.7, 0.78], [0.9, 0.74], [1.0, 0.62]];
+  const rings = levels.map(([y, s], j) => ang.map((a, i) => {
+    const k = rad[i] * s * (0.94 + R() * 0.1);
+    const tilt = Math.cos(a + seed) * 0.06 * (j / levels.length);
+    return new THREE.Vector3(Math.cos(a) * k, y + tilt + (R() - 0.5) * 0.03, Math.sin(a) * k);
+  }));
+  const pos = [];
+  const tri = (a, b, c) => pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+  for (let j = 0; j < rings.length - 1; j++) for (let i = 0; i < N; i++) {
+    const a = rings[j][i], b = rings[j][(i + 1) % N], c = rings[j + 1][(i + 1) % N], d = rings[j + 1][i];
+    tri(a, c, b); tri(a, d, c);
+  }
+  const top = new THREE.Vector3(0, 1.04, 0), bot = new THREE.Vector3(0, -1, 0), L = rings[rings.length - 1];
+  for (let i = 0; i < N; i++) { tri(L[i], top, L[(i + 1) % N]); tri(rings[0][i], rings[0][(i + 1) % N], bot); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  // 确保法线朝外
+  const P = g.attributes.position, Nn = g.attributes.normal;
+  for (let i = 0; i < P.count; i += 3) {
+    const cx = (P.getX(i) + P.getX(i + 1) + P.getX(i + 2)) / 3, cy = (P.getY(i) + P.getY(i + 1) + P.getY(i + 2)) / 3, cz = (P.getZ(i) + P.getZ(i + 1) + P.getZ(i + 2)) / 3;
+    if (Nn.getX(i) * cx + Nn.getY(i) * cy + Nn.getZ(i) * cz < 0) {
+      const x = P.getX(i + 1), y = P.getY(i + 1), z = P.getZ(i + 1);
+      P.setXYZ(i + 1, P.getX(i + 2), P.getY(i + 2), P.getZ(i + 2)); P.setXYZ(i + 2, x, y, z);
+    }
   }
   g.computeVertexNormals();
   return g;
@@ -171,14 +184,14 @@ export function leafTexture() {
     const blobs = [[S / 2, S / 2, 80]];
     for (let i = 0; i < 9; i++) { const a = i / 9 * 6.28 + R() * 0.4, d = 80 + R() * 50; blobs.push([S / 2 + Math.cos(a) * d, S / 2 + Math.sin(a) * d, 40 + R() * 30]); }
     for (let layer = 0; layer < 3; layer++) {
-      const cnt = [230, 180, 110][layer];
+      const cnt = [340, 260, 160][layer];
       for (let i = 0; i < cnt; i++) {
         const [bx, by, br] = blobs[Math.floor(R() * blobs.length)];
         const a = R() * 6.28, d = Math.pow(R(), 0.7) * br * (layer === 2 ? 0.8 : 1.15);
         const x = bx + Math.cos(a) * d, y = by + Math.sin(a) * d;
         if (Math.hypot(x - S / 2, y - S / 2) > S * 0.38) continue;
         const out = Math.atan2(y - S / 2, x - S / 2);
-        leafShape(x, y, 20 + R() * 12, 7.5 + R() * 4.5, out + (R() - 0.5) * 1.8, grey(0.74 + layer * 0.11 + R() * 0.06, layer * 4));
+        leafShape(x, y, 18 + R() * 10, 7 + R() * 4, out + (R() - 0.5) * 1.8, grey(0.74 + layer * 0.11 + R() * 0.06, layer * 4));
       }
     }
   });
@@ -243,7 +256,7 @@ export function puff(G, R, cx, cy, cz, rx, ry, rz, pal, { leaves = 40, leafLen =
     for (let i = 0; i < P.count; i++) {
       const x = cx + P.getX(i) * rx * coreK, y = cy + P.getY(i) * ry * coreK, z = cz + P.getZ(i) * rz * coreK;
       nrmAt(x, y, z, n);
-      col(n.y * 1.3 - 0.9, 0.3, c0);
+      col(n.y * 1.3 - 0.5, 0.3, c0);
       G.v(x, y, z, n.x, n.y, n.z, c0, sway * 0.4);
     }
     for (let i = 0; i < puffBase.index.count; i++) G.i.push(base + puffBase.index.getX(i));
@@ -263,6 +276,7 @@ export function puff(G, R, cx, cy, cz, rx, ry, rz, pal, { leaves = 40, leafLen =
     const rot = R() * 6.28; a.applyAxisAngle(f, rot); b.applyAxisAngle(f, rot);
     nrmAt(o.x, o.y, o.z, n);
     col(n.y * 1.4 - 0.25 - (1 - rr) * 0.4, R(), c0);
+    const hv = R() - 0.5; c0.r *= 1 + hv * 0.18; c0.b *= 1 - hv * 0.2;
     const s = size * (0.75 + R() * 0.5);
     G.card(o, a, b, s, s, c0, n, sway, tile, nrmAt);
   }
@@ -271,13 +285,13 @@ export function puff(G, R, cx, cy, cz, rx, ry, rz, pal, { leaves = 40, leafLen =
 export const palette = (a, b, c) => [new THREE.Color(a), new THREE.Color(b), new THREE.Color(c)];
 
 // 植被材质：双面、柔和明暗、随风摆动
-export function leafMaterial(wind, { amp = 0.06, key = 'leaf', height = 0, side = THREE.DoubleSide, tintMask = false, cards = false, glow = 0, rough = 0.92 } = {}) {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: rough, metalness: 0, side });
+export function leafMaterial(wind, { amp = 0.06, key = 'leaf', height = 0, side = THREE.DoubleSide, tintMask = false, cards = false, glow = 0 } = {}) {
+  const m = matte(new THREE.MeshStandardMaterial({ vertexColors: true, side }));
   if (cards) { m.map = leafTexture(); m.alphaTest = 0.42; }
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uWind = wind;
-    Object.assign(sh.uniforms, paintU);
-    sh.vertexShader = 'uniform float uWind; attribute float aSway;\n' + sh.vertexShader.replace('#include <begin_vertex>', `
+    Object.assign(sh.uniforms, paintU, { uBrush: { value: brushTexture() } });
+    sh.vertexShader = 'uniform float uWind; attribute float aSway; varying vec3 vLW;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n#ifdef USE_INSTANCING\nvLW = (modelMatrix * instanceMatrix * vec4(transformed, 1.)).xyz;\n#else\nvLW = (modelMatrix * vec4(transformed, 1.)).xyz;\n#endif').replace('#include <begin_vertex>', `
       #include <begin_vertex>
       #ifdef USE_INSTANCING
         mat3 fim = mat3(instanceMatrix);
@@ -298,9 +312,11 @@ export function leafMaterial(wind, { amp = 0.06, key = 'leaf', height = 0, side 
         #ifdef USE_INSTANCING_COLOR
           vColor.xyz *= mix(vec3(1.), instanceColor.xyz, step(.99, color.r) * step(.99, color.g));
         #endif`);
-    sh.fragmentShader = 'uniform vec3 uPaintFill;\n' + sh.fragmentShader
+    sh.fragmentShader = 'uniform vec3 uPaintFill; uniform sampler2D uBrush; varying vec3 vLW;\n' + sh.fragmentShader
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= .88 + .24 * texture2D(uBrush, vLW.xz * 1.3 + vLW.y * .9).r;')
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
-      .replace('#include <opaque_fragment>', PAINT_LIGHT + '\n#include <opaque_fragment>');
+      .replace('#include <opaque_fragment>', PAINT_LIGHT + GOUACHE_GLSL + '\n#include <opaque_fragment>');
+    matteShader(sh);
     if (cards) sh.fragmentShader = sh.fragmentShader
       .replace('#include <map_fragment>', `
         vec4 lc = texture2D(map, vMapUv);
@@ -319,58 +335,25 @@ export function leafMaterial(wind, { amp = 0.06, key = 'leaf', height = 0, side 
           float sh2 = clamp(dot(outgoingLight, vec3(.299, .587, .114)) / al2, 0., 2.);
           float t = clamp(ndl * .55 + .5, 0., 1.) * mix(.7, 1., smoothstep(.2, .8, sh2));
           float lo = smoothstep(.22, .42, t), hi = smoothstep(.52, .72, t);
-          float ramp = .62 + .3 * lo + .32 * hi;
+          float ramp = .58 + .32 * lo + .34 * hi;
           vec3 tone = mix(vec3(.86, 1.0, 1.06), vec3(1.), lo);
           tone = mix(tone, vec3(1.1, 1.05, .84), hi);
           float li = clamp(dot(LC, vec3(.333)) / 2.0, .3, 1.3);
           vec3 lcN = LC / max(max(max(LC.r, LC.g), LC.b), 1e-3);
           vec3 cel = diffuseColor.rgb * ramp * tone * mix(vec3(1.), lcN, .6) * li;
-          outgoingLight = mix(outgoingLight, cel, .7);
+          float hue = texture2D(uBrush, vLW.xz * .12 + vLW.y * .08).r;
+          cel *= mix(vec3(.88, 1.02, 1.1), vec3(1.12, 1.04, .82), smoothstep(.38, .62, hue));
+          float rim = pow(1. - abs(dot(normal, geometryViewDir)), 2.);
+          cel += diffuseColor.rgb * lcN * rim * .12 * li * hi;
+          outgoingLight = mix(outgoingLight, cel, .75);
           ${glow ? 'float back = pow(max(dot(-geometryViewDir, L), 0.), 2.);\n          outgoingLight += diffuseColor.rgb * lcN * (' + glow.toFixed(2) + ' * (.6 + back)) * li;' : ''}
         }
         #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'leaf-v13-' + key + (cards ? '-c' : '');
+  m.customProgramCacheKey = () => 'leaf-v14-' + key + (cards ? '-c' : '');
   return m;
 }
 
-
-// 手绘岩壁贴图：可平铺的笔触岩层
-let _rockTex = null;
-export function rockTexture() {
-  if (_rockTex) return _rockTex;
-  const S = 512, c = document.createElement('canvas'); c.width = c.height = S;
-  const g = c.getContext('2d'), R = rng(808);
-  g.fillStyle = 'rgb(150,150,150)'; g.fillRect(0, 0, S, S);
-  const wrap = (x, y, r, fn) => {
-    for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) {
-      if (x + ox < -r || x + ox > S + r || y + oy < -r || y + oy > S + r) continue;
-      g.save(); g.translate(x + ox, y + oy); fn(); g.restore();
-    }
-  };
-  const stroke = (x, y, w, h, v, a, rot) => wrap(x, y, Math.max(w, h), () => {
-    g.rotate(rot); g.globalAlpha = a; g.fillStyle = 'rgb(' + v + ',' + v + ',' + v + ')';
-    g.beginPath(); g.ellipse(0, 0, w, h, 0, 0, 7); g.fill();
-  });
-  for (let i = 0; i < 80; i++) stroke(R() * S, R() * S, 25 + R() * 45, 40 + R() * 80, Math.round(105 + R() * 100), 0.3, (R() - 0.5) * 0.3);
-  for (let i = 0; i < 500; i++) stroke(R() * S, R() * S, 3 + R() * 8, 18 + R() * 55, Math.round(95 + R() * 130), 0.2, (R() - 0.5) * 0.25);
-  for (let i = 0; i < 90; i++) stroke(R() * S, R() * S, 30 + R() * 60, 2 + R() * 4, R() < 0.5 ? 90 : 215, 0.22, (R() - 0.5) * 0.15);
-  for (let i = 0; i < 900; i++) stroke(R() * S, R() * S, 1 + R() * 3, 1 + R() * 4, Math.round(90 + R() * 140), 0.16, R() * 3);
-  for (let i = 0; i < 12; i++) {
-    const x0 = R() * S, y0 = R() * S; let x = 0, y = 0; const pts = [[0, 0]];
-    for (let k = 0; k < 8; k++) { x += (R() - 0.5) * 14; y += 14 + R() * 14; pts.push([x, y]); }
-    wrap(x0, y0, 260, () => {
-      for (const [o, col, al, lw] of [[0, 70, 0.4, 2.5], [3, 230, 0.25, 2]]) {
-        g.globalAlpha = al; g.strokeStyle = 'rgb(' + col + ',' + col + ',' + col + ')'; g.lineWidth = lw; g.beginPath();
-        pts.forEach(([a, b], k) => k ? g.lineTo(a + o, b) : g.moveTo(a + o, b)); g.stroke();
-      }
-    });
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.anisotropy = 4; tex.colorSpace = THREE.NoColorSpace;
-  _rockTex = tex;
-  return tex;
-}
 
 // 叶影遮罩：阳光透过树叶投下的斑驳光点
 let _dappleTex = null;
@@ -379,6 +362,7 @@ export function dappleTexture() {
   const S = 512, c = document.createElement('canvas'); c.width = c.height = S;
   const g = c.getContext('2d'), R = rng(99);
   g.fillStyle = '#fff'; g.fillRect(0, 0, S, S);
+  g.filter = 'blur(7px)';
   const blob = (x, y, l, w, rot) => {
     for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) {
       const X = x + ox, Y = y + oy; if (X < -l || X > S + l || Y < -l || Y > S + l) continue;
@@ -405,13 +389,13 @@ export function dappleTexture() {
 export const caveU = {
   uCaveC: { value: new THREE.Vector2() }, uCaveR: { value: new THREE.Vector2(1, 0) }, uCaveF: { value: new THREE.Vector2(0, 1) },
   uCaveT: { value: 0 }, uCaveDusk: { value: 0 }, uCaveSun: { value: new THREE.Color(1, 0.9, 0.7) },
-  uRockTex: { value: null }, uDapple: { value: null },
+  uRockTex: { value: null }, uRockBump: { value: null }, uDapple: { value: null }, uBark: { value: null }, uBrush: { value: null },
 };
-export function caveUniforms() { caveU.uRockTex.value = rockTexture(); caveU.uDapple.value = dappleTexture(); return caveU; }
+export function caveUniforms() { const r = canyonTextures(); caveU.uRockTex.value = r.map; caveU.uRockBump.value = r.bump; caveU.uDapple.value = dappleTexture(); caveU.uBark.value = barkTexture(); caveU.uBrush.value = brushTexture(); return caveU; }
 
 // 层状手绘岩壁：笔触岩面、竖向岩缝与苔藓
 export const ROCK_GLSL = /* glsl */`
-uniform sampler2D uRockTex, uDapple;
+uniform sampler2D uRockTex, uRockBump, uDapple, uBark, uBrush;
 uniform vec2 uCaveC, uCaveR, uCaveF; uniform float uCaveT, uCaveDusk; uniform vec3 uCaveSun;
 float rH(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float rN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(rH(i), rH(i + vec2(1, 0)), f.x), mix(rH(i + vec2(0, 1)), rH(i + vec2(1, 1)), f.x), f.y); }
@@ -425,59 +409,60 @@ vec3 rCell(vec2 p){
   return vec3(d1, d2 - d1, id);
 }
 vec2 caveL(vec3 P){ vec2 d = P.xz - uCaveC; return vec2(dot(d, uCaveR), dot(d, uCaveF)); }
-float rockTex(vec3 P, vec3 N){
-  vec3 w = pow(abs(N), vec3(4.)); w /= (w.x + w.y + w.z + 1e-5);
-  float s = .16;
-  return texture2D(uRockTex, P.zy * s).r * w.x + texture2D(uRockTex, P.xz * s).r * w.y + texture2D(uRockTex, P.xy * s).r * w.z;
+vec3 triW(vec3 N){ vec3 w = pow(abs(N), vec3(6.)); return w / (w.x + w.y + w.z + 1e-5); }
+vec3 triS(sampler2D t, vec3 P, vec3 w, float s){
+  return texture2D(t, P.zy * s).rgb * w.x + texture2D(t, P.xz * s).rgb * w.y + texture2D(t, P.xy * s).rgb * w.z;
 }
 vec4 rockShade(vec3 P, vec3 N, vec3 base, float mossK){
-  float t = rockTex(P, N) * .72 + rockTex(P * 2.7 + 3.1, N) * .28;
+  vec3 w = triW(N);
+  vec3 tex = triS(uRockTex, P, w, .2);
+  float h = triS(uRockBump, P, w, .2).r;
+  vec3 tex2 = triS(uRockTex, P + 7.3, w, .07);
+  tex = mix(tex, tex2, .3);
   vec2 q = vec2(P.x + P.z * .6, P.y);
-  float warp = rN(q * .5) * .8;
-  float strata = sin((P.y + warp) * 2.6) * .5 + .5;
   float l = dot(base, vec3(.299, .587, .114));
-  vec3 stone = mix(vec3(l), base, .6);
-  vec3 warm = stone * vec3(1.3, 1.14, .96);
-  vec3 cool = stone * vec3(.55, .52, .66);
-  vec3 c = mix(cool, warm, smoothstep(.42, .7, t));
-  c *= .9 + .16 * strata;
-  float seam = smoothstep(.78, .9, rN(vec2(q.x * 1.8 + warp, q.y * .25)));
-  c = mix(c, cool * .8, seam * .45);
-  c *= mix(.82, 1., smoothstep(-.6, .2, N.y));
+  // 以贴图的颜料色为主，保留顶点色的明暗
+  vec3 c = tex * (l / .27) * vec3(1.02, .97, .9);
+  c = mix(c, c * (base / max(l, .02)) * .9, .15);
+  float crev = 1. - smoothstep(.25, .5, h);
+  c = mix(c, c * vec3(.55, .52, .72), crev * .6);
+  c *= mix(.78, 1.04, smoothstep(-.6, .3, N.y));
   float mn = rN(q * 1.1 + 5.) * .65 + rN(q * 4. + P.z) * .35;
-  float ledgeM = smoothstep(.45, .85, N.y) * smoothstep(.35, .6, mn);
-  float drip = smoothstep(.62, .82, rN(vec2(q.x * 2.4, q.y * .3) + 9.)) * .5;
-  float m = clamp((ledgeM + drip * mossK) * (.35 + mossK), 0., 1.);
-  c = mix(c, vec3(.17, .3, .07) * (.8 + .45 * mn), m * .8);
-  return vec4(c, t);
+  float ledgeM = smoothstep(.5, .8, N.y) * smoothstep(.35, .55, mn);
+  float drip = smoothstep(.66, .8, rN(vec2(q.x * 2.4, q.y * .3) + 9.)) * .4;
+  float m = clamp((ledgeM + drip * mossK) * (.1 + mossK * 1.4), 0., 1.);
+  c = mix(c, vec3(.16, .27, .06) * (.75 + .5 * mn + (h - .5) * .4), m * .8);
+  return vec4(c, h);
 }
 // 洞壁上水面反射来的焦散光
 float caveCaustic(vec3 P){
   vec2 L = caveL(P);
   float inC = (1. - smoothstep(3.2, 4.2, abs(L.x))) * smoothstep(-24.5, -22., L.y) * (1. - smoothstep(-15.5, -13.5, L.y)) * (1. - smoothstep(5.6, 6.6, P.y));
   if (inC <= 0.) return 0.;
-  vec2 q = vec2(L.y + L.x * .7, P.y * 1.3 + L.x * .5) * 2.4;
-  float t = uCaveT * .6;
-  vec2 w = vec2(rN(q * 1.1 + t * .4), rN(q * 1.1 - t * .35 + 7.)) - .5;
-  float a = rCell(q * 1.7 + w * 2.2 + vec2(t * .15, t * .05)).y;
-  float b = rCell(q * 2.4 - w * 2.0 - vec2(t * .1, t * .12) + 4.).y;
-  float ca = (exp(-a * 7.) * .55 + exp(-b * 8.) * .3) * smoothstep(.4, .75, rN(q * .4 + t * .15));
+  vec2 q = vec2(L.y + L.x * .7, P.y * 1.4 + L.x * .5) * 1.6;
+  float t = uCaveT * .5;
+  vec2 w = vec2(rN(q * .9 + t * .3), rN(q * .9 - t * .25 + 7.)) - .5;
+  vec2 r = q + w * 1.8;
+  float a = sin(r.x * 5. + sin(r.y * 3. + t) * 1.5 + t) * sin(r.y * 4. - t * .8 + sin(r.x * 2.5) * 1.2);
+  float b = sin((r.x + r.y) * 3.7 - t * .7 + w.x * 4.) * sin((r.x - r.y) * 4.3 + t * .6);
+  float ca = smoothstep(.35, 1., abs(a)) * .6 + smoothstep(.45, 1., abs(b)) * .35;
+  ca *= smoothstep(.35, .8, rN(q * .5 + t * .1));
   float near = .5 + .5 * smoothstep(-23., -18., L.y);
   return ca * inC * near * (.5 + .5 * rN(q * .6 + t * .2));
 }
 // 洞底的斑驳叶影：1 为阳光
 float caveDapple(vec3 P){
-  vec2 q = P.xz * .42 + vec2(sin(uCaveT * .7), cos(uCaveT * .5)) * .01;
-  return smoothstep(.35, .65, texture2D(uDapple, q).r);
+  vec2 q = P.xz * .3 + vec2(sin(uCaveT * .7), cos(uCaveT * .5)) * .01;
+  return smoothstep(.0, 1., texture2D(uDapple, q).r);
 }
 vec3 caveFloorLight(vec3 P, vec3 albedo, vec3 lit0){
   vec2 L = caveL(P);
   float dk = (1. - smoothstep(2.8, 3.8, abs(L.x))) * smoothstep(-25., -23., L.y) * (1. - smoothstep(-16.5, -14.8, L.y)) * (1. - smoothstep(1.8, 2.3, P.y));
   if (dk <= 0.) return lit0;
   float dl = caveDapple(P);
-  vec3 lit = albedo * uCaveSun * 1.15;
-  vec3 shd = albedo * vec3(.45, .46, .52);
-  return mix(lit0, mix(shd, lit, dl), dk * .9 * (1. - uCaveDusk * .7));
+  vec3 lit = albedo * uCaveSun * vec3(1.12, 1.02, .84);
+  vec3 shd = albedo * vec3(.62, .6, .66);
+  return mix(lit0, mix(shd, lit, dl), dk * .85 * (1. - uCaveDusk * .7));
 }
 `;
 
@@ -494,20 +479,20 @@ export const ROCK_BUMP = `
 
 // 岩石/树皮材质
 export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, bark = 0, birch = 0, cave = 0, dapple = 0 } = {}) {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
-  const useR = !!(rock || bark || birch || cave || dapple);
+  const m = matte(new THREE.MeshStandardMaterial({ vertexColors: true }));
+  const useR = true;
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, paintU);
     if (useR) Object.assign(sh.uniforms, caveUniforms());
-    sh.vertexShader = 'varying vec3 vSW; varying vec3 vSN; varying vec3 vSL;\n' + sh.vertexShader.replace('#include <project_vertex>', `
+    sh.vertexShader = 'varying vec3 vSW; varying vec3 vSN; varying vec3 vSL; varying float vSY;\n' + sh.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
       #ifdef USE_INSTANCING
         mat4 sm = modelMatrix * instanceMatrix;
       #else
         mat4 sm = modelMatrix;
       #endif
-      vSW = (sm * vec4(transformed, 1.)).xyz; vSN = normalize(mat3(sm) * objectNormal); vSL = transformed + vec3(0., sm[3].x * 1.7 + sm[3].z * 2.3, 0.);`);
-    sh.fragmentShader = 'varying vec3 vSW; varying vec3 vSN; varying vec3 vSL;\n' + PAINT_GLSL + (useR ? ROCK_GLSL : '') + sh.fragmentShader
+      vSW = (sm * vec4(transformed, 1.)).xyz; vSN = normalize(mat3(sm) * objectNormal); vSL = transformed + vec3(0., sm[3].x * 1.7 + sm[3].z * 2.3, 0.); vSY = transformed.y;`);
+    sh.fragmentShader = 'varying vec3 vSW; varying vec3 vSN; varying vec3 vSL; varying float vSY;\n' + PAINT_GLSL + (useR ? ROCK_GLSL : '') + sh.fragmentShader
       .replace('#include <color_fragment>', `
         #include <color_fragment>
         float rockH = 0.;
@@ -517,9 +502,15 @@ export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, ba
           c *= mix(vec3(1.), uPaintWarm, .3);
           ${moss ? `float mn = pNoise(vSW * 1.5) ; c = mix(c, vec3(.2, .32, .08), smoothstep(.5, .9, normalize(vSN).y) * smoothstep(.4, .7, mn) * ${moss.toFixed(2)});` : ''}
           ${rock ? `vec4 rs = rockShade(vSW, normalize(vSN), diffuseColor.rgb, ${rock.toFixed(2)}); c = rs.rgb; rockH = rs.a;` : ''}
-          ${bark ? `vec2 bq = vec2(vSL.x * 2. + vSL.z * 1.3, vSL.y);
-            float gr = rN(vec2(bq.x * 6., bq.y * .7)) * .6 + rN(vec2(bq.x * 16., bq.y * 1.8)) * .4;
-            c *= .72 + .5 * smoothstep(.3, .7, gr);` : ''}
+          ${bark ? `vec3 bw = triW(normalize(vSN));
+            float gr = triS(uBark, vSW, bw, .9).r;
+            vec3 ridge = c * vec3(1.35, 1.15, .9), groove = c * vec3(.42, .38, .45);
+            c = mix(groove, ridge, smoothstep(.25, .8, gr));
+            float lich = smoothstep(.7, .78, rN(vSW.xz * 3. + vSW.y * 2.));
+            c = mix(c, vec3(.3, .32, .2), lich * .2);
+            float rootM = (1. - smoothstep(.0, .7, vSY + (rN(vSW.xz * 4.) - .5) * .5)) * smoothstep(.3, .6, gr + .1);
+            c = mix(c, vec3(.13, .22, .05), rootM * .7);
+            rockH = gr;` : ''}
           ${birch ? `vec2 bq = vec2(vSL.x + vSL.z * .7, vSL.y);
             float warp = rN(bq * vec2(3., 2.)) * .5;
             float ry = bq.y * 5.5 + warp;
@@ -533,18 +524,21 @@ export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, ba
             float dx = abs(fc.x - .5) / (len * .5);
             float dash = step(.5, hh) * (1. - smoothstep(.7, 1., dx)) * (1. - smoothstep(th * .5, th * 1.4, abs(fc.y - cy)));
             float blot = smoothstep(.76, .84, rN(bq * vec2(5., 2.2)));
-            c *= .93 + .1 * rN(bq * vec2(8., 30.));
+            c *= .88 + .14 * rN(bq * vec2(8., 30.));
+            c = mix(c, vec3(.13, .22, .05), (1. - smoothstep(.0, .5, vSY + (rN(vSW.xz * 4.) - .5) * .4)) * .6);
             c = mix(c, vec3(.12, .1, .09), max(dash * .85, blot * .5));` : ''}
+          c *= .9 + .2 * texture2D(uBrush, vSW.xz * .8 + vSW.y * .6).r;
           diffuseColor.rgb = c;
         }`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + (rock ? 'roughnessFactor = mix(.98, .8, rockH);' : ''))
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + (rock ? ROCK_BUMP : ''))
-      .replace('#include <opaque_fragment>', PAINT_LIGHT
-        + (cave ? '\noutgoingLight += (diffuseColor.rgb * .8 + .1) * mix(uCaveSun, vec3(.7, 1., .9), .35) * caveCaustic(vSW) * .5 * (1. - uCaveDusk * .6);' : '')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + 'roughnessFactor = 1.;')
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + (rock || bark ? ROCK_BUMP : ''))
+      .replace('#include <opaque_fragment>', PAINT_LIGHT + GOUACHE_GLSL
+        + (cave ? '\noutgoingLight += (diffuseColor.rgb * .8 + .1) * mix(uCaveSun, vec3(.7, 1., .9), .35) * caveCaustic(vSW) * .45 * (1. - uCaveDusk * .6);' : '')
         + (dapple ? '\noutgoingLight = caveFloorLight(vSW, diffuseColor.rgb, outgoingLight);' : '')
         + '\n#include <opaque_fragment>');
+    matteShader(sh);
   };
-  m.customProgramCacheKey = () => 'solid-v13-' + key;
+  m.customProgramCacheKey = () => 'solid-v14-' + key;
   return m;
 }
 

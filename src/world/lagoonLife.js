@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { Geo, M4 } from './natureKit.js';
+import { matte, matteShader, paintU, PAINT_LIGHT, GOUACHE_GLSL } from './painterly.js';
+import { brushTexture } from './gouache.js';
 import { GROTTO as G, DOCK, rng } from './expansionLayout.js';
 
 const C = (h) => new THREE.Color(h);
@@ -43,9 +45,11 @@ export function createLagoonLife({ frame, wind, hAt }) {
         #include <begin_vertex>
         float k = smoothstep(.15, -.35, position.z);
         transformed.x += sin(uT * 7. + uP + position.z * 14.) * .035 * k;`);
-      sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(.15, .55, .4), .12);');
+      sh.uniforms.uBrush = { value: brushTexture() };
+      sh.vertexShader = 'varying vec3 vK; varying vec3 vKN;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvK = position; vKN = normal;');
+      sh.fragmentShader = 'uniform sampler2D uBrush; varying vec3 vK; varying vec3 vKN;\n' + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= (.7 + .35 * clamp(vKN.y, 0., 1.)) * (.85 + .3 * texture2D(uBrush, vK.xz * 6.).r);\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(.08, .45, .35), .2);');
     };
-    mat.customProgramCacheKey = () => 'koi-v13';
+    mat.customProgramCacheKey = () => 'koi-v14';
     const m = new THREE.Mesh(koiGeo(i + 3, ...kinds[i]), mat);
     m.scale.setScalar(1.5 + (i % 3) * 0.2);
     m.renderOrder = 2; frame.add(m);
@@ -55,8 +59,17 @@ export function createLagoonLife({ frame, wind, hAt }) {
   // 翠鸟：停在栈道外侧的木桩上
   const [, Bd] = DOCK.rects;
   const bird = new THREE.Group();
-  const bm = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, side: THREE.DoubleSide });
-  const teal = C(0x1aa8c8), blue = C(0x1470b0), orange = C(0xf08a3a), white = C(0xfff4e0), dark = C(0x2a2420);
+  const bm = matte(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  bm.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, paintU, { uBrush: { value: brushTexture() } });
+    sh.vertexShader = 'varying vec3 vB;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvB = position;');
+    sh.fragmentShader = 'uniform vec3 uPaintFill; uniform sampler2D uBrush; varying vec3 vB;\n' + sh.fragmentShader
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= .8 + .4 * texture2D(uBrush, vec2(vB.x + vB.z, vB.y) * 18.).r;')
+      .replace('#include <opaque_fragment>', PAINT_LIGHT + GOUACHE_GLSL + '\n#include <opaque_fragment>');
+    matteShader(sh);
+  };
+  bm.customProgramCacheKey = () => 'bird-v14';
+  const teal = C(0x2a9ab0), blue = C(0x2a6a98), orange = C(0xe08a48), white = C(0xfff4e0), dark = C(0x2a2420);
   const sph = new THREE.SphereGeometry(1, 14, 10);
   const bodyG = new Geo();
   bodyG.add(sph, M4(0, 0.07, 0, 0.045, 0.06, 0.055, 0, -0.3), (v, n, c) => c.copy(n.z > 0.1 && n.y < 0.5 ? orange : teal));

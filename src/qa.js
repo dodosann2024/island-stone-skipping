@@ -69,6 +69,12 @@ export function installQA(game) {
     game.render();
   };
   const shots = {
+    v14_cave() { shots.v13_cave(); },
+    v14_skip() { shots.v13_skip(); },
+    v14_oak() { shots.v13_oak(); },
+    v14_meadow() { shots.v13_meadow(); },
+    v14_overview() { shots.v13_overview(); },
+    v14_beach() { shots.v13_beach(); },
     v13_cave() {
       clear(); game.time = 6.2;
       gl(-6.5, -10.3, G.yaw + 0.6);
