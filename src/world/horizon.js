@@ -1,4 +1,3 @@
-import { createMountains } from './mountains.js';
 import * as THREE from 'three';
 import { TIME_PRESETS } from './ocean.js';
 
@@ -117,26 +116,30 @@ export function createHorizon(parent) {
     const w = 90 + rnd() * 50;
     add(az, 270 + rnd() * 20, 38 + rnd() * 18, w, w * 0.42, (i + 2) % 4, rnd() < 0.5);
   }
-  clouds.sort((a, b) => b.r - a.r);
-  const pos = [], uv = [], idx = [], ctr = [];
-  clouds.forEach((c, i) => {
-    const cx = Math.sin(c.az) * c.r, cz = Math.cos(c.az) * c.r;
-    const tx = Math.cos(c.az), tz = -Math.sin(c.az);
-    const corners = [[-0.5, 0], [0.5, 0], [-0.5, 1], [0.5, 1]];
-    for (const [u, v] of corners) {
-      pos.push(cx + tx * u * c.w, c.y + v * c.h, cz + tz * u * c.w);
-      const uu = c.flip ? 0.5 - u : u + 0.5;
-      // DataTexture 第 0 行在底部
-      uv.push(uu, (c.v + (1 - v)) / 4);
-      ctr.push(cx, c.y + c.h * 0.5, cz);
-    }
-    const b = i * 4; idx.push(b, b + 1, b + 2, b + 2, b + 1, b + 3);
-  });
-  const cg = new THREE.BufferGeometry();
-  cg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  cg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  cg.setAttribute('aC', new THREE.Float32BufferAttribute(ctr, 3));
-  cg.setIndex(idx);
+  const cloudGeo = (list) => {
+    list.sort((a, b) => b.r - a.r);
+    const pos = [], uv = [], idx = [], ctr = [];
+    list.forEach((c, i) => {
+      const cx = Math.sin(c.az) * c.r, cz = Math.cos(c.az) * c.r;
+      const tx = Math.cos(c.az), tz = -Math.sin(c.az);
+      const corners = [[-0.5, 0], [0.5, 0], [-0.5, 1], [0.5, 1]];
+      for (const [u, v] of corners) {
+        pos.push(cx + tx * u * c.w, c.y + v * c.h, cz + tz * u * c.w);
+        const uu = c.flip ? 0.5 - u : u + 0.5;
+        // DataTexture 第 0 行在底部
+        uv.push(uu, (c.v + (1 - v)) / 4);
+        ctr.push(cx, c.y + c.h * 0.5, cz);
+      }
+      const b = i * 4; idx.push(b, b + 1, b + 2, b + 2, b + 1, b + 3);
+    });
+    const cg = new THREE.BufferGeometry();
+    cg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    cg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    cg.setAttribute('aC', new THREE.Float32BufferAttribute(ctr, 3));
+    cg.setIndex(idx);
+    return cg;
+  };
+  const cg = cloudGeo(clouds);
   const cloudMat = new THREE.ShaderMaterial({
     uniforms: U, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false,
     vertexShader: `attribute vec3 aC; varying vec2 vUv; varying vec3 vW; varying vec3 vC;
@@ -164,6 +167,20 @@ export function createHorizon(parent) {
   cloudMesh.renderOrder = -8; cloudMesh.frustumCulled = false;
   const drift = new THREE.Group(); drift.add(cloudMesh); group.add(drift);
 
+  // 北侧草甸背后的高耸夏日积云，沿用同一套云的画法与光照
+  const north = [];
+  const nAdd = (az, r, y, w, h, v, flip) => north.push({ az, r, y, w, h, v, flip });
+  const oakAz = Math.atan2(-2.5, -9.5) + Math.PI * 2;
+  const towers = [[-1.25, 170], [-0.5, 230], [0.12, 170], [0.62, 230], [1.2, 180]];
+  towers.forEach(([o, w], i) => nAdd(oakAz + o, 255 + (i % 2) * 12, -2, w, w * 0.52, i % 4, i % 2 === 1));
+  for (let i = 0; i < 4; i++) {
+    const w = 110 + rnd() * 30;
+    nAdd(oakAz - 1.0 + i * 0.65, 235, -3, w, w * 0.4, (i + 2) % 4, i % 2 === 0);
+  }
+  const northMesh = new THREE.Mesh(cloudGeo(north), cloudMat);
+  northMesh.renderOrder = -7; northMesh.frustumCulled = false;
+  const northDrift = new THREE.Group(); northDrift.add(northMesh); group.add(northDrift);
+
   // 远方雾中的小岛剪影
   const landMat = new THREE.ShaderMaterial({
     uniforms: U, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false,
@@ -186,8 +203,6 @@ export function createHorizon(parent) {
     m.renderOrder = 1; m.frustumCulled = false;
     group.add(m); lands.push(m);
   }
-
-  const mountains = createMountains(group, U);
 
   // 远海上的小白帆船
   const boat = new THREE.Group();
@@ -228,10 +243,12 @@ export function createHorizon(parent) {
   function update(t, camera) {
     if (camera) drift.position.set(camera.position.x * 0.9, 0, camera.position.z * 0.9);
     drift.rotation.y = t * 0.0015;
+    if (camera) northDrift.position.set(camera.position.x * 0.9, Math.sin(t * 0.05) * 0.6, camera.position.z * 0.9);
+    northDrift.rotation.y = Math.sin(t * 0.012) * 0.08;
     const az = boatAz + Math.sin(t * 0.01) * 0.05;
     boat.position.set(Math.sin(az) * boatR, 0.05 + Math.sin(t * 0.9) * 0.08, Math.cos(az) * boatR);
     boat.rotation.set(0, az + 0.5, Math.sin(t * 0.7) * 0.03);
   }
   setTime('morning');
-  return { group, boat, lands, cloudMesh, mountains, setTime, update };
+  return { group, boat, lands, cloudMesh, northMesh, setTime, update };
 }
