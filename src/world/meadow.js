@@ -1,20 +1,21 @@
 import * as THREE from 'three';
 import { Geo, rockGeo, rockColor, leafMaterial, solidMaterial, instanced } from './natureKit.js';
 import { pineGeo, oakGeo, birchGeo, bushGeo } from './trees.js';
-import { rng, fbm2, noise2, ss, HILLTOP, MEADOW, GROTTO, lagoonR, trailInfo, WORLD_BOUNDS, onDock } from './expansionLayout.js';
+import { rng, fbm2, noise2, ss, HILLTOP, MEADOW, GROTTO, CAVE, lakeD, trailInfo, WORLD_BOUNDS, onDock } from './expansionLayout.js';
 import { paintU, PAINT_LIGHT } from './painterly.js';
+import { CLOUD_GLSL } from './expansionTerrain.js';
 import { Craft } from './craft.js';
 
 const C = (h) => new THREE.Color(h);
 
 function grassTuft() {
   const R = rng(7), G = new Geo();
-  const root = C(0x2f5a26), mid = C(0x6f9a38), tip = C(0xc6d466);
+  const root = C(0x234f2e), mid = C(0x5f9a34), tip = C(0xbcd45a);
   const c = new THREE.Color();
-  for (let b = 0; b < 7; b++) {
+  for (let b = 0; b < 8; b++) {
     const a = R() * 6.28, r = R() * 0.12;
     const ox = Math.cos(a) * r, oz = Math.sin(a) * r;
-    const h = 0.32 + R() * 0.26, w = 0.018 + R() * 0.012, lean = 0.08 + R() * 0.12;
+    const h = 0.34 + R() * 0.28, w = 0.014 + R() * 0.01, lean = 0.1 + R() * 0.14;
     const dir = R() * 6.28, dx = Math.cos(dir), dz = Math.sin(dir);
     const base = G.p.length / 3, seg = 3;
     for (let s = 0; s <= seg; s++) {
@@ -35,7 +36,7 @@ function grassMaterial(wind) {
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uWind = wind;
     Object.assign(sh.uniforms, paintU);
-    sh.vertexShader = 'uniform float uWind; attribute float aSway; varying float vWave;\n' + sh.vertexShader.replace('#include <begin_vertex>', `
+    sh.vertexShader = 'uniform float uWind; attribute float aSway; varying float vWave; varying vec2 vGW;\n' + sh.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       vec3 ip = (modelMatrix * instanceMatrix * vec4(0., 0., 0., 1.)).xyz;
       vec2 wd = normalize(vec2(.8, .6));
@@ -49,12 +50,12 @@ function grassMaterial(wind) {
       wv.x += sin(uWind * 4. + ip.x * 3. + position.z * 9.) * .015 * k;
       mat3 fim = mat3(instanceMatrix);
       transformed += (transpose(fim) * wv) / max(dot(fim[0], fim[0]), 1e-4);
-      vWave = wave * aSway;`);
-    sh.fragmentShader = 'uniform vec3 uPaintFill; varying float vWave;\n' + sh.fragmentShader
+      vWave = wave * aSway; vGW = ip.xz;`);
+    sh.fragmentShader = 'uniform vec3 uPaintFill; uniform float uWind; varying float vWave; varying vec2 vGW;\n' + CLOUD_GLSL + sh.fragmentShader
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
-      .replace('#include <opaque_fragment>', 'outgoingLight *= .92 + .16 * vWave;\n' + PAINT_LIGHT + '\n#include <opaque_fragment>');
+      .replace('#include <opaque_fragment>', 'outgoingLight *= .92 + .16 * vWave;\noutgoingLight *= mix(vec3(1.06, 1.04, .96), vec3(.72, .8, .86), cloudShadow(vGW, uWind));\n' + PAINT_LIGHT + '\n#include <opaque_fragment>');
   };
-  m.customProgramCacheKey = () => 'meadow-grass-v11';
+  m.customProgramCacheKey = () => 'meadow-grass-v12';
   return m;
 }
 
@@ -94,7 +95,7 @@ function flowerGeo(kind) {
 export function meadowWeight(x, z) {
   const e = Math.hypot((x - MEADOW.x) / (MEADOW.rx + 2), (z - MEADOW.z) / (MEADOW.rz + 2));
   const [u, v] = GROTTO.l(x, z);
-  return (1 - ss(e, 0.85, 1.15)) * ss(lagoonR(u, v), 2.1, 2.6);
+  return (1 - ss(e, 0.85, 1.15)) * ss(lakeD(u, v), 8, 12);
 }
 
 export function createMeadow(ctx) {
@@ -125,13 +126,14 @@ export function createMeadow(ctx) {
   ];
   for (const [k, x, z, s] of fixed) addTree(k, x, z, s);
   const kinds = { pine: pineGeo(), oak: oakGeo(), birch: birchGeo() };
-  const trunkMat = solidMaterial('bark', { strata: 0.6 });
-  const leafMat = leafMaterial(wind, { amp: 0.07, key: 'tree' });
+  const trunkMat = solidMaterial('bark', { strata: 0.6, bark: 1 });
+  const birchMat = solidMaterial('birchBark', { strata: 0.3, birch: 1 });
+  const leafMat = leafMaterial(wind, { amp: 0.07, key: 'tree', cards: true });
   const q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0), col = new THREE.Color();
   for (const k of Object.keys(trees)) {
     const G = kinds[k];
     const set = (t, i, m, im) => { q.setFromAxisAngle(Y, t.ry); m.compose(p.set(t.x, t.y, t.z), q, sc.setScalar(t.s)); };
-    out.add(instanced(G.trunk, trunkMat, trees[k], set, { cast: true }));
+    out.add(instanced(G.trunk, k === 'birch' ? birchMat : trunkMat, trees[k], set, { cast: true }));
     out.add(instanced(G.leaves, leafMat, trees[k], (t, i, m, im) => { set(t, i, m, im); im.setColorAt(i, col.setRGB(0.94 + R() * 0.12, 0.95 + R() * 0.1, 0.92 + R() * 0.1)); }, { cast: true }));
     for (const t of trees[k]) {
       colliders.push({ type: 'circle', x: t.x, z: t.z, r: G.r * t.s + 0.05, tag: 'tree' });
@@ -179,30 +181,32 @@ export function createMeadow(ctx) {
     if (rocks.some((r) => Math.hypot(r.x - x, r.z - z) < r.s + 0.6)) continue;
     bushes.push({ x, y: ground(x, z) - 0.08, z, s: 0.7 + R() * 0.7, ry: R() * 6.28 });
   }
-  out.add(instanced(bushGeo(), leafMaterial(wind, { amp: 0.04, key: 'bush' }), bushes, (b, i, m) => { q.setFromAxisAngle(Y, b.ry); m.compose(p.set(b.x, b.y, b.z), q, sc.setScalar(b.s)); }, { cast: true }));
+  out.add(instanced(bushGeo(), leafMaterial(wind, { amp: 0.04, key: 'bush', cards: true }), bushes, (b, i, m) => { q.setFromAxisAngle(Y, b.ry); m.compose(p.set(b.x, b.y, b.z), q, sc.setScalar(b.s)); }, { cast: true }));
 
   // 茂密的风吹长草，分块以便视锥剔除
   const chunks = new Map();
-  const step = 0.17;
+  const step = 0.145;
   for (let z = WORLD_BOUNDS.z0; z < -4; z += step) for (let x = WORLD_BOUNDS.x0; x < WORLD_BOUNDS.x1; x += step) {
     const px = x + R() * step, pz = z + R() * step;
     const y = ground(px, pz);
     if (y < 1.0 || !terrain.isNew(px, pz)) continue;
     const [u, v] = GROTTO.l(px, pz);
-    const lr = lagoonR(u, v);
-    if (lr < 2.0 && !(lr > 1.08 && lr < 1.3 && y < GROTTO.shore + 0.3 && R() < 0.25)) continue;
-    if (lr < 2.0 && (onDock(px, pz, 0.3) || (Math.abs(u) < 3 && v < -4))) continue;
+    const ld = lakeD(u, v);
+    const inL = ld < 8;
+    if (inL && !(ld > 0.6 && y < GROTTO.shore + 0.3 && R() < 0.3)) continue;
+    if (inL && (onDock(px, pz, 0.3) || (Math.abs(u) < 3.2 && v < CAVE.v1 + 3.5))) continue;
     if (terrain.normalY(px, pz, 0.2) < 0.8) continue;
     trailInfo(px, pz, ti);
-    const edge = ti.d - ti.w + (noise2(px * 2, pz * 2) - 0.5) * 0.4;
-    if (edge < -0.3) continue;
-    const w = lr < 2.0 ? 0.6 : Math.max(meadowWeight(px, pz), 0.4 * ss(-pz, 5, 10));
+    const edge = ti.d - ti.w + (fbm2(px * 0.9, pz * 0.9, 2) - 0.5) * 1.1 + (noise2(px * 3, pz * 3) - 0.5) * 0.3;
+    if (edge < -0.55) continue;
+    if (edge < -0.1 && R() < 0.55) continue;
+    const w = inL ? 0.6 : Math.max(meadowWeight(px, pz), 0.3 * ss(-pz, 5, 10) * (1 - ss(px, 8, 16)));
     if (R() > w) continue;
     const bd = Math.hypot(px - benchX, pz - benchZ);
     if (bd < 0.35) continue;
     const key = Math.floor(px / 8) + ',' + Math.floor(pz / 8);
     if (!chunks.has(key)) chunks.set(key, []);
-    chunks.get(key).push([px, y - 0.03, pz, (0.55 + 0.45 * w) * (0.5 + 0.5 * ss(edge, -0.3, 0.7)) * (0.35 + 0.65 * ss(bd, 0.6, 1.6))]);
+    chunks.get(key).push([px, y - 0.03, pz, (0.55 + 0.45 * w) * (0.3 + 0.7 * ss(edge, -0.55, 0.8)) * (0.35 + 0.65 * ss(bd, 0.6, 1.6))]);
   }
   const tg = grassTuft(), gm = grassMaterial(wind);
   let grassCount = 0;
@@ -219,7 +223,7 @@ export function createMeadow(ctx) {
 
   // 雏菊与野花
   const daisies = [], wild = [];
-  for (let c = 0; c < 110; c++) {
+  for (let c = 0; c < 150; c++) {
     const cx = MEADOW.x + (R() * 2 - 1) * MEADOW.rx, cz = MEADOW.z + (R() * 2 - 1) * MEADOW.rz;
     const isD = c % 3 !== 2;
     const hue = [0xffd84a, 0xf6a0c0, 0xffb27a][c % 9 % 3];

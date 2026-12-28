@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { idlePose } from './character/gait.js';
-import { GROTTO as G, CAVE } from './world/expansionLayout.js';
+import { GROTTO as G, CAVE, FALLS, DOCK, lakePt, lakeD } from './world/expansionLayout.js';
 
 // 验收钩子：全部走与真实游玩相同的姿态与锚点函数
 export function installQA(game) {
@@ -8,7 +8,7 @@ export function installQA(game) {
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
   function clear(space = 'island') {
-    skip.cancel(); skip.fx.clear();
+    skip.cancel(); skip.fx.clear(); skip.setSpecial(null);
     game.prints.clear(); game.dust.clear(); boy.speed = 0; boy.gaitAmt = 0; boy.jog = 0;
     furniture.reset();
     orbit.fixed = null;
@@ -64,20 +64,65 @@ export function installQA(game) {
   const gl = (u, v, yaw) => { const [x, z] = G.w(u, v); at(x, z, yaw); };
   const shotEnd = (pos, look, fov = 50) => {
     game.camera.fov = fov; game.camera.updateProjectionMatrix();
-    cam(pos, look); settle(); hud.setPrompt(null); hud.toastEl.classList.add('hidden');
+    cam(pos, look); settle(); hud.setPrompt(null); hud.setThrow(false); hud.toastEl.classList.add('hidden');
     ocean.update(game.time, game.camera, look);
     game.render();
   };
   const shots = {
+    v12_cave() { shots.v11_cave(); },
+    v12_skip() {
+      clear(); game.time = 3;
+      gl(-4.0, -6.2, G.yaw);
+      skip.setSpecial({ tint: 0xfff6e0, trail: 0xffd27a });
+      skip.begin();
+      // 朝瀑布方向
+      const [tx, tz] = G.w(FALLS.u - 3.5, FALLS.v - 2);
+      const want = Math.atan2(tx - boy.position.x, tz - boy.position.z);
+      skip.aimYaw = THREE.MathUtils.clamp(Math.atan2(Math.sin(want - skip.baseYaw), Math.cos(want - skip.baseYaw)), -0.8, 0.8);
+      boy.yaw = skip.baseYaw + skip.aimYaw;
+      skip.power = 0.8; skip.angle = 0.2;
+      skip.release();
+      skip.launch();
+      const hits = skip.events.filter((e) => e.type === 'skip');
+      const k = Math.min(1, hits.length - 2);
+      const until = hits[k].t + (hits[k + 1].t - hits[k].t) * 0.6;
+      while (skip.t < until) game.step(1 / 120);
+      const d = skip.flyDir, r = V(-d.z, 0, d.x);
+      const pos = boy.position.clone().addScaledVector(d, -2.0).addScaledVector(r, 2.0).add(V(0, 1.7, 0));
+      const look = skip.stone.position.clone().lerp(boy.position, 0.45).add(V(0, 0.5, 0));
+      game.camera.fov = 58; game.camera.updateProjectionMatrix();
+      cam(pos, look);
+      hud.setPrompt(null); hud.setThrow(false); hud.toastEl.classList.add('hidden');
+      ocean.update(game.time, game.camera, boy.position);
+      game.render();
+    },
+    v12_meadow() {
+      clear(); game.time = 5;
+      at(-4.6, -18.0, Math.PI * 0.8);
+      const y = island.getTerrainHeight(-1.0, -14.0);
+      shotEnd(V(-1.0, y + 1.4, -14.0), V(-8, island.getTerrainHeight(-8, -22) + 0.9, -22), 58);
+    },
+    v12_trees() {
+      clear(); game.time = 5;
+      at(-5.0, -18.4, Math.PI * 0.85);
+      const y = island.getTerrainHeight(-2.6, -14.6);
+      shotEnd(V(-2.6, y + 2.6, -14.6), V(-7.5, 9.2, -26), 64);
+    },
+    v12_overview() {
+      clear(); game.time = 5;
+      at(0, 8, 0);
+      shotEnd(V(34, 40, 40), V(12, 2, -20), 60);
+    },
+    v12_beach() { shots.v11_beach(); },
     v11_cave() {
       clear(); game.time = 6.2;
-      gl(-3.05, 0.4, G.yaw + 0.8);
-      shotEnd(G.v3(0.0, CAVE.floor + 1.45, CAVE.v0 + 1.8), G.v3(0.3, 3.1, 4), 66);
+      gl(-4.2, -6.5, G.yaw + 0.6);
+      shotEnd(G.v3(0.0, CAVE.floor + 1.6, CAVE.v0 + 2.6), G.v3(0.8, 4.4, 6), 68);
     },
     v11_dock() {
       clear(); game.time = 2.1;
-      gl(-3.05, 0.2, G.yaw + 0.6);
-      shotEnd(G.v3(-0.4, 3.1, -5.8), G.v3(-2.4, 2.4, 1.6), 66);
+      gl(-4.2, -6.8, G.yaw + 0.6);
+      shotEnd(G.v3(-1.0, 3.3, -14.5), G.v3(-3.0, 2.6, -5), 66);
     },
     v11_meadow() {
       clear(); game.time = 5;
@@ -609,6 +654,7 @@ export function installQA(game) {
 
   window.__ISLAND_QA__ = {
     ready: true,
+    layout: { G, CAVE, FALLS, DOCK, lakePt, lakeD },
     shots: Object.keys(shots),
     shot(name) { game.paused = true; shots[name](); return name; },
     resume() { clear(); game.paused = false; },

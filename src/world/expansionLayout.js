@@ -15,16 +15,20 @@ export function noise2(x, y) {
 }
 export function fbm2(x, y, o = 3) { let s = 0, a = 0.5, t = 0; for (let i = 0; i < o; i++) { s += a * noise2(x, y); t += a; x = x * 2.03 + 17.1; y = y * 2.03 + 9.7; a *= 0.5; } return s / t; }
 
-export const WORLD_BOUNDS = { x0: -22, x1: 38, z0: -36, z1: 17 };
+export const WORLD_BOUNDS = { x0: -22, x1: 56, z0: -58, z1: 17 };
 
 export const HILLTOP = { x: -8.5, z: -23.5 };
 export const MEADOW = { x: -3.5, z: -20.5, rx: 10.5, rz: 8.5 };
 
+export const CAVE = { v0: -23.0, v1: -17.6, half: 2.6, height: 4.0, floor: 1.42 };
+
 // 泻湖局部坐标：u 向右，v 朝向洞内深处
 export const GROTTO = (() => {
-  const cx = 23.5, cz = -18.0;
-  const fl = Math.hypot(0.94, -0.34), fx = 0.94 / fl, fz = -0.34 / fl;
+  const fl = Math.hypot(0.72, -0.69), fx = 0.72 / fl, fz = -0.69 / fl;
   const rx = -fz, rz = fx;
+  // 洞口外的位置保持不变
+  const mv = CAVE.v0 - 1.2;
+  const cx = 10.0 - fx * mv, cz = -13.1 - fz * mv;
   const yaw = Math.atan2(fx, fz);
   return {
     cx, cz, fx, fz, rx, rz, yaw,
@@ -34,24 +38,36 @@ export const GROTTO = (() => {
     l: (x, z) => { const dx = x - cx, dz = z - cz; return [dx * rx + dz * rz, dx * fx + dz * fz]; },
   };
 })();
-
-export const CAVE = { v0: -13.2, v1: -8.6, half: 2.35, height: 3.7, floor: 1.42 };
+export const lagoonWaterY = GROTTO.water;
 
 // 泻湖水面轮廓（局部）
+export const LAKE = { ru: 11.5, rv0: 14.6, rv1: 14.4 };
+const lakeK = (a) => 1 + 0.05 * Math.sin(a * 3 + 1.2) + 0.03 * Math.sin(a * 5 + 0.4);
 export function lagoonR(u, v) {
-  const a = Math.atan2(v, u);
-  const k = 1 + 0.06 * Math.sin(a * 3 + 1.2) + 0.035 * Math.sin(a * 5 + 0.4);
-  const dv = v - 0.4;
-  return Math.hypot(u / (6.2 * k), dv / ((dv < 0 ? 6.4 : 5.4) * k));
+  const k = lakeK(Math.atan2(v, u));
+  return Math.hypot(u / (LAKE.ru * k), v / ((v < 0 ? LAKE.rv0 : LAKE.rv1) * k));
 }
-export const FALLS = { u: 3.4, v: 5.6 };
+// 离湖岸的近似距离（米，湖内为负）
+export function lakeD(u, v) {
+  const r = lagoonR(u, v), l = Math.hypot(u, v);
+  if (l < 1e-4) return -LAKE.ru;
+  return l - l / r;
+}
+// 湖岸上角度 a 处、向外偏移 d 的点
+export function lakePt(a, d = 0) {
+  const k = lakeK(a), cu = Math.cos(a), cv = Math.sin(a);
+  const rv = cv < 0 ? LAKE.rv0 : LAKE.rv1;
+  const t = 1 / Math.hypot(cu / (LAKE.ru * k), cv / (rv * k));
+  return [cu * (t + d), cv * (t + d)];
+}
+export const FALLS = { u: 5.6, v: 12.2 };
 
 // L 形木栈道（局部矩形）
 export const DOCK = {
   y: 1.5,
   rects: [
-    { u0: -7.6, u1: -2.2, v0: -3.1, v1: -1.6 },
-    { u0: -3.7, u1: -2.2, v0: -1.6, v1: 1.6 },
+    { u0: -10.4, u1: -3.4, v0: -11.2, v1: -9.5 },
+    { u0: -5.1, u1: -3.4, v0: -9.5, v1: -5.4 },
   ],
 };
 export function onDock(x, z, pad = 0) {

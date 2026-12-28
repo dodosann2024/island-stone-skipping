@@ -192,7 +192,7 @@ async function boot() {
   const touch = game.touch = new TouchControls({
     onWake: () => audio.init(),
     onAction: () => { const c = game.context(); if (c?.key === 'E') c.fn(); },
-    onThrowStart: () => { if (game.canThrow()) skip.begin(); else if (game.space === 'island' && !skip.busy && !furniture.active) hud.toast('走到海边或栈桥尽头再打水漂吧'); },
+    onThrowStart: () => { if (game.canThrow()) skip.begin(); else if (game.space === 'island' && !skip.busy && !furniture.active) hud.toast('走到海边、栈桥尽头或湖边再打水漂吧'); },
     onThrowEnd: () => skip.release(),
     onThrowAim: (dx, dy) => skip.nudgeAim(-dx * 0.006, -dy * 0.004),
     onJump: () => game.jump(),
@@ -263,7 +263,7 @@ async function boot() {
     explore.update(dt, game.time);
     if (game.space === 'island') {
       const zn = island.expansion.zoneAt(boy.position.x, boy.position.z);
-      if (zn && !game.zones.has(zn)) { game.zones.add(zn); hud.toast(zn === 'grotto' ? '发现了「秘境瀑布泻湖」' : '发现了「风吹丘陵草甸」'); }
+      if (zn && !game.zones.has(zn)) { game.zones.add(zn); hud.toast(zn === 'grotto' ? '发现了「秘境瀑布泻湖」· 湖边也能打水漂' : '发现了「风吹丘陵草甸」'); }
     }
     atmo.update(game.time, camera);
     foliage.flora.update(game.time);
@@ -288,7 +288,7 @@ async function boot() {
         // 镜头跟随石子滑向海面，看清水花与涟漪，结束后再回到男孩身边
         const sp = skip.state === 'fly' ? skip.stone.position : skip.endPos;
         const w = skip.state === 'fly' ? THREE.MathUtils.smoothstep(skip.t, 0.25, 1.1) : 1 - THREE.MathUtils.smoothstep(skip.t, 0.7, 1.8);
-        const chase = sp.clone().addScaledVector(d, -1.0).setY(0.2);
+        const chase = sp.clone().addScaledVector(d, -1.0).setY(skip.waterY + 0.2);
         focus.lerp(chase, w * 0.92);
         orbit.yaw += dy * Math.min(1, dt * 2);
         orbit.pitch += ((w > 0.3 ? 0.3 : 0.38) - orbit.pitch) * Math.min(1, dt * 2);

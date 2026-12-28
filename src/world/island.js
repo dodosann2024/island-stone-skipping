@@ -3,7 +3,7 @@ import { SCALE } from '../config/scale.js';
 import { loadModel, styleObject } from './assets.js';
 import { Heightfield, SurfaceStack, CombinedField } from './heightfield.js';
 import { createExpansionTerrain, buildExpansionMesh } from './expansionTerrain.js';
-import { WORLD_BOUNDS, GROTTO, lagoonR, onDock, DOCK } from './expansionLayout.js';
+import { WORLD_BOUNDS, GROTTO, lakeD, onDock, DOCK } from './expansionLayout.js';
 import { bakeColors } from './foliage.js';
 import { createExpansion } from './expansion.js';
 import { K, PORCH, CABIN_DOOR_X } from './cabinLayout.js';
@@ -400,7 +400,7 @@ export async function createIsland(scene) {
   function inLagoon(x, z, h) {
     if (h > GROTTO.water + 0.05) return false;
     const [u, v] = GROTTO.l(x, z);
-    return lagoonR(u, v) < 1.3 && h < GROTTO.water - 0.06;
+    return lakeD(u, v) < 2 && h < GROTTO.water - 0.06;
   }
   // 沙滩可行走范围止于冲滩浪最高处之上，栈桥桥面除外
   const SHORE_MIN = SCALE.sea + 0.14, SHORE_INLAND = 1.15;

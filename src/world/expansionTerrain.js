@@ -1,7 +1,19 @@
 import * as THREE from 'three';
-import { clamp, lerp, ss, noise2, fbm2, HILLTOP, MEADOW, GROTTO, CAVE, lagoonR, FALLS, DOCK, trailInfo, WORLD_BOUNDS } from './expansionLayout.js';
+import { clamp, lerp, ss, noise2, fbm2, HILLTOP, MEADOW, GROTTO, CAVE, lagoonR, FALLS, DOCK, trailInfo, WORLD_BOUNDS, lakeD, LAKE } from './expansionLayout.js';
 import { shoreU, SHORE_GLSL } from './shore.js';
 import { paintU, PAINT_GLSL, PAINT_LIGHT } from './painterly.js';
+import { ROCK_GLSL } from './natureKit.js';
+
+// 缓缓飘过丘陵的云影
+export const CLOUD_GLSL = /* glsl */`
+float cH(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float cN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(cH(i), cH(i + vec2(1, 0)), f.x), mix(cH(i + vec2(0, 1)), cH(i + vec2(1, 1)), f.x), f.y); }
+float cloudShadow(vec2 p, float t){
+  vec2 q = p * .09 + vec2(t * .035, t * .02);
+  float n = cN(q) * .65 + cN(q * 2.3 + 4.) * .35;
+  return smoothstep(.45, .62, n) * .9;
+}
+`;
 
 const ell = (x, z, cx, cz, rx, rz) => Math.hypot((x - cx) / rx, (z - cz) / rz);
 
@@ -10,13 +22,14 @@ export function landMask(x, z) {
   const n = (fbm2(x * 0.09 + 3, z * 0.09 - 2, 3) - 0.5) * 0.22;
   const [u, v] = GROTTO.l(x, z);
   const a = ell(x, z, MEADOW.x, MEADOW.z, MEADOW.rx + 3.2, MEADOW.rz + 3.2);
-  const b = ell(u, v, 0, -0.5, 13.4, 14.0);
+  const b = ell(u, v, 0, -0.5, 21.5, 25.5);
   const c = ell(x, z, 1.0, -12.0, 11.5, 6.5);
   const d = ell(x, z, 11.0, -8.0, 3.8, 6.0);
   const e = ell(x, z, -8.0, -11.5, 5.0, 5.5);
   // 平滑并集
   const sm = (p, q, k) => { const h = clamp(0.5 + 0.5 * (q - p) / k, 0, 1); return lerp(q, p, h) - k * h * (1 - h); };
-  const m = sm(sm(sm(sm(a, b, 0.25), c, 0.25), d, 0.25), e, 0.25);
+  const f = ell(u, v, FALLS.u, FALLS.v + 6, 9, 9);
+  const m = sm(sm(sm(sm(sm(a, b, 0.25), c, 0.25), d, 0.25), e, 0.25), f, 0.25);
   return m + n;
 }
 
@@ -34,50 +47,45 @@ function meadowH(x, z) {
 }
 
 // 泻湖盆地与环绕的崖壁
+export const FALL_TIERS = [[0.0, 4.2], [2.6, 7.8], [5.2, 11.6]];
 export function grottoH(u, v, x, z) {
   const G = GROTTO;
   const r = lagoonR(u, v);
+  const d = lakeD(u, v);
   const a = Math.atan2(v, u);
-  // 水底
-  const bed = lerp(0.2, G.water - 0.02, ss(r, 0.45, 1.0));
-  // 岸边平台：洞口一侧与左侧更宽
-  const near = ss(-v, -1, 5);
-  const left = ss(-u, 0, 5);
-  const ledge = 1.18 + 0.22 * near + 0.16 * left;
-  let shoreH = lerp(G.water + 0.02, G.shore, ss(r, 1.0, 1.14));
-  // 洞口通道地面
-  const inCave = 1 - ss(Math.abs(u), CAVE.half, CAVE.half + 0.8);
-  const caveBand = ss(v, CAVE.v0 - 3, CAVE.v0 - 1.5) * (1 - ss(v, CAVE.v1 + 1.5, CAVE.v1 + 3));
+  const bed = lerp(0.12, G.water - 0.02, ss(d, -5.5, 0));
+  const near = ss(-v, 2, 12);
+  const left = ss(-u, 0, 9);
+  // 岸边平台宽度（米）
+  const ledge = 1.1 + 2.6 * near + 1.6 * left * ss(-v, -6, 4);
+  let shoreH = lerp(G.water + 0.02, G.shore, ss(d, 0, 0.9));
+  const inCave = 1 - ss(Math.abs(u), CAVE.half, CAVE.half + 0.9);
+  const caveBand = ss(v, CAVE.v0 - 3, CAVE.v0 - 1.5) * (1 - ss(v, CAVE.v1 + 1.2, CAVE.v1 + 2.4));
   shoreH = lerp(shoreH, CAVE.floor, inCave * caveBand);
-  // 崖壁
-  const wob = (fbm2(x * 0.25, z * 0.25, 3) - 0.5);
-  const cr = r + wob * 0.14 + Math.sin(a * 7) * 0.03;
-  const far = ss(v, -4, 5);
-  const cliffTop = 5.0 + 4.8 * far + 1.8 * Math.sin(a * 2.3 + 0.7) + 0.8 * Math.sin(a * 5.1) + wob * 2.4;
-  // 两级崖台
-  const rise1 = ss(cr, ledge, ledge + 0.12), rise2 = ss(cr, ledge + 0.2, ledge + 0.34);
-  const rise = rise1 * 0.45 + rise2 * 0.55;
+  const wob = (fbm2(x * 0.22, z * 0.22, 3) - 0.5);
+  const cd = d + wob * 1.6 + Math.sin(a * 9) * 0.35;
+  const far = ss(v, -10, 10);
+  // 远处左侧留出一道较低的豁口，露出天空
+  const gap = Math.exp(-((u + 3.5) ** 2) / 18) * ss(v, 8, 13);
+  const cliffTop = 5.6 + 7.0 * far + 2.0 * Math.sin(a * 2.3 + 0.7) + 1.0 * Math.sin(a * 5.1) + wob * 3.0 - gap * 5.5;
+  const rise1 = ss(cd, ledge, ledge + 0.9), rise2 = ss(cd, ledge + 2.0, ledge + 3.0), rise3 = ss(cd, ledge + 3.8, ledge + 4.8);
+  const rise = rise1 * 0.38 + rise2 * 0.36 + rise3 * 0.26;
   let cliff = lerp(shoreH, cliffTop, rise);
-  // 瀑布处的阶梯崖
   const fu = u - FALLS.u;
-  const fallM = (1 - ss(Math.abs(fu), 1.6, 3.2)) * ss(v, 3, 4.5);
+  const fallM = (1 - ss(Math.abs(fu), 2.6, 5.0)) * ss(v, 8, 10.5) * (1 - ss(v, FALLS.v + 9, FALLS.v + 12));
   if (fallM > 0) {
     const t = v - FALLS.v;
     let s = G.water - 0.3;
-    s = lerp(s, 3.2, ss(t, 0.0, 0.3));
-    s = lerp(s, 5.6, ss(t, 1.3, 1.6));
-    s = lerp(s, 8.6, ss(t, 2.6, 2.9));
-    s = lerp(s, 10.2, ss(t, 4.0, 4.8));
+    for (const [tv, ty] of FALL_TIERS) s = lerp(s, ty, ss(t, tv, tv + 0.35));
+    s = lerp(s, 13.6, ss(t, 7.4, 8.6));
     cliff = lerp(cliff, s, fallM);
   }
-  let h = r < 1 ? bed : cliff;
-  if (fallM > 0 && r < 1) h = lerp(h, Math.max(h, cliff), fallM * ss(v, FALLS.v - 0.2, FALLS.v + 0.2));
-  // 挖出山洞通道
-  const cut = inCave * (1 - ss(v, -5.5, -4.5));
-  h = lerp(h, r < 1 ? h : CAVE.floor, cut);
-  // 崖外坡
-  const outer = ss(r, ledge + 0.5, ledge + 1.25);
-  return { h, r, outer, ledge, rise };
+  let h = d < 0 ? bed : cliff;
+  if (fallM > 0 && d < 0) h = lerp(h, Math.max(h, cliff), fallM * ss(v, FALLS.v - 0.2, FALLS.v + 0.2));
+  const cut = inCave * (1 - ss(v, CAVE.v1 + 1.0, CAVE.v1 + 2.0));
+  h = lerp(h, d < 0 ? h : CAVE.floor, cut);
+  const outer = ss(d, ledge + 5.5, ledge + 11);
+  return { h, r, d, outer, ledge, rise };
 }
 
 export function createExpansionTerrain(orig) {
@@ -127,7 +135,7 @@ export function createExpansionTerrain(orig) {
     const [u, v] = GROTTO.l(x, z);
     let h = meadowH(x, z);
     // 东侧向海岸缓降
-    const eastLow = ss(x, 2, 9.5) * ss(z, -21, -11);
+    const eastLow = ss(x, 2, 9.5) * ss(z, -24, -12);
     h = lerp(h, 1.3 + (fbm2(x * 0.2, z * 0.2, 2) - 0.5) * 0.4, eastLow);
     // 西侧缓坡
     h = lerp(h, 2.4, ss(-x, 6, 12) * ss(z, -15, -9) * 0.8);
@@ -156,7 +164,7 @@ export function createExpansionTerrain(orig) {
     // 小路
     trailInfo(x, z, ti);
     const tk = 1 - ss(ti.d, ti.w, ti.w + 2.6);
-    if (tk > 0 && !(gk > 0.5 && g.r < 1.02)) h = lerp(h, ti.y, tk);
+    if (tk > 0 && !(gk > 0.5 && g.d < 0.2)) h = lerp(h, ti.y, tk);
 
     // 栈道根部
     const d0 = DOCK.rects[0];
@@ -199,7 +207,7 @@ export function buildExpansionMesh(E, orig, colorAt) {
   const { data, nx, nz, x0, z0, cell } = E;
   const pos = new Float32Array(nx * nz * 3), col = new Float32Array(nx * nz * 3), att = new Float32Array(nx * nz * 4);
   const c = new THREE.Color(), tmp = new THREE.Color(), oc = [0, 0, 0], ti = {};
-  const grassA = new THREE.Color(0x5f8234), grassB = new THREE.Color(0x7f9a40), rock = new THREE.Color(0x8e7c68), sand = new THREE.Color(0xd8b88a), dirt = new THREE.Color(0xa89068), bedC = new THREE.Color(0xc8b890);
+  const grassA = new THREE.Color(0x5f8234), grassB = new THREE.Color(0x7f9a40), rock = new THREE.Color(0x8e7c68), sand = new THREE.Color(0xd8b88a), dirt = new THREE.Color(0x9c8a62), bedC = new THREE.Color(0xc8b890);
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
     const k = j * nx + i, x = x0 + i * cell, z = z0 + j * cell, y = data[k];
     pos[k * 3] = x; pos[k * 3 + 1] = y; pos[k * 3 + 2] = z;
@@ -208,21 +216,22 @@ export function buildExpansionMesh(E, orig, colorAt) {
     const n = fbm2(x * 0.15, z * 0.15, 3);
     c.copy(grassA).lerp(grassB, ss(n, 0.35, 0.7));
     const [u, v] = GROTTO.l(x, z);
-    const r = lagoonR(u, v);
-    const inG = 1 - ss(r, 1.9, 2.4);
-    const inner = 1 - ss(r, 1.55, 1.85);
-    let rockK = ss(slope + (n - 0.5) * 0.3, lerp(0.85, 0.55, inner), lerp(1.4, 0.95, inner));
-    rockK = Math.max(rockK, inner * ss(r, 1.05, 1.25) * (0.35 + 0.4 * ss(noise2(x * 0.8, z * 0.8), 0.4, 0.7)));
+    const ld = lakeD(u, v);
+    const inG = 1 - ss(ld, 6, 10);
+    const inner = 1 - ss(ld, 5.5, 8);
+    let rockK = ss(slope + (n - 0.5) * 0.3, lerp(0.85, 0.5, inner), lerp(1.4, 0.9, inner));
+    rockK = Math.max(rockK, inner * ss(ld, 1.2, 3.0) * (0.3 + 0.4 * ss(noise2(x * 0.8, z * 0.8), 0.4, 0.7)));
     const sandK = (1 - ss(y, 0.35, 0.9)) * (1 - inG);
     trailInfo(x, z, ti);
-    const dirtK = (1 - ss(ti.d + (noise2(x * 1.3, z * 1.3) - 0.5) * 0.5, ti.w * 0.3, ti.w * 0.85)) * 0.7;
+    const wobble = (fbm2(x * 0.9, z * 0.9, 2) - 0.5) * 1.1;
+    const dirtK = (1 - ss(ti.d + wobble, ti.w * 0.05, ti.w * 0.95)) * 0.62;
     c.lerp(dirt, dirtK);
     c.lerp(rock, rockK);
     c.lerp(sand, sandK);
-    if (inG > 0 && r < 1.12) c.lerp(bedC, (1 - ss(r, 1.0, 1.12)) * 0.8);
+    if (inG > 0 && ld < 1.0) c.lerp(bedC, (1 - ss(ld, 0.0, 1.0)) * 0.8);
     const caveK = (1 - ss(Math.abs(u), CAVE.half, CAVE.half + 1)) * ss(v, CAVE.v0 - 2, CAVE.v0) * (1 - ss(v, CAVE.v1 + 0.5, CAVE.v1 + 2));
     let dirtOut = dirtK;
-    if (caveK > 0) { c.lerp(tmp.copy(rock).lerp(sand, 0.5), caveK * 0.9); rockK *= 1 - caveK; dirtOut = Math.max(dirtK, caveK); }
+    if (caveK > 0) { c.lerp(tmp.copy(rock).lerp(sand, 0.45), caveK * 0.9); rockK *= 1 - caveK; dirtOut = Math.max(dirtK, caveK); }
     // 接缝处贴近原岛颜色
     const [, ad] = E.apron(x, z);
     if (ad < 3.5 && colorAt) {
@@ -267,37 +276,58 @@ export function terrainMaterial() {
     sh.vertexShader = 'attribute vec4 aT; varying vec4 vT; varying vec3 vTW; varying vec3 vTN;\n' + sh.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
       vT = aT; vTW = (modelMatrix * vec4(transformed, 1.)).xyz; vTN = normalize(mat3(modelMatrix) * objectNormal);`);
-    sh.fragmentShader = 'uniform float uLagY; uniform vec2 uLagC; uniform vec2 uLagR; uniform vec2 uLagF; varying vec4 vT; varying vec3 vTW; varying vec3 vTN;\n' + SHORE_GLSL + PAINT_GLSL + sh.fragmentShader
+    sh.fragmentShader = 'uniform float uLagY; uniform vec2 uLagC; uniform vec2 uLagR; uniform vec2 uLagF; varying vec4 vT; varying vec3 vTW; varying vec3 vTN;\n' + SHORE_GLSL + PAINT_GLSL + ROCK_GLSL + CLOUD_GLSL + sh.fragmentShader
       .replace('#include <color_fragment>', `
         #include <color_fragment>
         vec2 sp = vTW.xz;
         vec3 N0 = normalize(vTN);
         float sDist = length(cameraPosition - vTW);
         float sNear = 1. - smoothstep(5., 26., sDist);
+        vec2 lp = vec2(dot(sp - uLagC, uLagR), dot(sp - uLagC, uLagF));
+        float lr = length(vec2(lp.x / ${LAKE.ru.toFixed(2)}, lp.y / ${LAKE.rv1.toFixed(2)}));
         float dapple = sNoise(sp * 1.1 + 2.) * .6 + sNoise(sp * 3.7) * .4;
         vec3 c = diffuseColor.rgb;
-        float grassM = (1. - vT.x) * (1. - vT.y) * (1. - vT.z);
-        vec3 gC = paintGrade(c, vec3(.24, .38, .09), .22, .045, 1.05) * (.84 + .32 * dapple);
+        vec3 gC = paintGrade(c, vec3(.22, .38, .09), .22, .045, 1.05) * (.84 + .32 * dapple);
         float blades = sNoise(vec2(sp.x * 70., sp.y * 30.)) * .5 + sNoise(vec2(sp.x * 30., sp.y * 70.) + 4.) * .5;
         gC *= 1. + (blades - .5) * .22 * sNear;
         gC = mix(gC, gC * vec3(1.12, 1.08, .78), smoothstep(.55, .8, dapple) * .5);
         gC = mix(gC, gC * vec3(.8, .95, .85), smoothstep(.45, .2, dapple) * .5);
-        // 岩层纹理
-        vec3 rp = vTW;
-        float strata = pNoise(vec3(rp.x * .8, rp.y * 3.2, rp.z * .8)) * .6 + pNoise(rp * 2.4) * .4;
-        vec3 rC = paintGrade(c, vec3(.62, .52, .4), .18, .05, 1.) * (.8 + .4 * strata);
-        float mossN = sNoise(sp * 1.6 + vTW.y * .8) * .65 + sNoise(sp * 5.) * .35;
-        float moss = smoothstep(.35 - vT.w * .3, .8, N0.y) * smoothstep(.4 - vT.w * .12, .65, mossN) * smoothstep(.5, 1., vTW.y);
-        rC = mix(rC, vec3(.17, .3, .08) * (.85 + .3 * mossN), moss * (.5 + .4 * vT.w));
-        float outerG = smoothstep(1.7, 2.1, length(vec2(dot(sp - uLagC, uLagR) / 6.2, (dot(sp - uLagC, uLagF) - .4) / 5.9)));
-        float ivy = pNoise(vec3(vTW.x * .9, vTW.y * .45, vTW.z * .9)) * .65 + pNoise(vTW * 3.1) * .35;
-        rC = mix(rC, vec3(.18, .32, .08) * (.8 + .4 * mossN), outerG * smoothstep(.42, .62, ivy + N0.y * .25) * smoothstep(.4, 1.2, vTW.y) * .85);
-        float drip = smoothstep(.55, .75, pNoise(vec3(vTW.x * 1.6, vTW.y * .25, vTW.z * 1.6)));
-        rC = mix(rC, vec3(.16, .28, .09), drip * vT.w * .45);
+        float outerG = smoothstep(1.45, 1.7, lr);
+        vec3 rBase = paintGrade(c, vec3(.5, .47, .44), .3, .05, .85);
+        vec3 rC = rBase;
+        if (vT.x > .02) {
+          rC = rockShade(vTW, N0, rBase, .55 + .3 * vT.w).rgb;
+          float ivy = pNoise(vec3(vTW.x * .7, vTW.y * .4, vTW.z * .7)) * .65 + pNoise(vTW * 2.6) * .35;
+          float ivyK = outerG * smoothstep(.32, .55, ivy + N0.y * .3) * smoothstep(.3, 1.0, vTW.y);
+          rC = mix(rC, vec3(.17, .31, .08) * (.8 + .45 * dapple), ivyK * .92);
+        }
         vec3 sC = c * (.86 + .26 * dapple) * (1. + (sHash(floor(sp * 200.)) - .5) * .06 * sNear);
         sC *= .9 + .2 * sNoise(sp * 6. + 3.) * sNear + .1 * (1. - sNear);
-        vec3 outC = mix(gC, sC, clamp(vT.y + vT.z, 0., 1.));
+        float dn = sNoise(sp * 5.) * .6 + sNoise(sp * 13.) * .4;
+        float dirtM = smoothstep(.15, .55, vT.z + (dn - .5) * .5) * step(.01, vT.z);
+        vec3 dC = mix(gC, sC * vec3(1.05, .98, .88), .8);
+        float peb = smoothstep(.78, .82, sNoise(sp * 22.));
+        dC = mix(dC, dC * 1.25, peb * .5 * sNear);
+        vec3 outC = mix(gC, dC, dirtM * .85);
+        outC = mix(outC, sC, vT.y);
         outC = mix(outC, rC, vT.x * (1. - vT.y));
+        float caveM = (1. - smoothstep(2.6, 3.6, abs(lp.x))) * smoothstep(-25.5, -23.5, lp.y) * (1. - smoothstep(-16.8, -15.2, lp.y)) * (1. - smoothstep(1.7, 2.2, vTW.y));
+        float caveLight = 0.;
+        if (caveM > 0.) {
+          vec2 wq = sp + (vec2(sNoise(sp * 1.3), sNoise(sp * 1.3 + 8.)) - .5) * .8;
+          vec3 cc = rCell(wq * 2.2);
+          vec3 cc2 = rCell(wq * 9. + 7.);
+          float grain = sNoise(sp * 18.) * .5 + sNoise(sp * 40.) * .5;
+          float big = sNoise(wq * 1.5) * .6 + sNoise(wq * 4.) * .4;
+          vec3 fl = mix(vec3(.3, .25, .2), vec3(.44, .37, .29), big) * (.94 + .12 * cc.z) * (.86 + .28 * grain);
+          fl = mix(fl, fl * .75, (1. - smoothstep(0., .04, cc.y)) * .35 * smoothstep(.5, .7, sNoise(sp * 3.)));
+          fl = mix(fl, fl * 1.2, smoothstep(.8, .9, cc2.z) * (1. - smoothstep(.2, .35, cc2.x)) * .6);
+          float mossF = smoothstep(.62, .8, sNoise(sp * 2.4 + 3.) * .55 + sNoise(sp * 11.) * .45 + smoothstep(1.4, 2.6, abs(lp.x)) * .4);
+          fl = mix(fl, vec3(.2, .3, .09) * (.8 + .4 * grain), mossF * .7);
+          outC = mix(outC, fl, caveM);
+          float mouth = smoothstep(-21., -17.5, lp.y);
+          caveLight = caveM * mouth * smoothstep(.55, .7, sNoise(sp * 2.2 + uShoreT * .05) * .7 + sNoise(sp * 6.) * .3);
+        }
         float sd = shoreAt(sp).x;
         float wet = (1. - smoothstep(.08, .28, vTW.y)) * (1. - smoothstep(1., 2.5, -sd));
         outC *= mix(vec3(1.), vec3(.7, .62, .55), wet * .8);
@@ -306,14 +336,17 @@ export function terrainMaterial() {
       .replace('#include <opaque_fragment>', `
         {
           float under = smoothstep(uLagY, uLagY - .1, vTW.y) * vT.w;
-          if (under > 0. && sDist < 30.) {
+          if (under > 0. && sDist < 40.) {
             float ca = caustic(sp, uShoreT);
             outgoingLight += uShoreSunC * ca * .35 * under * (1. - uShoreDusk * .7);
           }
+          outgoingLight += diffuseColor.rgb * uShoreSunC * caveLight * .6 * (1. - uShoreDusk * .5);
+          float meadowK = (1. - vT.w) * (1. - vT.y) * smoothstep(1.5, 3., vTW.y);
+          outgoingLight *= mix(vec3(1.), mix(vec3(1.06, 1.04, .96), vec3(.72, .8, .86), cloudShadow(sp, uShoreT)), meadowK);
         }
         ${PAINT_LIGHT}
         #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'exp-terrain-v11';
+  m.customProgramCacheKey = () => 'exp-terrain-v12';
   return m;
 }

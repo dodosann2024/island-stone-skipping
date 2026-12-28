@@ -4,6 +4,7 @@ import { glowTexture } from '../world/island.js';
 import { chargePose, whipPose, followPose } from '../character/throwPose.js';
 import { createPebble } from './pebble.js';
 import { SCALE } from '../config/scale.js';
+import { GROTTO, CAVE, lakeD, onDock, lagoonWaterY } from '../world/expansionLayout.js';
 
 const G = 9.8;
 
@@ -18,16 +19,17 @@ export function launchParams(power, angle) {
 export const SWEET = [0.72, 0.9];
 export const inSweet = (power) => power >= SWEET[0] && power <= SWEET[1];
 
-export function simulate(origin, dir, power, angle, isWater, onEvent, minDist = 0, bonus = 0) {
+export function simulate(origin, dir, power, angle, isWater, onEvent, minDist = 0, bonus = 0, waterY = 0, groundAt = null) {
   const { speed, lift } = launchParams(power, angle);
   const p = origin.clone();
+  const h0 = origin.y - waterY;
   const v = dir.clone().multiplyScalar(speed);
   v.y = speed * lift;
   // 保证第一跳落在开阔水面：必要时抬高出手弧线
-  const fall = (vy) => (vy + Math.sqrt(vy * vy + 2 * G * origin.y)) / G;
+  const fall = (vy) => (vy + Math.sqrt(vy * vy + 2 * G * h0)) / G;
   if (minDist > 0 && fall(v.y) * speed < minDist) {
     const T = minDist / speed;
-    v.y = (0.5 * G * T * T - origin.y) / T;
+    v.y = (0.5 * G * T * T - h0) / T;
   }
   const path = [p.clone()];
   const hits = [];
@@ -37,8 +39,13 @@ export function simulate(origin, dir, power, angle, isWater, onEvent, minDist = 
     v.y -= G * dt;
     p.addScaledVector(v, dt);
     t += dt;
-    if (p.y <= 0) {
-      p.y = 0;
+    if (groundAt && p.y > waterY && p.y < groundAt(p.x, p.z)) {
+      // 撞上对岸或崖壁
+      p.y = groundAt(p.x, p.z);
+      onEvent?.('land', p.clone(), t, 0); break;
+    }
+    if (p.y <= waterY) {
+      p.y = waterY;
       if (!isWater(p.x, p.z)) { onEvent?.('land', p.clone(), t, 0); break; }
       const hs = Math.hypot(v.x, v.z);
       const entry = Math.atan2(-v.y, hs);
@@ -109,9 +116,11 @@ class WaterFX {
     this.foamGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
     this.colGeo = new THREE.CylinderGeometry(0.35, 1, 1, 24, 4, true).translate(0, 0.5, 0);
     this.tint = new THREE.Color(1, 1, 1);
+    this.baseY = 0;
   }
   add(o, life, f, delay = 0, keep = false) {
     o.visible = false;
+    if (!o.renderOrder) o.renderOrder = 3;
     this.scene.add(o);
     this.items.push({ o, t: -delay, life, f, keep });
     return o;
@@ -119,14 +128,14 @@ class WaterFX {
   ring(p, size, delay = 0, life = 2.0, alpha = 1, color = null) {
     const m = new THREE.Mesh(this.ringGeo, rippleMaterial());
     m.material.uniforms.uC.value.copy(color || this.tint);
-    m.position.set(p.x, 0.02, p.z);
+    m.position.set(p.x, this.baseY + 0.02, p.z);
     m.renderOrder = 3;
     this.add(m, life, (u) => { const s = 0.1 + size * (1 - Math.pow(1 - u, 2.2)); m.scale.set(s, 1, s); m.material.uniforms.uA.value = alpha * Math.pow(1 - u, 1.3) * Math.min(1, u * 10); }, delay);
   }
   crown(p, r0, r1, h, life, delay = 0, geo = this.crownGeo) {
     const c = new THREE.Mesh(geo, crownMaterial());
     c.material.uniforms.uC.value.copy(this.tint).multiply(new THREE.Color(0.75, 0.92, 1));
-    c.position.set(p.x, 0, p.z);
+    c.position.set(p.x, this.baseY, p.z);
     c.renderOrder = 4;
     this.add(c, life, (u) => {
       const r = r0 + (r1 - r0) * easeOut(u);
@@ -141,13 +150,13 @@ class WaterFX {
       const a = Math.random() * Math.PI * 2, r = spread * (0.3 + Math.random());
       return { v: new THREE.Vector3(Math.cos(a) * r + dir.x * push * Math.random(), up * (0.5 + Math.random() * 0.8), Math.sin(a) * r + dir.z * push * Math.random()), s: size * (0.5 + Math.random()) };
     });
-    const M = new THREE.Matrix4();
+    const M = new THREE.Matrix4(), by = this.baseY;
     this.add(im, life, (u) => {
       const tt = u * life;
       ds.forEach((d, i) => {
         const y = d.v.y * tt - 4.9 * tt * tt;
         const s = y < 0 ? 0 : d.s * (1 - u * u);
-        M.makeScale(s, s * 1.5, s).setPosition(p.x + d.v.x * tt, Math.max(0, y), p.z + d.v.z * tt);
+        M.makeScale(s, s * 1.5, s).setPosition(p.x + d.v.x * tt, by + Math.max(0, y), p.z + d.v.z * tt);
         im.setMatrixAt(i, M);
       });
       im.instanceMatrix.needsUpdate = true;
@@ -155,8 +164,9 @@ class WaterFX {
   }
   mist(p, size, life) {
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.tex, color: this.tint, transparent: true, depthWrite: false, opacity: 0 }));
-    s.position.set(p.x, 0.15, p.z);
-    this.add(s, life, (u) => { s.scale.setScalar(size * (0.5 + u)); s.position.y = 0.12 + u * 0.25; s.material.opacity = 0.45 * (1 - u); });
+    const by = this.baseY;
+    s.position.set(p.x, by + 0.15, p.z);
+    this.add(s, life, (u) => { s.scale.setScalar(size * (0.5 + u)); s.position.y = by + 0.12 + u * 0.25; s.material.opacity = 0.45 * (1 - u); });
   }
   splash(p, power, dir) {
     const k = 1.05 + power * 0.9;
@@ -167,7 +177,7 @@ class WaterFX {
     this.crown(p, 0.12, 0.6 * k, 0.18 * k, 0.6, 0.06);
     this.mist(p, 0.8 * k, 0.6);
     const foam = new THREE.Mesh(this.foamGeo, new THREE.MeshBasicMaterial({ map: this.tex, color: this.tint, transparent: true, depthWrite: false }));
-    foam.position.set(p.x, 0.015, p.z);
+    foam.position.set(p.x, this.baseY + 0.015, p.z);
     foam.renderOrder = 2;
     this.add(foam, 1.6, (u) => { const s = (0.5 + 0.9 * easeOut(u)) * k; foam.scale.set(s, 1, s); foam.material.opacity = 0.9 * (1 - u); });
     for (let i = 0; i < 4; i++) this.ring(p, (1.5 - i * 0.25) * k, i * 0.16, 2.2 - i * 0.2, 1 - i * 0.15);
@@ -221,12 +231,12 @@ export class StoneSkipping {
     // 飞行时的细白拖尾与闪光，远处也看得清
     this.glint = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: 0xffffff, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
     this.glint.scale.setScalar(0.11);
-    this.glint.visible = false;
+    this.glint.visible = false; this.glint.renderOrder = 5;
     scene.add(this.glint);
     this.trailN = 6;
     const seg = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true).translate(0, 0.5, 0);
     this.trail = new THREE.InstancedMesh(seg, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, side: THREE.DoubleSide }), this.trailN);
-    this.trail.frustumCulled = false; this.trail.visible = false;
+    this.trail.frustumCulled = false; this.trail.visible = false; this.trail.renderOrder = 5;
     scene.add(this.trail);
 
     this.arcN = 18;
@@ -246,18 +256,54 @@ export class StoneSkipping {
     this.markerGlow = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.2).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: this.fx.tex, color: 0xffc860, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending }));
     this.marker.add(this.markerGlow);
     this.marker.visible = false;
+    for (const c of this.marker.children) c.renderOrder = 6;
     scene.add(this.marker);
     const pr = island.pierRect;
     this.pierEnd = pr.z1 + 0.35;
     this.isWater = (x, z) => island.terrain.at(x, z) < -0.01 && !(Math.abs(x) < 1.75 && z > pr.z0 - 0.1 && z < this.pierEnd);
+    this.seaWater = this.isWater;
+    this.lakeWater = (x, z) => {
+      const [u, v] = GROTTO.l(x, z);
+      return lakeD(u, v) < 0.3 && island.terrain.at(x, z) < lagoonWaterY - 0.01 && !onDock(x, z);
+    };
+    this.lakeGround = (x, z) => island.terrain.at(x, z);
+    this.waterY = 0;
+    this.lake = false;
     this.forced = false;
     hud.setBest(this.best);
   }
 
   onPier() { const p = this.boy.position; return this.island.onPier(p.x, p.z) && p.z > this.pierEnd - 4.5; }
 
+  // 湖边或湖上栈道：朝向开阔湖面
+  lakeDirection(x, z) {
+    const [u, v] = GROTTO.l(x, z);
+    if (lakeD(u, v) > 3.2 || v < CAVE.v1 - 0.5) return null;
+    if (!onDock(x, z) && this.island.terrain.at(x, z) > GROTTO.shore + 0.4) return null;
+    const key = Math.round(x * 10) * 100000 + Math.round(z * 10);
+    if (this._lk === key) return this._ld && this._ld.clone();
+    this._lk = key;
+    const dock = onDock(x, z);
+    let best = null, score = -1;
+    for (let i = 0; i < 48; i++) {
+      const a = i / 48 * Math.PI * 2, dx = Math.sin(a), dz = Math.cos(a);
+      let s0 = -1;
+      for (let d = 0.2; d < (dock ? 5 : 3.4); d += 0.15) if (this.lakeWater(x + dx * d, z + dz * d)) { s0 = d; break; }
+      if (s0 < 0) continue;
+      let run = 0;
+      for (let d = s0; d < s0 + 30; d += 0.5) { if (!this.lakeWater(x + dx * d, z + dz * d)) break; run = d - s0; }
+      if (run < 6) continue;
+      const sc = run - s0 * 2;
+      if (sc > score) { score = sc; best = new THREE.Vector3(dx, 0, dz); }
+    }
+    this._ld = best;
+    return best && best.clone();
+  }
+
   zone() {
     const p = this.boy.position;
+    const lake = this.lakeDirection(p.x, p.z);
+    if (lake) return lake;
     if (this.onPier()) return new THREE.Vector3(0, 0, 1);
     if (this.island.onPier(p.x, p.z)) return this.forced ? new THREE.Vector3(0, 0, 1) : null;
     const d = this.island.seaDirection(p.x, p.z);
@@ -273,6 +319,10 @@ export class StoneSkipping {
     const d = this.zone();
     if (!d) return false;
     this.pier = this.island.onPier(this.boy.position.x, this.boy.position.z);
+    this.lake = !!this.lakeDirection(this.boy.position.x, this.boy.position.z);
+    this.waterY = this.lake ? lagoonWaterY : 0;
+    this.fx.baseY = this.waterY;
+    this.isWater = this.lake ? this.lakeWater : this.seaWater;
     this.baseYaw = Math.atan2(d.x, d.z);
     this.aimYaw = 0;
     this.angle = 0.2;
@@ -310,7 +360,7 @@ export class StoneSkipping {
 
   run(onEvent) {
     const o = this.origin(), d = this.dir();
-    return simulate(o, d, this.power, this.angle, this.isWater, onEvent, this.minDist(o, d), this.special ? 0.08 : 0);
+    return simulate(o, d, this.power, this.angle, this.isWater, onEvent, this.minDist(o, d), this.special ? 0.08 : 0, this.waterY, this.lake ? this.lakeGround : null);
   }
 
   poseFor(pose) {
@@ -354,7 +404,7 @@ export class StoneSkipping {
     const sim = this.run();
     const first = sim.hits[0];
     let end = sim.path.length - 1;
-    if (first) end = sim.path.findIndex((q, i) => i > 0 && q.y <= 0.0001);
+    if (first) end = sim.path.findIndex((q, i) => i > 0 && q.y <= this.waterY + 0.0001);
     if (end < 1) end = sim.path.length - 1;
     const M = new THREE.Matrix4();
     const sweet = inSweet(this.power);
@@ -375,7 +425,7 @@ export class StoneSkipping {
     this.showArc(true);
     this.marker.visible = !!first;
     if (first) {
-      this.marker.position.set(first.x, 0.03, first.z);
+      this.marker.position.set(first.x, this.waterY + 0.03, first.z);
       this.marker.scale.setScalar(1 + Math.sin(this.t * 8) * 0.12);
     }
   }
@@ -423,7 +473,8 @@ export class StoneSkipping {
     const col = this.special ? this.special.trail : 0xffffff;
     this.trail.material.color.set(col);
     this.glint.material.color.set(col);
-    this.glint.scale.setScalar(this.special ? 0.16 : 0.11);
+    this.glint.scale.setScalar((this.special ? 0.16 : 0.11) * (this.lake ? 2.2 : 1));
+    this.trail.material.opacity = this.lake ? 0.8 : 0.55;
   }
 
   setSpecial(s) {
@@ -460,17 +511,33 @@ export class StoneSkipping {
       this.glint.position.copy(this.stone.position);
       const M = new THREE.Matrix4(), q0 = new THREE.Vector3(), q1 = new THREE.Vector3(), dir = new THREE.Vector3(), qt = new THREE.Quaternion(), sc = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
       for (let k = 0; k < this.trailN; k++) {
-        at(Math.max(0, i - k), q0); at(Math.max(0, i - k - 1), q1);
+        const st = this.lake ? 3 : 1;
+        at(Math.max(0, i - k * st), q0); at(Math.max(0, i - (k + 1) * st), q1);
         dir.subVectors(q1, q0);
         const len = dir.length();
-        const w = len > 1e-5 ? (this.special ? 0.013 : 0.007) * (1 - k / this.trailN) : 0;
+        const w = len > 1e-5 ? (this.special ? 0.013 : 0.007) * (this.lake ? 3 : 1) * (1 - k / this.trailN) : 0;
         qt.setFromUnitVectors(Y, len > 1e-5 ? dir.divideScalar(len) : Y);
         M.compose(q0, qt, sc.set(w, len, w));
         this.trail.setMatrixAt(k, M);
       }
       this.trail.instanceMatrix.needsUpdate = true;
       if (this.special?.rainbow) { this.trail.material.color.setHSL((this.t * 0.8) % 1, 0.7, 0.7); this.glint.material.color.copy(this.trail.material.color); }
-      if (this.buoy && !this.buoyHit) {
+      const tg = this.lake && this.island.expansion?.grotto.target;
+      if (tg && !this.buoyHit) {
+        for (let j = this.lastI; j <= i; j++) {
+          const q = this.sim.path[j];
+          if (Math.hypot(q.x - tg.position.x, q.z - tg.position.z) < 1.1) {
+            this.buoyHit = true;
+            this.island.expansion.grotto.hitTarget();
+            this.fx.ring(new THREE.Vector3(tg.position.x, this.waterY, tg.position.z), 1.6, 0, 1.6, 1, new THREE.Color(0xffd070));
+            this.audio.chime();
+            this.hud.pop('点亮了湖心莲灯！', true);
+            this.boy.face?.flash?.('celebrate', 2.0);
+            break;
+          }
+        }
+      }
+      if (!this.lake && this.buoy && !this.buoyHit) {
         for (let j = this.lastI; j <= i; j++) {
           const q = this.sim.path[j];
           if (Math.hypot(q.x - this.buoy.x, q.z - this.buoy.z) < 1.4) { this.buoyHit = true; this.onBuoy?.(this.buoy); break; }

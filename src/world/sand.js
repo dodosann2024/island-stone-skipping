@@ -188,7 +188,7 @@ function enhanceSand(m, seabed = false) {
 
 export function createBeach(group, base, terrain, core = null) {
   const coreShore = core ? buildShore(core, { N: 512, R: 28, upload: false }) : null;
-  const shore = core ? buildShore(terrain, { N: 1024, R: 56 }) : buildShore(terrain);
+  const shore = core ? buildShore(terrain, { N: 1280, R: 76 }) : buildShore(terrain);
   const bedY = (x, z) => -shore.depthOf(Math.max(0, shore.at(x, z))) - 0.02;
   const bs = coreShore || shore;
   const baseBedY = (x, z) => -bs.depthOf(Math.max(0, bs.at(x, z))) - 0.02;
@@ -253,7 +253,7 @@ export function createBeach(group, base, terrain, core = null) {
     o.geometry.computeBoundingSphere();
   });
   // 环岛浅滩海床，让近岸海水透出沙底
-  const S = core ? 112 : 56, N = core ? 360 : 220;
+  const S = core ? 152 : 56, N = core ? 440 : 220;
   const geo = new THREE.PlaneGeometry(S, S, N, N).rotateX(-Math.PI / 2);
   const p = geo.attributes.position;
   for (let i = 0; i < p.count; i++) {
