@@ -15,11 +15,11 @@ const mix = (a, b, t) => a + (b - a) * t;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const frac = (t) => t - Math.floor(t);
 
-// 走路与跑步的步幅、支撑占比（按真实腿长标定）
-export const gaitDuty = (run) => mix(0.55, 0.25, run);
-export const gaitStride = (run) => mix(0.52, 1.0, run);
+// 走路与跑步的步幅、支撑占比（按真实腿长标定，避免步子过大把身体压成半蹲）
+export const gaitDuty = (run) => mix(0.5, 0.28, run);
+export const gaitStride = (run) => mix(0.4, 0.86, run);
 // 触地点相对髋部的前移比例
-export const gaitFront = (run) => mix(0.52, 0.42, run);
+export const gaitFront = (run) => mix(0.48, 0.4, run);
 
 function legIK(dz, dy) {
   // dz 向前，dy 向下（髋到踝）
@@ -45,30 +45,56 @@ function setLeg(pose, side, dz, dy, pitch, spread = 0) {
 
 const R = RIG_REST;
 const L1 = R.ThighL.distanceTo(R.ShinL), L2 = R.ShinL.distanceTo(R.FootL);
-const LEG = L1 + L2;
 // 凉鞋脚跟与前脚掌支点（相对脚踝）
 const HEEL = 0.044, TOE = 0.118;
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const reachFor = (knee) => Math.sqrt(L1 * L1 + L2 * L2 + 2 * L1 * L2 * Math.cos(knee));
 
-// 关键帧曲线（Catmull-Rom），keys: [[t, v], ...]，t 在 0..1
+const hermite = (a, b, ma, mb, u) => {
+  const u2 = u * u, u3 = u2 * u;
+  return (2 * u3 - 3 * u2 + 1) * a + (u3 - 2 * u2 + u) * ma + (-2 * u3 + 3 * u2) * b + (u3 - u2) * mb;
+};
+
+// 单段关键帧曲线（三次 Hermite），keys: [[t, v], ...]，t 在 0..1
 function curve(keys, t) {
   const n = keys.length;
   let i = 0;
   while (i < n - 2 && t > keys[i + 1][0]) i++;
   const a = keys[i], b = keys[i + 1];
   const p0 = keys[Math.max(0, i - 1)], p3 = keys[Math.min(n - 1, i + 2)];
-  const u = clamp((t - a[0]) / (b[0] - a[0]), 0, 1);
-  const m1 = i === 0 ? 0 : (b[1] - p0[1]) / (b[0] - p0[0]) * (b[0] - a[0]);
-  const m2 = i + 1 === n - 1 ? 0 : (p3[1] - a[1]) / (p3[0] - a[0]) * (b[0] - a[0]);
-  const u2 = u * u, u3 = u2 * u;
-  return (2 * u3 - 3 * u2 + 1) * a[1] + (u3 - 2 * u2 + u) * m1 + (-2 * u3 + 3 * u2) * b[1] + (u3 - u2) * m2;
+  const w = b[0] - a[0];
+  const u = clamp((t - a[0]) / w, 0, 1);
+  const m1 = i === 0 ? 0 : (b[1] - p0[1]) / (b[0] - p0[0]) * w;
+  const m2 = i + 1 === n - 1 ? 0 : (p3[1] - a[1]) / (p3[0] - a[0]) * w;
+  return hermite(a[1], b[1], m1, m2, u);
+}
+// 循环关键帧曲线（首尾相接的 Catmull-Rom），keys 的 t 在 [0, 1)
+function cycle(keys, t) {
+  t = frac(t);
+  const n = keys.length;
+  let i = n - 1;
+  for (let k = 0; k < n; k++) if (keys[k][0] <= t) i = k;
+  if (t < keys[0][0]) { i = n - 1; t += 1; }
+  const at = (k) => { const q = ((k % n) + n) % n; return [keys[q][0] + Math.floor(k / n), keys[q][1]]; };
+  const p0 = at(i - 1), a = at(i), b = at(i + 1), p3 = at(i + 2);
+  const w = b[0] - a[0];
+  return hermite(a[1], b[1], (b[1] - p0[1]) / (b[0] - p0[0]) * w, (p3[1] - a[1]) / (p3[0] - a[0]) * w, (t - a[0]) / w);
 }
 const both = (w, r, t, run) => mix(curve(w, t), curve(r, t), run);
+const bothC = (w, r, t, run) => mix(cycle(w, t), cycle(r, t), run);
+// 半周期对称的关键帧：后半周期取反
+const mirror = (half) => [...half, ...half.map(([t, v]) => [t + 0.5, -v])];
 
 // 支撑期脚掌俯仰（度，负为勾脚尖/背屈，正为绷脚/跖屈）
-const WALK_PITCH = [[0, -20], [0.15, 0], [0.3, 0], [0.55, 0], [0.7, 0], [0.88, 10], [1, 22]];
-const RUN_PITCH = [[0, -18], [0.18, 0], [0.3, 0], [0.45, 0], [0.75, 14], [1, 30]];
+// 支撑期脚掌滚动：脚跟落地 → 踩平 → 提跟蹬离，踩平段两端速度为零
+function stancePitch(u, run) {
+  const heel = mix(-11, -5, run), toe = mix(17, 22, run);
+  const flat = mix(0.22, 0.3, run), rise = mix(0.5, 0.42, run);
+  if (u < flat) return heel * (1 - smooth(u / flat));
+  if (u < rise) return 0;
+  const v = (u - rise) / (1 - rise);
+  return toe * v * v * (1.6 - 0.6 * v);
+}
 
 // 脚踝绕支点翻转后的偏移
 function rollAnkle(pitch, out) {
@@ -79,8 +105,8 @@ function rollAnkle(pitch, out) {
   out.dz = pivot + ry * s + rz * c;
   return out;
 }
-function stanceFoot(u, reach, front, run, out) {
-  out.pitch = both(WALK_PITCH, RUN_PITCH, u, run) * D;
+function stanceFoot(u, reach, front, run, out, k = 1) {
+  out.pitch = stancePitch(u, run) * D * k;
   out.base = reach * (front - u);
   rollAnkle(out.pitch, out);
   out.z = out.base + out.dz;
@@ -88,97 +114,81 @@ function stanceFoot(u, reach, front, run, out) {
   return out;
 }
 
-const swayOf = (phase, duty, run) => Math.cos((phase - duty * 0.5) * TAU) * mix(0.02, 0.012, run);
-const footX = (side, run) => R['Foot' + side].x * mix(0.9, 0.78, run);
+// 身体关键帧（0 触地，0.125 下沉承重，0.25 交错，0.375 蹬起，0.5 对侧触地）
+const PELVIS_TWIST = mirror([[0, 1], [0.08, 0.92], [0.22, 0.3], [0.36, -0.45]]);
+const CHEST_TWIST = mirror([[0.05, 1], [0.14, 0.9], [0.28, 0.25], [0.42, -0.5]]);
+const WALK_ROLL = mirror([[0, 0.35], [0.14, 1], [0.28, 0.85], [0.42, 0.1]]);
+const RUN_ROLL = mirror([[0, 0.4], [0.1, 1], [0.25, 0.6], [0.4, -0.1]]);
+const WALK_BOB = [[0, 0.4], [0.12, 1], [0.25, 0], [0.38, -0.8], [0.5, 0.4], [0.62, 1], [0.75, 0], [0.88, -0.8]];
+const RUN_BOB = [[0, 0.2], [0.1, 1], [0.22, 0.1], [0.36, -1], [0.5, 0.2], [0.6, 1], [0.72, 0.1], [0.86, -1]];
+const swayOf = (phase, run) => bothC(WALK_ROLL, RUN_ROLL, phase - 0.04, run) * mix(0.011, 0.006, run);
+const footX = (side, run) => R['Foot' + side].x * mix(0.94, 0.86, run);
 
-function torso(phase, duty, A, run, m) {
-  const ph = Math.cos(phase * TAU);
-  const mid = Math.cos((phase - duty * 0.5) * TAU);
-  const c2 = Math.cos((phase - duty * 0.5) * TAU * 2);
-  const twist = ph * mix(11, 17, run) * D * A;
-  // 胸腔在角色空间里的反向扭转
-  const chest = -Math.cos(phase * TAU - 0.25) * mix(14, 21, run) * D * A;
-  const lean = mix(6.5, 22, run) * D * A + (m.accel || 0);
-  const roll = mid * mix(5, 5, run) * D * A;
+function torso(phase, A, run, m) {
+  const twist = cycle(PELVIS_TWIST, phase) * mix(7, 11, run) * D * A;
+  const chest = cycle(CHEST_TWIST, phase) * mix(8, 13, run) * D * A;
+  const slope = m.slope || 0;
+  const lean = mix(2.5, 12.5, run) * D * A + (m.accel || 0) + slope * 0.3 * A;
+  const roll = bothC(WALK_ROLL, RUN_ROLL, phase, run) * mix(1.6, 1.8, run) * D * A;
   const bank = m.bank || 0;
-  const bob = c2 * mix(-1.5, 3, run) * D * A;
+  const bob = bothC(WALK_BOB, RUN_BOB, phase, run) * mix(0.6, 1.2, run) * D * A;
   const pel = -twist;
-  const rel = -chest - pel; // chest 与骨盆反向
-  const Pelvis = [lean * 0.35 + bob * 0.4, pel, roll + bank * 0.5];
-  const Spine = [lean * 0.38, rel * 0.5, -roll * 0.75 + bank * 0.28];
-  const Chest = [lean * 0.27 + bob * 0.6, rel * 0.5, -roll * 0.6 + bank * 0.22];
-  return { Pelvis, Spine, Chest, twist, chest: -chest, lean, roll, bank };
+  const rel = chest - pel;
+  const Pelvis = [lean * 0.4, pel, roll + bank * 0.55];
+  const Spine = [lean * 0.36 + bob * 0.5, rel * 0.5, -roll * 0.7 + bank * 0.27];
+  const Chest = [lean * 0.24 + bob * 0.5, rel * 0.5, -roll * 0.45 + bank * 0.18];
+  return { Pelvis, Spine, Chest, twist, chest, lean, roll, bank };
 }
 
-// 骨盆高度曲线：支撑期由期望膝角决定，腾空期弹起
-const WALK_STANCE_KNEE = [[0, 8], [0.15, 18], [0.4, 8], [0.6, 6], [0.8, 10], [1, 22]];
-const RUN_STANCE_KNEE = [[0, 20], [0.35, 36], [0.6, 26], [1, 12]];
+// 骨盆起伏形状（一个单步，0 触地）
+const WALK_HEIGHT = [[0, -0.7], [0.14, -1], [0.32, -0.2], [0.52, 1], [0.72, 0.7], [0.88, -0.1]];
+const RUN_HEIGHT = [[0, -0.15], [0.15, -0.6], [0.3, -1], [0.48, -0.45], [0.66, 0.55], [0.8, 1], [0.92, 0.4]];
 const heightCache = new Map();
 function heightTable(duty, reach, front, run) {
   const key = [duty, reach, front, run].map((v) => v.toFixed(3)).join();
   let tab = heightCache.get(key);
   if (tab) return tab;
   const N = 64, sf = {};
-  const want = new Float32Array(N), lim = new Float32Array(N).fill(Infinity);
-  const hipH = (phase, side, u, knee) => {
-    const qP = rigQuat(torso(phase, duty, 1, run, {}).Pelvis);
-    const h = R['Thigh' + side].clone().sub(R.Pelvis).applyQuaternion(qP).add(R.Pelvis);
-    stanceFoot(u, reach, front, run, sf);
-    const dx = footX(side, run) - (h.x + swayOf(phase, duty, run)), dz = R['Foot' + side].z + sf.z - h.z;
-    const d = reachFor(knee);
-    return sf.y + Math.sqrt(Math.max(0.0004, d * d - dx * dx - dz * dz)) - h.y;
-  };
-  const kneeAt = (u) => both(WALK_STANCE_KNEE, RUN_STANCE_KNEE, u, run) * D;
-  const off = hipH(duty, 'L', 1, kneeAt(1)), on = hipH(0.5, 'R', 0, kneeAt(0));
-  const k = clamp(reach / (gaitStride(run) * duty), 0.3, 1);
+  const k = clamp(reach / (gaitStride(run) * duty), 0, 1);
+  const amp = mix(0.0045, 0.021, run) * k;
+  const shape = new Float32Array(N), lim = new Float32Array(N).fill(Infinity);
+  const knee = mix(6, 18, run) * D;
   for (let i = 0; i < N; i++) {
     const p = (i / N) * 0.5;
-    let h = Infinity;
+    shape[i] = bothC(WALK_HEIGHT, RUN_HEIGHT, i / N, run) * amp;
+    const qP = rigQuat(torso(p, 1, run, {}).Pelvis);
     for (const [side, q] of [['L', p], ['R', p + 0.5]]) {
-      if (q >= duty) continue;
-      const u = q / duty;
-      h = Math.min(h, hipH(p, side, u, kneeAt(u)));
-      lim[i] = Math.min(lim[i], hipH(p, side, u, 3 * D));
+      // 离地后一小段也计入可达范围，保证蹬离瞬间不把腿拉直
+      if (q > duty + 0.03) continue;
+      const h = R['Thigh' + side].clone().sub(R.Pelvis).applyQuaternion(qP).add(R.Pelvis);
+      stanceFoot(Math.min(1, q / duty), reach, front, run, sf, k);
+      const dx = footX(side, run) - (h.x + swayOf(p, run)), dz = R['Foot' + side].z + sf.z - h.z;
+      const d = reachFor(knee);
+      lim[i] = Math.min(lim[i], sf.y + Math.sqrt(Math.max(0.0004, d * d - dx * dx - dz * dz)) - h.y);
     }
-    if (h === Infinity) {
-      const u = (p - duty) / (0.5 - duty);
-      h = mix(off, on, u) + 4 * u * (1 - u) * 0.05 * run * k;
-    }
-    want[i] = h;
   }
-  const fit = (src, K) => {
-    const out = new Float32Array(N);
-    for (let j = 0; j <= K; j++) {
-      let a = 0, b = 0;
-      for (let i = 0; i < N; i++) { const t = (i / N) * TAU * j; a += src[i] * Math.cos(t); b += src[i] * Math.sin(t); }
-      const s = (j ? 2 : 1) / N;
-      for (let i = 0; i < N; i++) { const t = (i / N) * TAU * j; out[i] += s * (a * Math.cos(t) + b * Math.sin(t)); }
-    }
-    return out;
-  };
-  tab = fit(want, 3);
-  if (run > 0) {
-    // 落地时膝盖留一点缓冲，避免伸直锁死
-    for (let i = 0; i < N; i++) tab[i] -= 0.006 * run * k * Math.pow(0.5 + 0.5 * Math.cos((i / N) * TAU), 2);
+  let base = -0.002;
+  for (let i = 0; i < N; i++) base = Math.min(base, lim[i] - shape[i]);
+  // 让骨盆在支撑中段回升一些，避免整步都半蹲；只保留平滑的低频起伏
+  const lift = mix(0.003, 0.003, run) * k;
+  tab = new Float32Array(N);
+  for (let i = 0; i < N; i++) tab[i] = base + lift + shape[i];
+  const ex = new Float32Array(N);
+  for (let i = 0; i < N; i++) ex[i] = Math.max(0, tab[i] - lim[i]);
+  for (let i = 0; i < N; i++) {
+    let v = 0;
+    for (let o = -12; o <= 12; o++) v = Math.max(v, ex[(i + o + N) % N] * (0.5 + 0.5 * Math.cos(o / 13 * Math.PI)));
+    tab[i] -= v;
   }
-  if (run < 1) {
-    // 走路：支撑中期最高、触地后最低的倒钟摆起伏
-    const wb = new Float32Array(N);
-    const ampW = 0.0095 * k;
-    for (let i = 0; i < N; i++) wb[i] = ampW * Math.cos(((i / N) * 0.5 - duty * 0.5) * TAU * 2);
-    let base = Infinity;
-    for (let i = 0; i < N; i++) base = Math.min(base, lim[i] - wb[i]);
-    for (let i = 0; i < N; i++) tab[i] = mix(base + wb[i], tab[i], run);
+  // 循环平滑
+  for (let it = 0; it < 3; it++) {
+    const src = tab.slice();
+    for (let i = 0; i < N; i++) tab[i] = (src[(i + N - 1) % N] + 2 * src[i] + src[(i + 1) % N]) / 4;
   }
-  // 只在够不着的地方柔和压低，保留起伏幅度
-  for (let it = 0; it < 4; it++) {
-    const ex = new Float32Array(N);
-    for (let i = 0; i < N; i++) ex[i] = Math.max(0, tab[i] - lim[i]);
-    const sm = new Float32Array(N);
-    for (let i = 0; i < N; i++) { let v = 0; for (let o = -6; o <= 6; o++) v = Math.max(v, ex[(i + o + N) % N] * (1 - Math.abs(o) / 7)); sm[i] = v; }
-    for (let i = 0; i < N; i++) tab[i] -= sm[i];
-  }
-  if (heightCache.size > 128) heightCache.clear();
+  let over = 0;
+  for (let i = 0; i < N; i++) over = Math.max(over, tab[i] - lim[i]);
+  for (let i = 0; i < N; i++) tab[i] -= over;
+  if (heightCache.size > 160) heightCache.clear();
   heightCache.set(key, tab);
   return tab;
 }
@@ -191,32 +201,40 @@ function pelvisY(phase, duty, reach, front, run) {
 const _q = new THREE.Quaternion();
 function local(parent, child) { return rigEuler(_q.copy(parent).invert().multiply(child)); }
 
-// 手臂：在胸腔空间给出上臂方向与屈肘角
-function armPose(pose, side, sg, swing, out, flex, inward, twistK = 0.7) {
+// 手臂：在给定参考系里给出上臂方向与屈肘角，再换算回胸腔局部
+// swing 前摆，abd 外展角，flex 屈肘，inward 前臂内收
+function armPose(pose, side, sg, swing, abd, flex, inward, frame = null, chestQ = null) {
   const r1 = R['Forearm' + side].clone().sub(R['UpperArm' + side]).normalize();
   const r2 = R['Hand' + side].clone().sub(R['Forearm' + side]).normalize();
-  const d1 = V3(out * sg, -Math.cos(swing), Math.sin(swing)).normalize();
+  const ca = Math.cos(abd);
+  const d1 = V3(Math.sin(abd) * sg, -Math.cos(swing) * ca, Math.sin(swing) * ca).normalize();
   const bend = V3(-inward * sg, Math.sin(swing), Math.cos(swing));
   bend.addScaledVector(d1, -bend.dot(d1)).normalize();
   const d2 = d1.clone().multiplyScalar(Math.cos(flex)).addScaledVector(bend, Math.sin(flex)).normalize();
+  if (frame) { d1.applyQuaternion(frame); d2.applyQuaternion(frame); bend.applyQuaternion(frame); }
   const q1 = new THREE.Quaternion().setFromUnitVectors(r1, d1);
   const fwd = V3(0, 0, 1).applyQuaternion(q1);
   fwd.addScaledVector(d1, -fwd.dot(d1)).normalize();
   const tw = Math.atan2(V3().crossVectors(fwd, bend).dot(d1), fwd.dot(bend));
-  q1.premultiply(new THREE.Quaternion().setFromAxisAngle(d1, clamp(tw * twistK, -0.7, 0.7)));
+  q1.premultiply(new THREE.Quaternion().setFromAxisAngle(d1, clamp(tw * 0.6, -0.6, 0.6)));
   const q2 = new THREE.Quaternion().setFromUnitVectors(r2.clone().applyQuaternion(q1), d2).multiply(q1);
-  pose['UpperArm' + side] = rigEuler(q1);
+  pose['UpperArm' + side] = chestQ ? local(chestQ, q1) : rigEuler(q1);
   pose['Forearm' + side] = local(q1, q2);
 }
+const IDLE_ABD = 24.5 * D, IDLE_FLEX = 10 * D, IDLE_SWING = 2 * D;
+
+// 摆臂关键帧：同侧腿触地后稍晚摆到最后，前摆稍快、回摆稍缓
+const ARM_SWING = [[0.06, -1], [0.19, -0.7], [0.33, 0.05], [0.47, 0.8], [0.58, 1], [0.72, 0.62], [0.88, -0.3]];
+const ELBOW = [[0.14, -1], [0.3, -0.5], [0.48, 0.55], [0.64, 1], [0.8, 0.35], [0.98, -0.6]];
 
 // 摆动期腿形（度）：大腿前摆与屈膝
-const WALK_SWING_KNEE = [[0, 55], [0.15, 66], [0.32, 62], [0.55, 46], [0.8, 30], [1, 38]];
-const RUN_SWING_KNEE = [[0, 8], [0.08, 50], [0.16, 90], [0.28, 112], [0.42, 112], [0.58, 94], [0.74, 64], [0.88, 32], [1, 14]];
-const WALK_SWING_THIGH = [[0, 0], [0.2, 12], [0.45, 24], [0.7, 38], [0.88, 42], [1, 42]];
-const RUN_SWING_THIGH = [[0, -18], [0.14, -6], [0.34, 30], [0.52, 66], [0.66, 72], [0.82, 48], [1, 20]];
+const WALK_SWING_KNEE = [[0, 45], [0.2, 58], [0.38, 56], [0.58, 44], [0.8, 28], [0.9, 24], [1, 26]];
+const RUN_SWING_KNEE = [[0, 24], [0.14, 58], [0.3, 84], [0.46, 90], [0.62, 78], [0.78, 52], [0.9, 32], [1, 24]];
+const WALK_SWING_THIGH = [[0, 2], [0.2, 10], [0.45, 20], [0.7, 27], [0.88, 27], [1, 25]];
+const RUN_SWING_THIGH = [[0, -14], [0.16, -4], [0.36, 18], [0.56, 38], [0.72, 40], [0.86, 30], [1, 20]];
 // 摆动期脚掌在角色空间的俯仰（度）
-const WALK_SWING_PITCH = [[0, 22], [0.1, 32], [0.2, 28], [0.45, 2], [0.75, -18], [0.9, -23], [1, -20]];
-const RUN_SWING_PITCH = [[0, 30], [0.08, 42], [0.2, 62], [0.45, 40], [0.7, 0], [0.88, -20], [1, -18]];
+const WALK_SWING_PITCH = [[0, 17], [0.12, 22], [0.3, 12], [0.5, 0], [0.75, -8], [0.9, -12], [1, -11]];
+const RUN_SWING_PITCH = [[0, 22], [0.12, 34], [0.3, 46], [0.5, 24], [0.7, 4], [0.88, -5], [1, -5]];
 
 // 当前支撑脚的落点（角色空间），供控制器做世界坐标锁定
 export function gaitContact(side, phase, stride, jog) {
@@ -235,165 +253,167 @@ export function gaitPose(phase, stride, amount, jog = 0, ground = null, motion =
   const m = motion || {};
   const duty = gaitDuty(run);
   const front = gaitFront(run);
-  const reach = stride * duty * (m.locked ? 1 : A);
-  const amp = m.locked ? clamp(stride / gaitStride(run), 0.3, 1) : A;
-  const T = torso(phase, duty, A, run, m);
+  // 步幅比例：收步时双脚回到身体正下方
+  const reach = stride * duty * (m.locked ? (m.gather ?? 1) : A);
+  const amp = clamp(reach / (gaitStride(run) * duty), 0, 1);
+  const T = torso(phase, A, run, m);
   pose.Pelvis = T.Pelvis; pose.Spine = T.Spine; pose.Chest = T.Chest;
   const qP = rigQuat(T.Pelvis);
   const qC = qP.clone().multiply(rigQuat(T.Spine)).multiply(rigQuat(T.Chest));
 
-  // 头部：望向前方，滞后于脚步的点头与侧摆
-  const lagPh = phase - duty * 0.5 - mix(0.12, 0.12, run);
-  const lag = Math.cos(lagPh * TAU * 2);
-  const nod = lag * mix(-4, 5, run) * D * A + (m.nod || 0);
-  const tilt = Math.cos(lagPh * TAU) * mix(2.5, 3.5, run) * D * A + (m.tilt || 0);
-  const headWant = rigQuat([T.lean * mix(0.25, 0.3, run) + nod, T.chest * 0.15 + (m.look || 0), T.bank * 0.35 + tilt]);
+  // 头部保持平稳，望向前方；转弯时反向回正
+  const headWant = rigQuat([T.lean * 0.12 + (m.nod || 0), T.chest * 0.1 + (m.look || 0), T.bank * 0.12 + (m.tilt || 0)]);
   const rel = qC.clone().invert().multiply(headWant);
   const half = new THREE.Quaternion().slerp(rel, 0.45);
   pose.Neck = rigEuler(half);
   pose.Head = local(half, rel);
 
-  const sway = swayOf(phase, duty, run) * A + (m.bank || 0) * 0.06;
-  let py = pelvisY(phase, duty, reach, front, run) * (m.locked ? 1 : A) - (m.dip || 0);
+  const sway = swayOf(phase, run) * A;
+  const baseY = (ph) => pelvisY(frac(ph), duty, reach, front, run) - (m.dip || 0);
+  let py = baseY(phase);
 
   const gAt = (side, z) => {
     const gh = !ground ? 0 : typeof ground === 'function' ? ground(side, z) : ground[side];
-    return clamp(gh, -0.04, 0.04);
+    return clamp(gh, -0.045, 0.045);
   };
+  const slope = m.slope || 0;
   const feet = [];
   for (const [side, off, sg] of [['L', 0, 1], ['R', 0.5, -1]]) {
     const p = frac(phase + off);
     const rest = R['Foot' + side];
-    const f = { side, sg, p, x: mix(rest.x, footX(side, run), A), restZ: rest.z, stance: p < duty };
-    f.sf = stanceFoot(Math.min(1, p / duty), reach, front, run, {});
+    const f = { side, sg, p, off, x: mix(rest.x, footX(side, run), amp), restZ: rest.z, stance: p < duty };
+    f.end = stanceFoot(1, reach, front, run, {}, amp);
+    f.beg = stanceFoot(0, reach, front, run, {}, amp);
+    f.sf = f.stance ? stanceFoot(p / duty, reach, front, run, {}, amp) : f.end;
     const lk = m.lock && m.lock[side];
     f.lx = lk ? lk.x : 0; f.lz = lk ? lk.z : 0; f.lyaw = lk ? lk.yaw : 0;
-    f.g = gAt(side, rest.z + f.sf.base + f.lz);
+    f.g0 = gAt(side, rest.z + f.sf.base + f.lz);
+    f.g1 = f.stance ? f.g0 : gAt(side, rest.z + f.beg.base);
+    f.u = f.stance ? 0 : (p - duty) / (1 - duty);
+    f.g = f.stance ? f.g0 : mix(f.g0, f.g1, smooth(f.u));
     feet.push(f);
   }
   const low = Math.min(0, feet[0].g, feet[1].g);
   py += low;
 
-  const hipOf = (side, y) => R['Thigh' + side].clone().sub(R.Pelvis).applyQuaternion(qP).add(V3(R.Pelvis.x + sway, R.Pelvis.y + y, R.Pelvis.z));
-  const ankleOf = (f, sf, w = 1) => {
+  const hipOf = (side, y, q = qP) => R['Thigh' + side].clone().sub(R.Pelvis).applyQuaternion(q).add(V3(R.Pelvis.x + sway, R.Pelvis.y + y, R.Pelvis.z));
+  const ankleOf = (f, sf, w = 1, g = f.g) => {
     const yaw = f.lyaw * w;
     const c = Math.cos(yaw), s = Math.sin(yaw);
-    return V3(f.x + f.lx * w + sf.dz * s, sf.y + f.g, f.restZ + sf.base + f.lz * w + sf.dz * c);
+    return V3(f.x + f.lx * w + sf.dz * s, sf.y + g, f.restZ + sf.base + f.lz * w + sf.dz * c);
   };
+  // 够不着时柔和压低骨盆；摆动脚在落地前、离地后也渐入渐出，避免交接时突降
+  let drop = 0;
   for (const f of feet) {
-    if (!f.stance) continue;
-    const hip = hipOf(f.side, py), an = ankleOf(f, f.sf);
+    const w = f.stance ? 1 : Math.max(1 - smooth(f.u / 0.25), smooth((f.u - 0.7) / 0.3));
+    if (w <= 0) continue;
+    const late = !f.stance && f.u > 0.5;
+    const an = f.stance ? ankleOf(f, f.sf) : late ? ankleOf(f, f.beg, 0, f.g1) : ankleOf(f, f.end, 1, f.g0);
+    const hip = hipOf(f.side, py);
     const h2 = (an.x - hip.x) ** 2 + (an.z - hip.z) ** 2;
-    const maxD = reachFor(2 * D);
+    const maxD = reachFor(6 * D);
     const lim = an.y + Math.sqrt(Math.max(0, maxD * maxD - h2));
-    if (hip.y > lim) py -= hip.y - lim;
+    drop = Math.max(drop, (hip.y - lim) * w);
   }
+  py -= drop;
   pose.offset = [sway, py, 0];
+
+  const cE = rigEuler(qC);
+  const armFrame = rigQuat([cE[0] * mix(0.15, 0.5, run), cE[1] * 0.2, cE[2] * 0.85]);
 
   for (const f of feet) {
     const { side, sg, p } = f;
     const hip = hipOf(side, py);
-    const pole = V3(sg * 0.08, 0, 1);
-    const ik = (t) => solveLimb(R['Thigh' + side], R['Shin' + side], R['Foot' + side], hip, t, pole, V3(0, 0, 1));
+    const pole = V3(sg * 0.06, 0, 1);
+    const ikAt = (h, t) => solveLimb(R['Thigh' + side], R['Shin' + side], R['Foot' + side], h, t, pole, V3(0, 0, 1));
     let s, fq;
     if (f.stance) {
-      s = ik(ankleOf(f, f.sf));
-      fq = rigQuat([f.sf.pitch, f.lyaw, 0]);
+      s = ikAt(hip, ankleOf(f, f.sf));
+      fq = rigQuat([f.sf.pitch - slope * 0.4, f.lyaw, 0]);
     } else {
-      const u = (p - duty) / (1 - duty);
-      const endS = stanceFoot(1, reach, front, run, {});
-      const begS = stanceFoot(0, reach, front, run, {});
-      const t0 = ankleOf(f, endS, 1), t1 = ankleOf(f, begS, 0);
-      // 两端腿形按离地、落地时刻的髋高计算，避免落地前膝盖被拉直
+      const u = f.u;
+      const t0 = ankleOf(f, f.end, 1, f.g0), t1 = ankleOf(f, f.beg, 0, f.g1);
       const hipAt = (ph) => {
-        const q = rigQuat(torso(frac(ph), duty, A, run, m).Pelvis);
-        const y = pelvisY(frac(ph), duty, reach, front, run) * (m.locked ? 1 : A) - (m.dip || 0) + low;
-        return R['Thigh' + side].clone().sub(R.Pelvis).applyQuaternion(q).add(V3(R.Pelvis.x + sway, R.Pelvis.y + y, R.Pelvis.z));
+        const q = rigQuat(torso(frac(ph), A, run, m).Pelvis);
+        return hipOf(side, baseY(ph) + low, q);
       };
-      const offPh = side === 'L' ? 0 : 0.5;
-      const h0 = hipAt(duty - offPh), h1 = hipAt(-offPh);
-      const ikAt = (h, t) => solveLimb(R['Thigh' + side], R['Shin' + side], R['Foot' + side], h, t, pole, V3(0, 0, 1));
-      const a = ikAt(h0, t0), b = ikAt(h1, t1);
+      const h0 = hipAt(duty - f.off), h1 = hipAt(-f.off);
       const ang = (q, hh) => {
         const t = q.mid.clone().sub(hh), k = q.end.clone().sub(q.mid);
         const th = Math.atan2(t.z, -t.y);
         return { th, kn: th - Math.atan2(k.z, -k.y) };
       };
-      const A0 = ang(a, h0), A1 = ang(b, h1);
+      const A0 = ang(ikAt(h0, t0), h0), A1 = ang(ikAt(h1, t1), h1);
       const thC = (v) => both(WALK_SWING_THIGH, RUN_SWING_THIGH, v, run) * D;
       const knC = (v) => both(WALK_SWING_KNEE, RUN_SWING_KNEE, v, run) * D;
       const e = smooth(u);
-      const th = mix(mix(A0.th, A1.th, e), thC(u) + (A0.th - thC(0)) * (1 - smooth(u / 0.45)) + (A1.th - thC(1)) * smooth((u - 0.55) / 0.45), amp);
-      const kn = Math.max(0.06, mix(mix(A0.kn, A1.kn, e), knC(u) + (A0.kn - knC(0)) * (1 - smooth(u / mix(0.25, 0.12, run))) + (A1.kn - knC(1)) * smooth((u - 0.75) / 0.25), amp));
-      const pitch = mix(mix(endS.pitch, begS.pitch, e), both(WALK_SWING_PITCH, RUN_SWING_PITCH, u, run) * D, amp);
-      // 由腿形得到脚的目标点，再交给 IK
-      const tz = L1 * Math.sin(th) + L2 * Math.sin(th - kn);
-      const ty = -(L1 * Math.cos(th) + L2 * Math.cos(th - kn));
-      const tx = mix(t0.x, t1.x, e);
-      const tgt = V3(tx, hip.y + ty, hip.z + tz);
-      // 两端贴合支撑落点
-      const w0 = 1 - smooth(u / mix(0.12, 0.06, run)), w1 = smooth((u - 0.85) / 0.15);
-      // 离地、落地两端平滑贴合支撑落点
-      tgt.addScaledVector(t0.clone().sub(h0).add(hip).sub(tgt), w0);
-      tgt.addScaledVector(t1.clone().sub(h1).add(hip).sub(tgt), w1);
-      tgt.lerp(t0, 1 - smooth(u / 0.03)).lerp(t1, smooth((u - 0.97) / 0.03));
+      // 关键帧腿形叠加两端修正，修正量沿整段平滑过渡
+      const shape = (c, a0, a1) => c(u) + (a0 - c(0)) * (1 - u) ** 2 + (a1 - c(1)) * u * u;
+      const k = smooth(amp);
+      const th = mix(mix(A0.th, A1.th, e) + 0.25 * Math.sin(Math.PI * u) * amp, shape(thC, A0.th, A1.th), k);
+      const kn = Math.max(0.08, mix(mix(A0.kn, A1.kn, e) + 0.5 * Math.sin(Math.PI * u) * Math.min(1, amp * 2), shape(knC, A0.kn, A1.kn), k));
+      const pitch = mix(mix(f.end.pitch, f.beg.pitch, e), both(WALK_SWING_PITCH, RUN_SWING_PITCH, u, run) * D * amp, k);
+      const o0 = t0.clone().sub(h0), o1 = t1.clone().sub(h1);
+      const off = V3(mix(o0.x, o1.x, e), -(L1 * Math.cos(th) + L2 * Math.cos(th - kn)), L1 * Math.sin(th) + L2 * Math.sin(th - kn));
+      // 用两端残差保证与支撑期严格衔接
+      const r0 = o0.clone().sub(V3(o0.x, -(L1 * Math.cos(A0.th) + L2 * Math.cos(A0.th - A0.kn)), L1 * Math.sin(A0.th) + L2 * Math.sin(A0.th - A0.kn)));
+      const r1 = o1.clone().sub(V3(o1.x, -(L1 * Math.cos(A1.th) + L2 * Math.cos(A1.th - A1.kn)), L1 * Math.sin(A1.th) + L2 * Math.sin(A1.th - A1.kn)));
+      off.add(r0.lerp(r1, e));
+      const tgt = hip.clone().add(off);
+      // 两端与当前髋高的偏差平滑抵消，保证交接处位置连续
+      tgt.y += drop * Math.min(1, 1 - smooth(u / 0.3) + smooth((u - 0.7) / 0.3));
       // 鞋底离地余量
       const ro = rollAnkle(pitch, {});
-      const clear = mix(0.01, 0.03, run) * Math.sin(Math.PI * u) * amp;
+      const clear = mix(0.008, 0.012, run) * Math.sin(Math.PI * u) * Math.min(1, amp * 1.5);
       const floor = ro.dy + f.g + clear;
       if (tgt.y < floor) tgt.y = floor;
-      s = ik(tgt);
-      fq = rigQuat([pitch, f.lyaw * (1 - e), 0]);
+      s = ikAt(hip, tgt);
+      fq = rigQuat([pitch - slope * 0.4 * (1 - Math.sin(Math.PI * u)), f.lyaw * (1 - e), 0]);
     }
     pose['Thigh' + side] = local(qP, s.q1);
     pose['Shin' + side] = local(s.q1, s.q2);
     pose['Foot' + side] = local(s.q2, fq);
 
     // 手臂与同侧腿反向摆动；肘与腕依次滞后
-    const ph = p * TAU - mix(0.25, 0.15, run);
-    const sw = -Math.cos(ph); // 正为向前
-    const el = -Math.cos(ph - 50 * D);
-    const fwdK = sw * 0.5 + 0.5, elK = el * 0.5 + 0.5;
-    const swing = (sw * mix(32, 48, run) + mix(4, 0, run)) * D * A + T.lean * mix(0.75, 0.6, run);
-    const out = mix(0.26, mix(0.22, 0.24, run) + (1 - fwdK) * mix(0.03, 0.1, run), A);
-    const flex = mix(6 * D, mix(mix(8, 33, elK), mix(52, 108, elK), run) * D, A);
-    const inward = mix(0.1, mix(0.1 + 0.12 * elK, 0.05 + 0.15 * elK, run), A);
-    armPose(pose, side, sg, swing, out, flex, inward, mix(0.6, 0.8, run));
-    // 手腕拖拽：与前臂速度反向
-    const vel = Math.sin(ph - 50 * D);
-    pose['Hand' + side] = [(0.06 + vel * mix(15, 18, run) * D) * A, -sg * 0.15 * A, -sg * (0.08 + 0.06 * vel) * A];
+    const sw = cycle(ARM_SWING, p);
+    const el = cycle(ELBOW, p);
+    const elK = el * 0.5 + 0.5;
+    const swing = mix(IDLE_SWING, (sw * mix(15, 27, run) + mix(0, -8, run)) * D, A);
+    const abd = mix(IDLE_ABD, (mix(23.5, 26, run) + 1.5 * (1 - Math.abs(sw))) * D + Math.abs(T.bank) * 0.35, A);
+    const flex = mix(IDLE_FLEX, mix(mix(12, 24, elK), mix(68, 90, elK), run) * D, A);
+    const inward = mix(0.02, mix(0.02 + 0.04 * elK, 0.06 + 0.05 * elK, run), A);
+    armPose(pose, side, sg, swing, abd, flex, inward, armFrame, qC);
+    const vel = cycle(ELBOW, p + 0.03) - cycle(ELBOW, p - 0.03);
+    pose['Hand' + side] = [(0.04 + vel * mix(0.35, 0.4, run)) * A, -sg * 0.08 * A, sg * 0.04 * A];
   }
   return pose;
 }
 
-// 停步回稳：屈膝下沉、身体后仰再回弹
-export function settlePose(pose, k, lean, ground = null) {
+// 站立双腿：按骨盆位移与脚下高度解算，脚掌始终贴地
+function standLegs(pose, gl = 0, gr = 0) {
   const o = pose.offset || [0, 0, 0];
-  const w = smooth(Math.abs(k) / 0.25);
-  const blend = (n, v) => { const c = pose[n] || [0, 0, 0]; pose[n] = [mix(c[0], v[0], w), mix(c[1], v[1], w), mix(c[2], v[2], w)]; };
-  const drop = Math.max(0, k) * 0.035;
-  const P = pose.Pelvis || [0, 0, 0];
-  const pel = [P[0] + lean * 0.3, P[1], P[2]];
-  const qP = rigQuat(pel);
-  const off = V3(o[0], o[1] - drop, o[2]);
-  const pp = R.Pelvis.clone().add(off);
-  pose.offset = off.toArray();
-  pose.Pelvis = pel;
-  for (const [side, sg] of [['L', 1], ['R', -1]]) {
+  const qP = rigQuat(pose.Pelvis || [0, 0, 0]);
+  const pp = R.Pelvis.clone().add(V3(o[0], o[1], o[2]));
+  for (const [side, sg, g] of [['L', 1, gl], ['R', -1, gr]]) {
     const hip = R['Thigh' + side].clone().sub(R.Pelvis).applyQuaternion(qP).add(pp);
     const ft = R['Foot' + side].clone();
-    if (ground) ft.y += ground[side];
-    const s = solveLimb(R['Thigh' + side], R['Shin' + side], R['Foot' + side], hip, ft, V3(sg * 0.1, 0, 1), V3(0, 0, 1));
-    blend('Thigh' + side, local(qP, s.q1));
-    blend('Shin' + side, local(s.q1, s.q2));
-    blend('Foot' + side, local(s.q2, new THREE.Quaternion()));
-    const ua = pose['UpperArm' + side] || [0, 0, 0];
-    pose['UpperArm' + side] = [ua[0] - k * 0.4, ua[1], ua[2] + sg * Math.max(0, k) * 0.18];
-    const fa = pose['Forearm' + side] || [0, 0, 0];
-    pose['Forearm' + side] = [fa[0] - Math.max(0, k) * 0.25, fa[1], fa[2]];
+    ft.y += g;
+    const s = solveLimb(R['Thigh' + side], R['Shin' + side], R['Foot' + side], hip, ft, V3(sg * 0.06, 0, 1), V3(0, 0, 1));
+    pose['Thigh' + side] = local(qP, s.q1);
+    pose['Shin' + side] = local(s.q1, s.q2);
+    pose['Foot' + side] = local(s.q2, new THREE.Quaternion());
   }
+  return pose;
+}
+
+// 停步回稳：膝盖轻轻一软，吸收余下的惯性
+export function settlePose(pose, k, ground = null) {
+  const o = pose.offset || [0, 0, 0];
+  const v = Math.max(0, k);
+  pose.offset = [o[0], o[1] - v * 0.012, o[2]];
+  standLegs(pose, ground ? ground.L : 0, ground ? ground.R : 0);
   const add = (n, x) => { const r = pose[n] || [0, 0, 0]; pose[n] = [r[0] + x, r[1], r[2], r[3] || 0]; };
-  add('Spine', lean * 0.45); add('Chest', lean * 0.25); add('Head', -lean * 0.4 + k * 0.08);
+  add('Spine', v * 0.025); add('Chest', v * 0.012); add('Head', -v * 0.03);
   return pose;
 }
 
@@ -490,18 +510,13 @@ export function reachPose(k, t = 0) {
 
 // 站立时双脚贴合不平地面
 export function standOnSlope(pose, L, R) {
-  if (Math.abs(L) < 0.01 && Math.abs(R) < 0.01) return pose;
+  if (Math.abs(L) < 0.004 && Math.abs(R) < 0.004) return pose;
   // 起伏较大时只适度屈膝，避免单腿折起
-  L = Math.max(-0.02, Math.min(0.02, L)); R = Math.max(-0.02, Math.min(0.02, R));
+  L = clamp(L, -0.02, 0.02); R = clamp(R, -0.02, 0.02);
   const low = Math.min(0, L, R);
-  pose.offset = [0, low, 0];
-  for (const [side, h] of [['L', L], ['R', R]]) {
-    const { thigh, knee } = legIK(0, HIP + low - ANKLE - h);
-    pose['Thigh' + side] = [thigh, 0, 0];
-    pose['Shin' + side] = [knee, 0, 0];
-    pose['Foot' + side] = [-(thigh + knee), 0, 0];
-  }
-  return pose;
+  const o = pose.offset || [0, 0, 0];
+  pose.offset = [o[0], o[1] + low, o[2]];
+  return standLegs(pose, L, R);
 }
 
 export function idlePose(t) {
@@ -525,14 +540,23 @@ export function aliveIdle(t, look = 1) {
   const seg = 7, i = Math.floor(t / seg), u = (t % seg) / seg;
   const h = Math.sin(i * 12.9898) * 43758.5453, r = h - Math.floor(h);
   const side = r < 0.5 ? 1 : -1;
-  const env = smooth(Math.min(1, Math.max(0, (u - 0.15) / 0.15))) * (1 - smooth(Math.min(1, Math.max(0, (u - 0.6) / 0.18))));
+  const env = smooth((u - 0.15) / 0.15) * (1 - smooth((u - 0.6) / 0.18));
   const yaw = side * (0.35 + r * 0.25) * env * look;
   const tilt = (r > 0.6 ? -0.1 : 0.06) * env * look;
-  pose.Spine = [b * 0.018, yaw * 0.12, Math.sin(t * 0.5) * 0.012];
-  pose.Chest = [-b * 0.03, yaw * 0.2, 0];
-  pose.Neck = [b * 0.01, yaw * 0.3, 0];
-  pose.Head = [tilt + b * 0.01, yaw * 0.5 + Math.sin(t * 0.37) * 0.05, side * 0.06 * env * look];
-  pose.UpperArmL = [b * 0.015, 0, -0.12 + b * 0.02];
-  pose.UpperArmR = [b * 0.015, 0, 0.12 - b * 0.02];
+  // 放松的对立式站姿：重心缓缓落在一侧腿上
+  const c = 0.75 + 0.25 * Math.sin(t * 0.31);
+  pose.offset = [0.005 * c, -0.002, 0];
+  pose.Pelvis = [0, 0.03 * c, 0.025 * c];
+  pose.Spine = [b * 0.012, yaw * 0.12 - 0.015 * c, -0.022 * c];
+  pose.Chest = [-b * 0.022, yaw * 0.2 - 0.02 * c, -0.014 * c];
+  pose.Neck = [b * 0.008, yaw * 0.3, 0.01 * c];
+  pose.Head = [tilt + b * 0.008, yaw * 0.5 + Math.sin(t * 0.37) * 0.05, side * 0.06 * env * look + 0.01 * c];
+  standLegs(pose);
+  const qC = rigQuat(pose.Pelvis).multiply(rigQuat(pose.Spine)).multiply(rigQuat(pose.Chest));
+  const cE = rigEuler(qC);
+  const frame = rigQuat([cE[0] * 0.15, cE[1] * 0.2, cE[2] * 0.6]);
+  for (const [sd, sg] of [['L', 1], ['R', -1]]) {
+    armPose(pose, sd, sg, IDLE_SWING + b * 0.01, IDLE_ABD + b * 0.012, IDLE_FLEX + (sg < 0 ? 0.04 : 0), 0.02, frame, qC);
+  }
   return pose;
 }
