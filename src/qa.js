@@ -9,7 +9,7 @@ export function installQA(game) {
 
   function clear(space = 'island') {
     skip.cancel(); skip.fx.clear(); skip.setSpecial(null);
-    game.prints.clear(); game.dust.clear(); boy.speed = 0; boy.gaitAmt = 0; boy.jog = 0;
+    game.prints.clear(); game.dust.clear(); boy.speed = 0; boy.gaitAmt = 0; boy.jog = 0; boy.resetGait();
     furniture.reset();
     orbit.fixed = null;
     game.camera.fov = game.camera.aspect < 1 ? 68 : 50; game.camera.updateProjectionMatrix();

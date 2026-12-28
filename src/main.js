@@ -15,7 +15,7 @@ import { createDust } from './world/dust.js';
 import { createFoliage } from './world/foliage.js';
 import { createDecor } from './world/decor.js';
 import { createPost } from './world/post.js';
-import { gaitDuty, gaitPose } from './character/gait.js';
+import { gaitDuty, gaitFront, gaitPose } from './character/gait.js';
 import { createBeachLife } from './world/beachLife.js';
 import { Exploration } from './gameplay/exploration.js';
 import { onDock } from './world/expansionLayout.js';
@@ -79,13 +79,13 @@ async function boot() {
     if (game.space !== 'island' || boy.gaitAmt < 0.3 || lay) return;
     // 落脚点：按当前步态相位推算脚掌位置
     const duty = gaitDuty(boy.jog);
-    const ahead = boy.stride * duty * 0.5 * boy.gaitAmt + 0.02;
+    const ahead = boy.stride * duty * gaitFront(boy.jog) + 0.02;
     const k = side === 'L' ? 0.08 : -0.08, fx = Math.sin(boy.yaw), fz = Math.cos(boy.yaw);
     foot.set(boy.position.x + fx * ahead + fz * k, 0, boy.position.z + fz * ahead - fx * k);
     prints.add(foot.x, foot.z, boy.yaw, side);
     if (boy.jog > 0.45) {
       // 蹬地的后脚扬起细沙
-      const back = -boy.stride * duty * 0.5 - 0.04;
+      const back = -boy.stride * duty * (1 - gaitFront(boy.jog)) - 0.04;
       dust.puff(boy.position.x + fx * back - fz * k, boy.position.z + fz * back + fx * k, -fx, -fz, 4, boy.jog);
     }
   };

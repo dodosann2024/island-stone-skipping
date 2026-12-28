@@ -77,6 +77,7 @@ export class CharacterController {
     this.onStep = null;
     this.time = 0;
     this.stride = gaitStride(0);
+    this.resetGait();
     this.resetJump();
   }
 
@@ -140,12 +141,20 @@ export class CharacterController {
   place(x, y, z, yaw = this.yaw) {
     this.position.set(x, y, z);
     this.yaw = yaw;
+    this.lastYaw = yaw;
+    this.turnRate = 0;
     this.resetJump();
     this.root.position.copy(this.position);
     this.root.rotation.set(0, yaw, 0);
     this.pivot.position.set(0, 0, 0);
     this.pivot.rotation.set(0, 0, 0);
     this.root.updateMatrixWorld(true);
+  }
+
+  resetGait() {
+    this.motion = { locked: true, accel: 0, bank: 0, dip: 0, nod: 0, look: 0 };
+    this.turnRate = 0; this.accelS = 0; this.settle = 0; this.settleV = 0; this.wasMoving = false;
+    this.gaitSpeed = 0; this.lastYaw = this.yaw;
   }
 
   // 请求跳跃；落地前 0.1 秒内按下也会被缓存
@@ -159,20 +168,34 @@ export class CharacterController {
     if (this.locked) return;
     const mag = Math.min(1, move.length());
     const target = mag > 0.05 ? (run ? 2.05 : 0.95 * Math.max(0.5, Math.min(1, mag / 0.6))) : 0;
+    const prevSpeed = this.speed;
     if (!this.air) {
-      this.speed += (target - this.speed) * (1 - Math.exp(-dt * (target > this.speed ? 7 : 9)));
-      if (this.speed < 0.02 && !target) this.speed = 0;
+      // 起步稍缓、停下柔和减速
+      const rate = target > this.speed ? (run ? 5 : 6.5) : target ? 5 : 6.5;
+      this.speed += (target - this.speed) * (1 - Math.exp(-dt * rate));
+      if (!target) this.speed = Math.max(0, this.speed - dt * 0.35);
+      if (this.speed < 0.03 && !target) this.speed = 0;
     } else if (target) this.speed += (Math.max(target, 1.3) - this.speed) * (1 - Math.exp(-dt * 5));
     else this.speed *= Math.exp(-dt * 4);
     if (target) {
       const want = Math.atan2(move.x, move.z);
       let d = want - this.yaw;
       d = Math.atan2(Math.sin(d), Math.cos(d));
-      this.yaw += d * (1 - Math.exp(-dt * (this.air ? 5 : 11)));
+      this.yaw += d * (1 - Math.exp(-dt * (this.air ? 5 : 9.5)));
     }
-    const wantRun = run && target ? 1 : 0;
-    if (!this.air) this.jog += (wantRun - this.jog) * (1 - Math.exp(-dt * (wantRun ? 6 : 5)));
-    this.stride = gaitStride(this.jog);
+    // 走跑混合由平滑后的速度驱动，停下时随减速自然回到走路
+    if (!this.air) {
+      this.gaitSpeed += (this.speed - this.gaitSpeed) * (1 - Math.exp(-dt * 10));
+      const bySpeed = THREE.MathUtils.smoothstep(this.gaitSpeed, 1.0, 1.85);
+      const wantRun = run && target ? Math.max(bySpeed, 0.15 * THREE.MathUtils.smoothstep(this.speed, 0.4, 1.0)) : bySpeed;
+      this.jog += (wantRun - this.jog) * (1 - Math.exp(-dt * 8));
+      const wantAmt = this.speed > 0.04 || target ? THREE.MathUtils.smoothstep(this.speed, 0.03, 0.6) : 0;
+      this.gaitAmt += (wantAmt - this.gaitAmt) * (1 - Math.exp(-dt * (wantAmt > this.gaitAmt ? 9 : 6)));
+      if (this.gaitAmt < 0.002 && !wantAmt) this.gaitAmt = 0;
+    }
+    // 有效步幅随速度伸缩，相位与脚的落点共用同一个步幅，支撑脚不打滑
+    const len = THREE.MathUtils.lerp(0.45, 1, THREE.MathUtils.smoothstep(this.gaitAmt, 0, 1));
+    this.stride = gaitStride(this.jog) * len;
     const step = this.speed * dt;
     if (step > 0) {
       const { x, z } = this.position;
@@ -198,7 +221,8 @@ export class CharacterController {
       if (this.blocked) this.speed *= 0.8;
       if (!this.air) {
         const prev = this.phase;
-        this.phase = (this.phase + moved / this.stride) % 1;
+        const ds = Math.hypot(this.position.x - x, this.position.z - z);
+        this.phase = (this.phase + ds / this.stride) % 1;
         if ((prev < 0.5 && this.phase >= 0.5) || this.phase < prev) this.onStep?.(this.phase < prev ? 'L' : 'R');
       }
     }
@@ -248,7 +272,7 @@ export class CharacterController {
     this.root.position.copy(this.position);
     this.root.rotation.set(0, this.yaw, 0);
 
-    this.gaitAmt += ((this.speed > 0.05 ? Math.min(1, this.speed / 0.7) : 0) - this.gaitAmt) * (1 - Math.exp(-dt * 8));
+    this.updateMotion(dt, prevSpeed, target);
     // 左右脚按各自落点贴合坡面与台阶
     const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
     const surf = world.surfaceAt || world.getTerrainHeight;
@@ -261,10 +285,15 @@ export class CharacterController {
     this.idleT = this.speed > 0.05 || this.override || this.air ? 0 : (this.idleT || 0) + dt;
     this.lookAmt = (this.lookAmt || 0) + ((this.idleT > 1.2 ? 1 : 0) - (this.lookAmt || 0)) * Math.min(1, dt * 3);
     let pose = standOnSlope(aliveIdle(this.time, this.lookAmt * (1 - this.look.w * 0.8)), this.air ? 0 : rel('L', 0), this.air ? 0 : rel('R', 0));
-    this.applyLook(pose, dt);
-    if (this.gaitAmt > 0.01) {
-      pose = blendPose(pose, gaitPose(this.phase, this.stride, this.gaitAmt, this.jog, this.air ? null : rel), Math.min(1, this.gaitAmt * 2));
+    if (this.gaitAmt > 0.005) {
+      const gp = gaitPose(this.phase, this.stride, this.gaitAmt, this.jog, this.air ? null : rel, this.motion);
+      pose = blendPose(pose, gp, THREE.MathUtils.smoothstep(this.gaitAmt, 0, 0.35));
+    } else if (Math.abs(this.settle) > 0.0005) {
+      // 停步后的轻微回稳
+      const s = pose.Spine; pose.Spine = [s[0] + this.settle * 0.05, s[1], s[2]];
+      const h = pose.Head; pose.Head = [h[0] + this.settle * 0.04, h[1], h[2]];
     }
+    this.applyLook(pose, dt);
     if (this.air) this.lastAir = jumpPose(this.airT, this.vy, this.gaitAmt);
     this.airBlend += ((this.air ? 1 : 0) - this.airBlend) * (1 - Math.exp(-dt * (this.air ? 22 : 16)));
     if (this.lastAir && this.airBlend > 0.01) pose = blendPose(pose, this.lastAir, this.airBlend);
@@ -286,6 +315,33 @@ export class CharacterController {
     }
     if (this.override) pose = this.override(pose, dt) || pose;
     this.setPose(pose);
+  }
+
+  // 加速前倾、刹车回正、转弯侧倾与停步回稳
+  updateMotion(dt, prevSpeed, target) {
+    const M = this.motion;
+    if (dt <= 0) return;
+    let dy = this.yaw - this.lastYaw;
+    dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    this.lastYaw = this.yaw;
+    const rate = this.override || this.speed < 0.1 ? 0 : THREE.MathUtils.clamp(dy / dt, -8, 8);
+    this.turnRate += (rate - this.turnRate) * (1 - Math.exp(-dt * 7));
+    const acc = THREE.MathUtils.clamp((this.speed - prevSpeed) / dt, -12, 12);
+    this.accelS += (acc - this.accelS) * (1 - Math.exp(-dt * 6));
+    const moving = this.speed > 0.25;
+    if (this.wasMoving && !target && this.speed < 0.3) { this.settleV += 6 + 6 * this.jog; this.wasMoving = false; }
+    if (moving && target) this.wasMoving = true;
+    // 阻尼弹簧
+    this.settleV += (-90 * this.settle - 11 * this.settleV) * dt;
+    this.settle += this.settleV * dt;
+    const sp = THREE.MathUtils.clamp(this.speed / 2.05, 0, 1);
+    // 向左转（yaw 增大）时身体向左侧倾，即负的 Z 旋转
+    const bank = -THREE.MathUtils.clamp(this.turnRate * 0.045, -0.16, 0.16) * (0.35 + 0.65 * sp);
+    M.bank += (bank - M.bank) * (1 - Math.exp(-dt * 8));
+    M.look = THREE.MathUtils.clamp(this.turnRate * 0.04, -0.18, 0.18) * this.gaitAmt;
+    M.accel = THREE.MathUtils.clamp(this.accelS * 0.012, -0.07, 0.08) * this.gaitAmt + this.settle * 0.04;
+    M.dip = Math.max(0, this.settle) * 0.004;
+    M.nod = this.settle * 0.05;
   }
 
   act(kind, dur, face = null) {

@@ -161,3 +161,52 @@ export function sym(pose, part, x = 0, y = 0, z = 0) {
   pose[part + 'R'] = [x, -y, -z];
   return pose;
 }
+
+// 静止骨架（米，角色空间：+X 为左手侧，+Y 向上，+Z 朝前）
+// 旋转约定（Rig.rot 在角色空间施加）：
+//   +X：向下的肢体向后摆（屈膝），向上的躯干前倾，脚尖下压（跖屈）
+//   -X：大腿/上臂前摆，屈肘，脚尖上勾（背屈）
+//   +Y：朝左转；+Z：左侧抬起、躯干向右倾
+export const RIG_REST = (() => {
+  const s = SCALE.child.modelScale;
+  const t = {
+    Pelvis: [0, 0.305, -0.01], Spine: [0, 0.39, -0.008], Chest: [0, 0.485, -0.005], Neck: [0, 0.6, -0.005], Head: [0, 0.652, 0],
+    UpperArmL: [0.095, 0.56, -0.01], ForearmL: [0.138, 0.455, -0.016], HandL: [0.16, 0.36, -0.006],
+    ThighL: [0.062, 0.305, -0.012], ShinL: [0.065, 0.185, -0.022], FootL: [0.07, 0.072, -0.024],
+  };
+  const o = {};
+  for (const [k, v] of Object.entries(t)) {
+    o[k] = new THREE.Vector3(...v).multiplyScalar(s);
+    if (k.endsWith('L')) o[k.slice(0, -1) + 'R'] = new THREE.Vector3(-v[0], v[1], v[2]).multiplyScalar(s);
+  }
+  return o;
+})();
+
+export const rigQuat = (e) => new THREE.Quaternion().setFromEuler(new THREE.Euler(e[0], e[1], e[2], 'YXZ'));
+export const rigEuler = (q) => { const e = new THREE.Euler().setFromQuaternion(q, 'YXZ'); return [e.x, e.y, e.z]; };
+
+function limbFrame(dir, side) {
+  const y = dir.clone().normalize();
+  const x = side.clone().addScaledVector(y, -side.dot(y)).normalize();
+  const z = new THREE.Vector3().crossVectors(x, y);
+  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+}
+
+// 两段式 IK：返回上段与下段在角色空间的累计旋转，关节朝 pole 方向弯折
+export function solveLimb(a, b, c, root, target, pole, restBend) {
+  const l1 = a.distanceTo(b), l2 = b.distanceTo(c);
+  const to = target.clone().sub(root);
+  const d = THREE.MathUtils.clamp(to.length(), Math.abs(l1 - l2) + 0.02, (l1 + l2) * 0.999);
+  const n = to.normalize();
+  const along = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
+  const h = Math.sqrt(Math.max(0, l1 * l1 - along * along));
+  const p = pole.clone().addScaledVector(n, -pole.dot(n)).normalize();
+  const mid = root.clone().addScaledVector(n, along).addScaledVector(p, h);
+  const end = root.clone().addScaledVector(n, d);
+  const hinge = new THREE.Vector3().crossVectors(n, p).normalize();
+  const r1 = b.clone().sub(a).normalize(), r2 = c.clone().sub(b).normalize();
+  const restHinge = new THREE.Vector3().crossVectors(r1, restBend).normalize();
+  const q1 = limbFrame(mid.clone().sub(root), hinge).multiply(limbFrame(r1, restHinge).invert());
+  const q2 = limbFrame(end.clone().sub(mid), hinge).multiply(limbFrame(r2, restHinge).invert());
+  return { q1, q2, mid, end };
+}
