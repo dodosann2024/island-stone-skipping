@@ -1,19 +1,20 @@
 import * as THREE from 'three';
 import { loadModel } from '../world/assets.js';
 import { Rig, RIG_REST, solveLimb, rigQuat } from './rig.js';
-import { gouacheCharacter, leatherMaterial } from './characterMaterial.js';
+import { gouacheCharacter, leatherMaterial, painterlyCharacter } from './characterMaterial.js';
 import { Expressions } from './expressions.js';
 import { Animator } from './animator.js';
-import { GAITS, ANKLE_H } from './clips.js';
+import { GAITS, footGeom } from './clips.js';
 
 const JUMP_V = 5.6, GRAVITY = 15;
-const LEG_LEN = RIG_REST.LeftUpLeg.distanceTo(RIG_REST.LeftLeg) + RIG_REST.LeftLeg.distanceTo(RIG_REST.LeftFoot);
+const legLen = () => RIG_REST.LeftUpLeg.distanceTo(RIG_REST.LeftLeg) + RIG_REST.LeftLeg.distanceTo(RIG_REST.LeftFoot);
 const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _v = new THREE.Vector3(), _m = new THREE.Matrix4();
 const UP = new THREE.Vector3(0, 1, 0);
-const HEEL = new THREE.Vector3(0, -ANKLE_H, -0.05), BALL = new THREE.Vector3(0, -ANKLE_H, 0.1);
+const heelBall = () => { const g = footGeom(); return [new THREE.Vector3(0, -g.ankleH, g.heelZ), new THREE.Vector3(0, -g.ankleH, g.ballZ)]; };
 const _e2 = new THREE.Euler(), _qy = new THREE.Quaternion();
 export function refOf(ankle, fq) {
   _e2.setFromQuaternion(fq, 'YXZ');
+  const [HEEL, BALL] = heelBall();
   const piv = _e2.x > 0 ? BALL : HEEL;
   _qy.setFromAxisAngle(UP, _e2.y);
   return ankle.clone().add(piv.clone().applyQuaternion(fq)).sub(piv.clone().applyQuaternion(_qy));
@@ -23,7 +24,7 @@ const damp = (a, b, r, dt) => a + (b - a) * (1 - Math.exp(-dt * r));
 
 export class CharacterController {
   static async create(scene) {
-    const [model, sandals] = await Promise.all([loadModel('island_boy_v19'), loadModel('sandals_pair_opt')]);
+    const [model, sandals] = await Promise.all([loadModel('botw_hero_v20'), loadModel('sandals_pair_opt')]);
     return new CharacterController(scene, { model, sandals });
   }
 
@@ -37,8 +38,12 @@ export class CharacterController {
 
     this.rig = new Rig(a.model);
     this.face = new Expressions();
-    const bodyMat = gouacheCharacter(this.rig.body.material);
-    for (const m of this.rig.meshes) m.material = m.name === 'Face' ? gouacheCharacter(m.material, { face: this.face.uniform, key: 'face' }) : bodyMat;
+    if (this.rig.mixamo) {
+      for (const m of this.rig.meshes) m.material = painterlyCharacter(m.material);
+    } else {
+      const bodyMat = gouacheCharacter(this.rig.body.material);
+      for (const m of this.rig.meshes) m.material = m.name === 'Face' ? gouacheCharacter(m.material, { face: this.face.uniform, key: 'face' }) : bodyMat;
+    }
     this.pivot.add(this.rig.model);
     this.anim = new Animator(this.rig);
     this.gesture = null;
@@ -77,6 +82,7 @@ export class CharacterController {
 
   makeHatProp() {
     const src = this.rig.parts.Hat;
+    if (!src) { const m = new THREE.Group(); m.visible = false; return m; }
     const geo = src.geometry.clone();
     geo.deleteAttribute('skinIndex'); geo.deleteAttribute('skinWeight');
     geo.computeBoundingBox();
@@ -321,6 +327,7 @@ export class CharacterController {
       this.root.updateMatrixWorld(true);
       if (!this.air) this.footIK(dt, world, true);
     } else this.external = false;
+    R.relaxFingers?.();
   }
 
   // 动画之后的双脚地形 IK：射线取地面高度与法线，下沉骨盆，两段式 IK，支撑脚锁定
@@ -381,7 +388,7 @@ export class CharacterController {
       const hip = T.position.clone().applyQuaternion(hq).add(hp);
       const tgt = it.l.clone(); tgt.y += it.f.g;
       const horiz = Math.hypot(tgt.x - hip.x, tgt.z - hip.z);
-      const reach = LEG_LEN * 0.985;
+      const reach = legLen() * 0.985;
       const maxUp = Math.sqrt(Math.max(0, reach * reach - horiz * horiz));
       const need = (tgt.y + maxUp) - hip.y;
       if (it.planted && need < drop) drop = Math.max(-0.35, need);
@@ -402,13 +409,13 @@ export class CharacterController {
       const tgt = it.l.clone();
       tgt.y += it.f.g;
       // 摆动脚也不得低于地面
-      const minY = it.f.g + ANKLE_H * 0.9;
+      const minY = it.f.g + footGeom().ankleH * 0.9;
       if (tgt.y < minY) tgt.y = minY;
       const ik = solveLimb(RIG_REST[S + 'UpLeg'], RIG_REST[S + 'Leg'], RIG_REST[S + 'Foot'], hip, tgt, pole, new THREE.Vector3(0, 0, 1));
       T.quaternion.copy(hqInv).multiply(ik.q1);
       K.quaternion.copy(ik.q1).invert().multiply(ik.q2);
       const tilt = new THREE.Quaternion().setFromUnitVectors(UP, it.f.n);
-      const contact = it.planted ? 1 : 1 - THREE.MathUtils.smoothstep(it.l.y - ANKLE_H, 0.02, 0.12);
+      const contact = it.planted ? 1 : 1 - THREE.MathUtils.smoothstep(it.l.y - footGeom().ankleH, 0.02, 0.12);
       const fq = new THREE.Quaternion().slerp(tilt, contact * 0.85).multiply(it.fq);
       F.quaternion.copy(ik.q2).invert().multiply(fq);
     }

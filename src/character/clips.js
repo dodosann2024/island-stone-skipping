@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BONES, PARENT, RIG_REST, rigQuat, rigEuler, solveLimb, canon, ALIAS } from './rig.js';
+import { BONES, PARENT, RIG_REST, rigQuat, rigEuler, solveLimb, canon, ALIAS, REST_ARM_OUT, FOOT } from './rig.js';
 
 const D = Math.PI / 180;
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -70,7 +70,7 @@ export class Pose {
   arm(S, swing, out, flex, twist = 0, wrist = 0) {
     const s = S === 'Left' ? 1 : -1;
     // 静止姿态外展 14°，out 为相对竖直的外展角
-    this.set(S + 'UpperArm', swing, s * twist, s * (out - 14 * D));
+    this.set(S + 'UpperArm', swing, s * twist, s * (out - REST_ARM_OUT));
     this.set(S + 'Forearm', -flex, 0, 0);
     this.set(S + 'Hand', wrist, 0, 0);
   }
@@ -97,13 +97,14 @@ export class Pose {
 const KEY = Object.fromEntries(Object.entries(ALIAS).map(([a, b]) => [b, a]));
 
 // 脚掌几何（相对踝关节）
-export const ANKLE_H = RIG_REST.LeftFoot.y;
-const HEEL = V(0, -ANKLE_H, -0.05), BALL = V(0, -ANKLE_H, 0.1);
+export const ANKLE_H = RIG_REST.LeftFoot.y; // 仅作兼容保留，实际取值见 footGeom()
+const HEEL = { get z() { return FOOT.heelZ; } }, BALL = { get z() { return FOOT.ballZ; } };
+export const footGeom = () => FOOT;
 // 由平放时踝下地面点 ref 与脚掌俯仰求踝关节位置
 export function ankleFor(ref, pitch, yaw = 0, out = V()) {
-  const piv = pitch > 0 ? BALL : HEEL;
+  const piv = V(0, -FOOT.ankleH, pitch > 0 ? BALL.z : HEEL.z);
   const q = Q(pitch, yaw, 0), qy = Q(0, yaw, 0);
-  const base = V(ref.x, ref.y + ANKLE_H, ref.z);
+  const base = V(ref.x, ref.y + FOOT.ankleH, ref.z);
   const pv = piv.clone().applyQuaternion(qy);
   const rel = piv.clone().negate().applyQuaternion(q);
   return out.copy(base).add(pv).add(rel);
@@ -203,7 +204,8 @@ export function idleAt(t) {
   p.set('Chest', -0.02 - 0.012 * br, -0.03, -0.01);
   p.steadyHead(0.7, [0.03 + 0.01 * br, 0.12 * sh, 0.02 * sh]);
   // 重心落在左腿，右腿放松前伸
-  const L = V(0.085, 0, -0.01), R = V(-0.11, 0, 0.07);
+  const fw = Math.max(0.085, Math.abs(RIG_REST.LeftFoot.x) * 0.92);
+  const L = V(fw, 0, -0.01), R = V(-fw - 0.025, 0, 0.07);
   p.leg('Left', ankleFor(L, 0, 0.1), Q(0, 0.1, 0));
   p.leg('Right', ankleFor(R, 0.04, -0.22), Q(0.04, -0.22, 0), V(-0.3, 0, 1));
   for (const [S, s] of SIDES) {

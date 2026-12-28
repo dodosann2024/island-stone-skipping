@@ -39,3 +39,29 @@ export function gouacheCharacter(src, { face = null, key = 'body' } = {}) {
 export function leatherMaterial(src) {
   return new THREE.MeshLambertMaterial({ name: src.name, map: src.map, color: src.color, side: src.side });
 }
+
+// Tripo 旷野之息风格主角：保留手绘固有色，哑光、无塑料高光
+export function painterlyCharacter(src) {
+  const m = new THREE.MeshStandardMaterial({
+    name: src.name,
+    map: src.map,
+    normalMap: src.normalMap,
+    roughness: 0.93,
+    metalness: 0.0,
+    envMapIntensity: 0.3,
+    side: THREE.FrontSide,
+  });
+  if (m.map) { m.map.colorSpace = THREE.SRGBColorSpace; m.map.anisotropy = 8; }
+  if (m.normalMap) { m.normalMap.anisotropy = 4; m.normalScale.set(0.6, 0.6); }
+  m.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+      {
+        float lum = dot(reflectedLight.directDiffuse + reflectedLight.indirectDiffuse, vec3(0.299, 0.587, 0.114));
+        float alb = max(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)), 0.02);
+        float shade = 1.0 - smoothstep(0.2, 0.85, lum / alb);
+        reflectedLight.directDiffuse = mix(reflectedLight.directDiffuse, reflectedLight.directDiffuse * vec3(0.93, 0.91, 1.1), shade * 0.45);
+      }`);
+  };
+  m.customProgramCacheKey = () => 'botw-hero-painterly-v20';
+  return m;
+}

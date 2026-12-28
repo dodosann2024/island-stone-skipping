@@ -60,6 +60,125 @@ export const rigQuat = (e, out = new THREE.Quaternion()) => {
 export const rigEuler = (q) => { const e = new THREE.Euler().setFromQuaternion(q, 'YXZ'); return [e.x, e.y, e.z]; };
 const _q = new THREE.Quaternion(), _r = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0), _e = new THREE.Euler();
 
+// ---------------- Tripo / Mixamo 骨架 → 角色空间标准骨架 ----------------
+// Mixamo 骨骼局部轴不与角色空间对齐（Hips 静止旋转为绕 Y 轴 -90°，骨骼 Y 轴沿骨长方向）。
+// 这里按绑定时的关节世界位置重建一套静止旋转为单位四元数、局部轴与角色空间一致的骨架，
+// 并用新的逆绑定矩阵重新绑定蒙皮，使原有的角色空间动画、姿态与 IK 数学保持成立。
+export const MIXAMO_MAP = {
+  mixamorigHips: 'Hips', mixamorigSpine: 'Spine', mixamorigSpine1: 'Spine1', mixamorigSpine2: 'Chest',
+  mixamorigNeck: 'Neck', mixamorigHead: 'Head', mixamorigHeadTop_End: 'HeadTop',
+};
+for (const S of ['Left', 'Right']) {
+  Object.assign(MIXAMO_MAP, {
+    ['mixamorig' + S + 'Shoulder']: S + 'Shoulder', ['mixamorig' + S + 'Arm']: S + 'UpperArm',
+    ['mixamorig' + S + 'ForeArm']: S + 'Forearm', ['mixamorig' + S + 'Hand']: S + 'Hand',
+    ['mixamorig' + S + 'UpLeg']: S + 'UpLeg', ['mixamorig' + S + 'Leg']: S + 'Leg',
+    ['mixamorig' + S + 'Foot']: S + 'Foot', ['mixamorig' + S + 'ToeBase']: S + 'ToeBase', ['mixamorig' + S + 'Toe_End']: S + 'ToeEnd',
+  });
+  for (const f of ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky']) for (let k = 1; k <= 4; k++) MIXAMO_MAP[`mixamorig${S}Hand${f}${k}`] = `${S}Hand${f}${k}`;
+}
+export const TARGET_HEIGHT = 1.52;
+// 脚掌几何（相对踝关节），绑定时按网格实测更新
+export const FOOT = { ankleH: RIG_REST.LeftFoot.y, heelZ: -0.05, ballZ: 0.1 };
+export function setFootGeometry(ankleH, heelZ, ballZ) { FOOT.ankleH = ankleH; FOOT.heelZ = heelZ; FOOT.ballZ = ballZ; }
+// 手指自然弯曲轴（角色空间），由绑定时手掌朝向计算
+export const FINGER_CURL = { Left: null, Right: null };
+export let REST_ARM_OUT = 14 * Math.PI / 180;
+
+function retargetMixamo(rig) {
+  const model = rig.model;
+  model.updateMatrixWorld(true);
+  const mesh = rig.meshes[0];
+  const old = mesh.skeleton;
+  // 统一缩放到目标身高（缩放模型根节点，避免改写量化顶点属性），脚底落在 y = 0
+  const bb = { min: { y: 0 } };
+  const headTop = old.bones.find((b) => /HeadTop_End$/.test(b.name));
+  const rawH = headTop ? headTop.getWorldPosition(new THREE.Vector3()).y : 0.965;
+  const k = TARGET_HEIGHT / (rawH + 0.033); // 头顶骨骼之上还有头发
+  rig.rawH = rawH;
+  rig.scale = k;
+  // 网格节点保持原变换：量化顶点的反量化包含在原逆绑定矩阵中，统一在新逆绑定矩阵里处理
+  model.updateMatrixWorld(true);
+
+  const root = new THREE.Bone();
+  root.name = 'Root';
+  const oldToNew = new Map();
+  const worldOf = new Map();
+  for (const ob of old.bones) {
+    const nb = new THREE.Bone();
+    nb.name = MIXAMO_MAP[ob.name] || ob.name;
+    // 模型根节点局部空间中的绑定位置
+    const w = ob.getWorldPosition(new THREE.Vector3()).multiplyScalar(k);
+    if (bb.min.y < -1e-4) w.y -= bb.min.y * k;
+    oldToNew.set(ob, nb); worldOf.set(nb, w);
+  }
+  const jointSet = new Set(old.bones);
+  for (const ob of old.bones) {
+    const nb = oldToNew.get(ob);
+    const parent = jointSet.has(ob.parent) ? oldToNew.get(ob.parent) : root;
+    parent.add(nb);
+    const pw = parent === root ? new THREE.Vector3() : worldOf.get(parent);
+    nb.position.copy(worldOf.get(nb)).sub(pw);
+  }
+  // 挂到模型根节点（与网格同一空间）
+  model.add(root);
+  model.updateMatrixWorld(true);
+  const bones = old.bones.map((ob) => oldToNew.get(ob));
+  // 绑定姿态下原蒙皮矩阵 D = 旧骨骼绑定世界矩阵 × 旧逆绑定矩阵（含量化反量化）
+  const inverses = old.bones.map((ob, i) => {
+    const D = ob.matrixWorld.clone().multiply(old.boneInverses[i]);
+    D.premultiply(new THREE.Matrix4().makeScale(k, k, k));
+    return bones[i].matrixWorld.clone().invert().multiply(D);
+  });
+  const skeleton = new THREE.Skeleton(bones, inverses);
+  mesh.bind(skeleton, new THREE.Matrix4());
+  rig.bones = { Root: root };
+  root.traverse((o) => { if (o.isBone) rig.bones[o.name] = o; });
+  rig.rootBone = root;
+
+  // 更新角色空间静止关节位置
+  for (const n of BONES) if (rig.bones[n] && worldOf.get(rig.bones[n])) RIG_REST[n].copy(worldOf.get(rig.bones[n]));
+  for (const [a, b] of Object.entries(ALIAS)) RIG_REST[a] = RIG_REST[b];
+  RIG_REST.Root = new THREE.Vector3();
+
+  // 手臂静止外展角
+  const ua = RIG_REST.LeftUpperArm, hd = RIG_REST.LeftHand;
+  REST_ARM_OUT = Math.atan2(Math.abs(hd.x - ua.x), Math.abs(hd.y - ua.y));
+
+  // 手指弯曲轴：绕 “手指方向 × 手掌外法线”… 取手掌平面法线与手指方向的叉积
+  for (const S of ['Left', 'Right']) {
+    const hand = worldOf.get(rig.bones[S + 'Hand']);
+    const idx = worldOf.get(rig.bones[S + 'HandIndex1']);
+    const pky = worldOf.get(rig.bones[S + 'HandPinky1']);
+    const mid = worldOf.get(rig.bones[S + 'HandMiddle4']) || worldOf.get(rig.bones[S + 'HandMiddle3']);
+    const dir = mid.clone().sub(hand).normalize();
+    const across = idx.clone().sub(pky).normalize();
+    // 法线
+    let n = new THREE.Vector3().crossVectors(dir, across).normalize();
+    // 掌心朝向：A-pose 时掌心朝向身体后方偏内；用拇指位置判断掌心侧
+    const thumb = worldOf.get(rig.bones[S + 'HandThumb2']);
+    const tn = thumb.clone().sub(hand);
+    // 拇指位于掌心一侧
+    if (tn.dot(n) < 0) n.negate();
+    // 弯曲：指尖朝掌心方向转动。旋转轴 = n × dir
+    const axis = new THREE.Vector3().crossVectors(n, dir).normalize();
+    FINGER_CURL[S] = { axis, dir, palm: n };
+  }
+  // 脚掌尺寸：量化顶点不在米制空间，改由骨骼位置推算（模型原始尺寸：鞋跟 z≈-0.097，鞋尖 z≈0.125? 由脚趾末端推算）
+  {
+    const ankle = RIG_REST.LeftFoot;
+    const toeEnd = worldOf.get(rig.bones.LeftToeEnd);
+    const heelZ = -0.066 * k, ballZ = (toeEnd.z - ankle.z) * 0.72;
+    rig.footMeasure = { ankle: ankle.toArray(), toeEnd: toeEnd.toArray(), heelZ, ballZ, k };
+    setFootGeometry(ankle.y, heelZ, ballZ);
+  }
+  rig.fingers = {};
+  for (const S of ['Left', 'Right']) for (const f of ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky']) for (let i = 1; i <= 3; i++) {
+    const b = rig.bones[`${S}Hand${f}${i}`];
+    if (b) rig.fingers[`${S}Hand${f}${i}`] = b;
+  }
+}
+
 export class Rig {
   constructor(gltf) {
     this.model = gltf.scene;
@@ -73,17 +192,19 @@ export class Rig {
         o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
       }
     });
+    this.mixamo = !this.bones.Hips && !!this.bones.mixamorigHips;
+    if (this.mixamo) retargetMixamo(this);
     for (const n of BONES) if (!this.bones[n]) throw new Error('缺少骨骼 ' + n);
     for (const [a, b] of Object.entries(ALIAS)) this.bones[a] = this.bones[b];
-    this.body = this.parts.Body;
+    this.body = this.parts.Body || this.meshes[0];
     this.rest = {};
     for (const n of BONES) this.rest[n] = { p: this.bones[n].position.clone() };
-    this.parts.BareFeet.visible = false;
+    if (this.parts.BareFeet) this.parts.BareFeet.visible = false;
     this.buildSamples();
   }
 
-  setHat(on) { this.parts.Hat.visible = on; }
-  setBarefoot(on) { this.parts.Sandals.visible = !on; this.parts.BareFeet.visible = on; }
+  setHat(on) { if (this.parts.Hat) this.parts.Hat.visible = on; }
+  setBarefoot(on) { if (this.parts.Sandals) this.parts.Sandals.visible = !on; if (this.parts.BareFeet) this.parts.BareFeet.visible = on; }
 
   buildSamples() {
     this.samples = [];
@@ -149,7 +270,22 @@ export class Rig {
     return p;
   }
 
-  bonePos(n, out = new THREE.Vector3()) { return this.bones[n].getWorldPosition(out); }
+  // 手指自然微曲：绕绑定姿态算出的弯曲轴旋转各指节
+  relaxFingers(k = 1) {
+    if (!this.fingers) return;
+    for (const [n, b] of Object.entries(this.fingers)) {
+      const S = n.startsWith('Left') ? 'Left' : 'Right';
+      const c = FINGER_CURL[S];
+      if (!c) continue;
+      const thumb = n.includes('Thumb');
+      const seg = +n[n.length - 1];
+      const ang = (thumb ? [0.12, 0.18, 0.15] : [0.22, 0.38, 0.28])[seg - 1] * k;
+      b.quaternion.setFromAxisAngle(c.axis, ang);
+    }
+  }
+
+  bonePos(n, out = new THREE.Vector3()) {
+ return this.bones[n].getWorldPosition(out); }
 }
 const _v = new THREE.Vector3();
 const ALIAS_OF = Object.fromEntries(Object.entries(ALIAS).map(([a, b]) => [b, a]));
