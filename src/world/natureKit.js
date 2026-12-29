@@ -347,6 +347,29 @@ export function leafMaterial(wind, { amp = 0.06, key = 'leaf', height = 0, side 
           float rim = pow(1. - abs(dot(normal, geometryViewDir)), 2.);
           cel += diffuseColor.rgb * lcN * rim * .12 * li * hi;
           outgoingLight = mix(outgoingLight, cel, ${lake ? '.65' : '.75'});
+          ${lake === 2 ? `{
+            // 整棵树分明暗两面，暗部偏青
+            vec3 Vd = geometryViewDir;
+            vec3 Lp = normalize(L + vec3(Vd.x, 0., Vd.z) * .5);
+            float side = dot(normal, Lp);
+            float dab = clamp((texture2D(uBrush, vLW.xz * .7 + vLW.y * .5).r - .5) * 3. + .5, 0., 1.);
+            float hueN = .5 + .3 * sin(vLW.x * .35 + sin(vLW.z * .27) * 2.) + .2 * sin(vLW.z * .5 + vLW.x * .2);
+            float lv = dot(diffuseColor.rgb, vec3(.299, .587, .114));
+            float wrap = side * .5 + .5;
+            float v = (wrap * wrap * mix(.7, 1., smoothstep(.2, .8, sh2)) + (dab - .5) * .3 + (lv - .2) * 1.4 - .1) * 1.15;
+            float hh = smoothstep(.3, .7, hueN);
+            vec3 fD = mix(vec3(.14, .28, .16), vec3(.1, .26, .22), hh);
+            vec3 fS = mix(vec3(.27, .44, .2), vec3(.18, .4, .28), hh);
+            vec3 fM = mix(vec3(.48, .62, .24), vec3(.32, .55, .27), hh);
+            vec3 fL = mix(vec3(.74, .78, .36), vec3(.58, .72, .36), hh);
+            vec3 fc = mix(mix(fS, fM, smoothstep(.3, .4, v)), fL, smoothstep(.62, .74, v));
+            float cool = smoothstep(.1, -.45, side + (dab - .5) * .5);
+            fc = mix(fc, vec3(.24, .5, .5), cool * .55);
+            fc = mix(fD, fc, smoothstep(.1, .18, v + cool * .12));
+            fc = pow(fc, vec3(2.2)) * (.9 + .2 * dab);
+            vec3 lit2 = fc * mix(vec3(1.), lcN, .5) * li * .95;
+            outgoingLight = mix(outgoingLight, lit2, .75 * (1. - uCaveDusk * .8));
+          }` : ''}
           ${glow ? 'float back = pow(max(dot(-geometryViewDir, L), 0.), 2.);\n          outgoingLight += diffuseColor.rgb * lcN * (' + glow.toFixed(2) + ' * (.6 + back)) * li;' : ''}
         }
         #include <opaque_fragment>`);
@@ -355,7 +378,7 @@ export function leafMaterial(wind, { amp = 0.06, key = 'leaf', height = 0, side 
       sh.fragmentShader = 'uniform float uCaveDusk; uniform vec2 uCaveC, uCaveR, uCaveF; uniform sampler2D uLakeAO;\nvec2 caveL(vec3 P){ vec2 d = P.xz - uCaveC; return vec2(dot(d, uCaveR), dot(d, uCaveF)); }\nvec4 lakeAO(vec3 P){ vec2 L = caveL(P); vec2 uv = (L + 26.) / 52.; if (uv.x < 0. || uv.y < 0. || uv.x > 1. || uv.y > 1.) return vec4(0.); return texture2D(uLakeAO, uv); }\n' + sh.fragmentShader.replace('#include <opaque_fragment>', lakeLight('vLW', 0.6, 0.25) + LAKE_HAZE + '\n#include <opaque_fragment>');
     }
   };
-  m.customProgramCacheKey = () => 'leaf-v14-' + key + (cards ? '-c' : '') + (lake ? '-l' : '');
+  m.customProgramCacheKey = () => 'leaf-v14-' + key + (cards ? '-c' : '') + (lake ? '-l' + lake : '');
   return m;
 }
 
@@ -466,6 +489,7 @@ vec4 triFrac(vec3 P, vec3 N, float s){
   q = mat2(.94, .34, -.34, .94) * q;
   return fracCell(q * vec2(.8, 1.15) * s);
 }
+vec4 lakeFace = vec4(.5, 0., 0., 1.); float lakeMoss = 0.; float lakeHue = .5;
 vec4 lakeRock(vec3 P, vec3 N, vec3 base, float mossK){
   vec3 w = triW(N);
   float warp = rockF(P * .2, w);
@@ -510,8 +534,13 @@ vec4 lakeRock(vec3 P, vec3 N, vec3 base, float mossK){
   float m = clamp(ledgeM * smoothstep(.3, .48, mn) + hang * .6 + foot * smoothstep(.4, .6, mn) * .8, 0., 1.) * (.35 + mossK);
   vec3 mossC = mix(vec3(.1, .2, .05), vec3(.25, .37, .08), smoothstep(.3, .8, f3));
   c = mix(c, mossC * (.8 + .4 * h), clamp(m, 0., 1.) * .85);
-  float wet = 1. - smoothstep(1.0, 1.45, P.y + (mn - .5) * .25);
-  c *= mix(vec3(1.), vec3(.52, .52, .5), wet);
+  lakeFace = vec4(cA.y, cA.z, cA.w, cA.x);
+  lakeMoss = clamp(m, 0., 1.);
+  lakeHue = warp * .7 + f2 * .3;
+  float wet = 1. - smoothstep(1.0, 1.6, P.y + (mn - .5) * .35);
+  c *= mix(vec3(1.), vec3(.5, .54, .46), wet);
+  float sub = 1. - smoothstep(.55, 1.0, P.y);
+  c = mix(c, c * vec3(.55, .85, .85), sub);
   return vec4(c, h * .7 + cA.y * .25 - crackA * .3);
 }
 // 湖岸石：断裂的石面，苔藓只在顶面
@@ -537,8 +566,12 @@ vec4 shoreRockShade(vec3 P, vec3 N, vec3 base){
   float m = smoothstep(.62, .78, N.y + (mn - .5) * .35) * smoothstep(.45, .58, mn);
   vec3 mossC = mix(vec3(.13, .24, .06), vec3(.27, .38, .1), smoothstep(.3, .8, speck));
   c = mix(c, mossC, m * .85);
-  float wet = 1. - smoothstep(1.0, 1.2, P.y + (mn - .5) * .12);
-  c *= mix(vec3(1.), vec3(.58, .57, .54), wet);
+  lakeFace = vec4(fc.y, fc.z * .6, fc.w * .6, fc.x);
+  lakeMoss = m;
+  lakeHue = n2 * .6 + clamp((l - .25) * 4., 0., 1.) * .4;
+  float wet = 1. - smoothstep(1.0, 1.3, P.y + (mn - .5) * .15);
+  c *= mix(vec3(1.), vec3(.56, .58, .52), wet);
+  c = mix(c, c * vec3(.55, .85, .85), 1. - smoothstep(.6, 1.0, P.y));
   return vec4(c, h * .35 + fc.y * .2);
 }
 // 洞壁上水面反射来的焦散光
@@ -592,8 +625,8 @@ export const lakeLight = (P, k = 1, s = 1) => `
   float nearG = 1. - smoothstep(0., 1.2, ${P}.y - gy);
   float occ = ao.r * nearG * ${k.toFixed(2)};
   float shade = ao.b * (1. - smoothstep(gy + 2., gy + 5., ${P}.y));
-  outgoingLight *= mix(vec3(1.), vec3(.68, .65, .66), clamp(occ, 0., 1.));
-  outgoingLight *= mix(vec3(1.), mix(vec3(1.08, 1.03, .94), vec3(.84, .85, .88), shade), ${s.toFixed(2)});
+  outgoingLight *= mix(vec3(1.), vec3(.66, .66, .76), clamp(occ, 0., 1.));
+  outgoingLight *= mix(vec3(1.), mix(vec3(1.1, 1.04, .92), vec3(.78, .8, .94), shade), ${s.toFixed(2)});
 }`;
 // 泻湖岩石暗部的暖色补光
 export const LAKE_FILL = `
@@ -601,6 +634,35 @@ export const LAKE_FILL = `
   float fl = dot(outgoingLight, vec3(.299, .587, .114)) / max(dot(diffuseColor.rgb, vec3(.299, .587, .114)), .02);
   float fk = 1. - smoothstep(.3, .9, fl);
   outgoingLight += diffuseColor.rgb * vec3(.2, .17, .13) * fk * (1. - uCaveDusk * .6);
+}`;
+// 泻湖岩石的三段色块：暖亮面、中间调与冷紫暗面
+export const lakeRockPaint = (k, P = 'vSW') => `
+{
+  vec3 Ls = vec3(0., 1., 0.);
+  #if NUM_DIR_LIGHTS > 0
+    Ls = directionalLights[0].direction;
+  #endif
+  float al = max(dot(diffuseColor.rgb, vec3(.299, .587, .114)), .02);
+  float lk = dot(outgoingLight, vec3(.299, .587, .114)) / al;
+  vec3 fn = normalize(normal + vec3(lakeFace.y, lakeFace.z, 0.) * .3);
+  float nd = dot(fn, Ls);
+  float shd = smoothstep(.25, .75, lk);
+  float t = nd * .7 + .22 + (lakeFace.x - .5) * .12 + (lk - .6) * .45;
+  float hue = smoothstep(.35, .65, lakeHue);
+  vec3 cL = mix(vec3(.98, .84, .62), vec3(.98, .72, .44), hue);
+  vec3 cM = mix(vec3(.74, .62, .5), vec3(.8, .56, .36), hue);
+  vec3 cD = mix(vec3(.46, .42, .48), vec3(.5, .4, .36), hue);
+  vec3 ramp = mix(mix(cD, cM, smoothstep(.12, .22, t)), cL, smoothstep(.45, .55, t));
+  ramp = pow(ramp, vec3(2.2));
+  float tex = clamp(al / .27, .6, 1.4);
+  vec3 painted = ramp * mix(1., tex, .65) * mix(.38, .6, shd);
+  float rim = smoothstep(.02, .05, lakeFace.w) * (1. - smoothstep(.05, .1, lakeFace.w));
+  painted = mix(painted, painted * 1.25, rim * smoothstep(.3, .5, t) * .6);
+  float seam = 1. - smoothstep(0., .08, lakeFace.w);
+  painted *= mix(vec3(1.), vec3(.72, .72, .84), seam * .5);
+  float wetK = smoothstep(.9, 1.6, ${P}.y);
+  float amt = .42 * (1. - lakeMoss) * (1. - uCaveDusk * .7) * ${typeof k === 'number' ? k.toFixed(2) : k};
+  outgoingLight = mix(outgoingLight, painted * mix(.7, 1., wetK), amt);
 }`;
 // 泻湖里随距离加深的淡蓝雾气
 export const LAKE_HAZE = `
@@ -667,7 +729,7 @@ export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, ba
       .replace('#include <opaque_fragment>', PAINT_LIGHT + GOUACHE_GLSL
         + (cave ? '\noutgoingLight += (diffuseColor.rgb * .8 + .1) * mix(uCaveSun, vec3(.7, 1., .9), .35) * caveCaustic(vSW) * .45 * (1. - uCaveDusk * .6);' : '')
         + (dapple ? '\noutgoingLight = caveFloorLight(vSW, diffuseColor.rgb, outgoingLight);' : '')
-        + (lake === 1 || lake === 2 ? LAKE_FILL : '') + (lake ? lakeLight('vSW', lake === 2 ? 0.5 : 0.55, 0.6) + LAKE_HAZE : '')
+        + (lake === 1 || lake === 2 ? LAKE_FILL + lakeRockPaint(lake === 2 ? 0.8 : 1) : '') + (lake ? lakeLight('vSW', lake === 2 ? 0.5 : 0.55, 0.6) + LAKE_HAZE : '')
         + '\n#include <opaque_fragment>');
     matteShader(sh);
   };

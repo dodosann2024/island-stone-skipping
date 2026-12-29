@@ -385,8 +385,8 @@ export function createGrotto(ctx) {
         vec2 lp = vec2(dot(p - uC, uR), dot(p - uC, uF));
         float lr = length(lp / vec2(${LAKE.ru.toFixed(2)}, ${LAKE.rv1.toFixed(2)}));
         // 浅滩清透的玉绿 → 湖心碧绿
-        float dk = clamp(smoothstep(.0, .85, d) * .65 + (1. - smoothstep(.3, 1., lr)) * .45, 0., 1.);
-        vec3 shallow = vec3(.16, .6, .36), midC = vec3(.04, .42, .28), deep = vec3(.02, .27, .22);
+        float dk = clamp(smoothstep(.0, .8, d) * .6 + (1. - smoothstep(.15, .95, lr + (sNoise(p * .25) - .5) * .2)) * .5, 0., 1.);
+        vec3 shallow = vec3(.3, .58, .36), midC = vec3(.04, .42, .34), deep = vec3(.012, .2, .26);
         vec3 body = dk < .5 ? mix(shallow, midC, dk * 2.) : mix(midC, deep, (dk - .5) * 2.);
         body *= .95 + .1 * sNoise(p * .35 + uTime * .03);
         body = mix(body, body * vec3(.8, .75, .95), uDusk * .6);
@@ -394,7 +394,9 @@ export function createGrotto(ctx) {
         vec3 Rf = refract(-V, N, .75);
         vec2 bp = p + Rf.xz / max(.3, -Rf.y) * d;
         float ca = caustic(bp, uTime);
-        body += uSunC * ca * .05 * (1. - smoothstep(.15, .9, d)) * (1. - uDusk * .7);
+        float cpatch = smoothstep(.3, .65, sNoise(bp * .35 + uTime * .03));
+        float cnet = smoothstep(.18, .4, ca) * .6 + smoothstep(.45, .7, ca) * .4;
+        body += mix(vec3(.9, .85, .6), vec3(.5, .9, .85), smoothstep(.1, .6, d)) * cnet * .24 * cpatch * (1. - smoothstep(.2, .95, d)) * (1. - uDusk * .7) * fade;
         vec3 Rr = reflect(-V, N); Rr.y = abs(Rr.y);
         vec3 sky = mix(uHor, uTop, pow(smoothstep(0., .6, Rr.y), .6));
         vec2 cp = Rr.xz / (Rr.y + .15);
@@ -475,7 +477,7 @@ export function createGrotto(ctx) {
         vec4 lao = texture2D(uLakeAO, (lp + 26.) / 52.);
         c *= mix(vec3(1.), vec3(.55, .62, .6), lao.a * .75);
         c *= mix(vec3(1.), vec3(.78, .84, .88), lao.b * .6);
-        float a = mix(.35, .8, smoothstep(0., .9, d));
+        float a = mix(.22, .86, smoothstep(.05, .85, d));
         a = max(a, lao.a * .55);
         if (uRipN + uDropN > 0) a = max(a, min(.9, a + length(rp.xy) * .6));
         a = max(a, foam * .7) * smoothstep(-.04, .08, vD);
@@ -1184,7 +1186,7 @@ export function createGrotto(ctx) {
   const setL = ([u, y, v, s], i, m) => { q.setFromAxisAngle(Y, R() * 6.28); m.compose(p.set(-u, y, v), q, sc.setScalar(s)); };
   const tint = (im, i, k = 1) => { const t = LR(); im.setColorAt(i, new THREE.Color(1 + (t - 0.5) * 0.3 * k, 1 + (t - 0.5) * 0.14 * k, 1 - (t - 0.5) * 0.25 * k)); };
   const barkM = solidMaterial('lakeBark', { strata: 0.6, bark: 1, lake: 3 });
-  const crownM = leafMaterial(wind, { amp: 0.06, key: 'ctree', cards: true, lake: 1 });
+  const crownM = leafMaterial(wind, { amp: 0.06, key: 'ctree', cards: true, lake: 2 });
   kinds.forEach((T, k) => {
     const list = ctrees.filter((t) => t[4] === k);
     const ry = list.map(() => LR() * 6.28), sy = list.map(() => 0.9 + LR() * 0.25);
@@ -1192,7 +1194,7 @@ export function createGrotto(ctx) {
     frame.add(instanced(T.trunk, barkM, list, setT, { cast: true }));
     frame.add(instanced(T.leaves, crownM, list, (t, i, m, im) => { setT(t, i, m); tint(im, i); }, { cast: true }));
   });
-  const bushM = leafMaterial(wind, { amp: 0.04, key: 'gbush', cards: true, lake: 1 });
+  const bushM = leafMaterial(wind, { amp: 0.04, key: 'gbush', cards: true, lake: 2 });
   for (let k = 0; k < 4; k++) frame.add(instanced(thicketGeo(k, 61 + k), bushM, bushes.filter((_, i) => i % 4 === k), ([u, y, v, s], i, m, im) => {
     q.setFromAxisAngle(Y, LR() * 6.28); m.compose(p.set(-u, y, v), q, sc.set(s * (1.0 + LR() * 0.4), s * (0.8 + LR() * 0.5), s)); tint(im, i, 0.7);
   }, { cast: true }));

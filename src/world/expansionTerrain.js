@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { clamp, lerp, ss, noise2, fbm2, HILLTOP, MEADOW, GROTTO, CAVE, lagoonR, FALLS, DOCK, trailInfo, WORLD_BOUNDS, lakeD, LAKE } from './expansionLayout.js';
 import { shoreU, SHORE_GLSL } from './shore.js';
 import { paintU, PAINT_GLSL, PAINT_LIGHT, GOUACHE_GLSL, matte, matteShader } from './painterly.js';
-import { ROCK_GLSL, ROCK_BUMP, caveUniforms, LAKE_HAZE, lakeLight, LAKE_FILL } from './natureKit.js';
+import { ROCK_GLSL, ROCK_BUMP, caveUniforms, LAKE_HAZE, lakeLight, LAKE_FILL, lakeRockPaint } from './natureKit.js';
 
 // 缓缓飘过丘陵的云影
 export const CLOUD_GLSL = /* glsl */`
@@ -311,6 +311,7 @@ export function terrainMaterial() {
         float peb = smoothstep(.78, .82, sNoise(sp * 22.));
         dC = mix(dC, dC * 1.25, peb * .5 * sNear);
         vec3 outC = mix(gC, dC, dirtM * .7);
+        if (vT.w > .5) { float gl1 = dot(outC, vec3(.299, .587, .114)); outC = mix(outC, mix(vec3(gl1), outC, .8) * vec3(1.02, 1., 1.04), .8); }
         outC = mix(outC, sC, vT.y);
         outC = mix(outC, rC, vT.x * (1. - vT.y));
         // 湖岸：不规则的卵石滩、湿泥与苔草
@@ -362,7 +363,15 @@ export function terrainMaterial() {
         if (bedK > 0.) {
           vec3 pc = rCell(sp * 5.);
           float peb2 = (1. - smoothstep(.25, .45, pc.x)) * step(.45, pc.z);
-          vec3 bed2 = mix(vec3(.48, .42, .28), vec3(.36, .32, .24), peb2) * (.85 + .3 * sNoise(sp * 2.));
+          vec3 bed2 = mix(vec3(.55, .47, .3), vec3(.36, .32, .24), peb2) * (.85 + .3 * sNoise(sp * 2.));
+          // 水下成片的石块
+          vec3 bc = rCell(sp * 1.1 + (sNoise(sp * 2.) - .5) * .4);
+          float clump = smoothstep(.45, .6, sNoise(sp * .4 + 7.));
+          float stoneB = (1. - smoothstep(.28, .36, bc.x)) * step(.5, bc.z) * clump;
+          float stoneS = (1. - smoothstep(.3, .46, bc.x)) * step(.5, bc.z) * clump;
+          bed2 *= mix(vec3(1.), vec3(.7, .72, .8), stoneS * .6);
+          vec3 stC = mix(vec3(.3, .3, .24), vec3(.46, .38, .26), fract(bc.z * 7.)) * (1.15 - bc.x);
+          bed2 = mix(bed2, stC, stoneB);
           outC = mix(outC, bed2, bedK * .8);
         }
         outC *= .92 + .16 * texture2D(uBrush, sp * .35).r;
@@ -382,7 +391,7 @@ export function terrainMaterial() {
         }
         ${PAINT_LIGHT}
         ${GOUACHE_GLSL}
-        if (vT.w > .5) { if (vT.x > .3) { ${LAKE_FILL} } ${lakeLight('vTW')} ${LAKE_HAZE} }
+        if (vT.w > .5) { if (vT.x > .3) { ${LAKE_FILL} ${lakeRockPaint('vT.x', 'vTW')} } ${lakeLight('vTW')} ${LAKE_HAZE} }
         #include <opaque_fragment>`);
     matteShader(sh);
   };
