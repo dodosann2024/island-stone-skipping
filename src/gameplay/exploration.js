@@ -166,7 +166,7 @@ export class Exploration {
     this.buoyRing = 0;
     game.skip.buoy = this.buoy.position;
     game.skip.onBuoy = () => this.hitBuoy();
-    game.skip.onFinish = (n, record) => { if (n >= 4 || (record && n > 0)) game.boy.face.flash('celebrate', 2.4); };
+    game.skip.onFinish = (n, record) => { if (n >= 10 || (record && n > 0)) game.boy.face.flash('celebrate', 2.4); };
 
     // 灯塔铜钟
     const G = island.gallery;

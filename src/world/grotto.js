@@ -1,15 +1,15 @@
 import * as THREE from 'three';
-import { Geo, M4, rockGeo, cragGeo, slabGeo, rockColor, leafMaterial, solidMaterial, instanced, palette, puff, softTexture, caveU, lakeAOTex, lakeAOData, LAKE_AO_N, LAKE_LIN } from './natureKit.js';
+import { Geo, M4, rockGeo, cragGeo, slabGeo, rockColor, leafMaterial, solidMaterial, instanced, palette, puff, softTexture, caveU, lakeAOTex, lakeAOData, LAKE_AO_N, LAKE_LIN, lakeFarTex, lakeFarData, LAKE_FAR_N, LAKE_FAR_S, LAKE_AO_GLSL } from './natureKit.js';
 import { fernGeo, frond } from './trees.js';
 import { shoreRockGeo, pebbleGeo, reedClumpGeo, cattailGeo, irisGeo, broadLeafGeo, sedgeGeo, lilyPadGeo, lotusGeo, lotusBudGeo } from './lakeKit.js';
 import { Heightfield } from './heightfield.js';
 import { chunkGeo } from './lakeMass.js';
-import { canopyTreeGeo, canopyBushGeo, dabTexture } from './lakeCanopy.js';
+import { canopyTreeGeo, canopyBushGeo, dabTexture, farTreeGeo } from './lakeCanopy.js';
 import { cliffWall } from './lakeCliff.js';
 import { createLagoonLife } from './lagoonLife.js';
 import { rippleU, RIPPLE_GLSL } from './ripples.js';
-import { FALL_TIERS } from './expansionTerrain.js';
-import { rng, fbm2, noise2, ss, clamp, lerp, GROTTO as G, CAVE, lagoonR, lakeD, lakePt, shoreOpen, LAKE, FALLS, DOCK, onDock, trailInfo } from './expansionLayout.js';
+import { FALL_TIERS, cliffScale } from './expansionTerrain.js';
+import { rng, fbm2, noise2, ss, clamp, lerp, GROTTO as G, CAVE, lagoonR, lakeD, lakePt, lakeA, lakeN, shoreOpen, LAKE, FALLS, DOCK, onDock, trailInfo, laneD, LANE, TARGET, WORLD_BOUNDS } from './expansionLayout.js';
 import { shoreU, SHORE_GLSL } from './shore.js';
 import { TIME_PRESETS } from './ocean.js';
 import { Craft } from './craft.js';
@@ -144,11 +144,18 @@ export function createGrotto(ctx) {
 
   // ---------- 崖壁岩石与瀑布阶梯 ----------
   const nearCave = (u, v, pad = 0) => Math.abs(u) < CAVE.half + 1.6 + pad && v < CAVE.v1 + 4;
-  const nearFalls = (u, v, w = 3.6) => Math.abs(u - FALLS.u) < w && v > FALLS.v - 3;
+  const nearFalls = (u, v, w = 3.6) => { const [fu, fv] = FALLS.q(u, v); return Math.abs(fu) < w && fv > -3 && fv < 14; };
   const dockNear = (u, v, pad) => { const [x, z] = G.w(u, v); return onDock(x, z, pad); };
+  // 近岸细节区：玩家活动的小湾
+  const homeA = lakeA(-2, -14);
+  const nearA = (r, spread = 0.32) => homeA + (r - 0.5) * 2 * spread;
+  const isHome = (u, v, R0 = 34) => Math.hypot(u + 2, v + 12) < R0;
+  // 角度换算：旧湖的弧长比例
+  const AS = 0.14;
+  const laneClear = (u, v, r = 0) => laneD(u, v) > 7 + r;
   // 沿崖脚找位置
   const cliffFoot = (a, lift = 0.8) => {
-    for (let d = 0.2; d < 9; d += 0.15) { const [u, v] = lakePt(a, d); if (hAt(u, v) > G.shore + lift) return d; }
+    for (let d = 0.2; d < 16; d += 0.15) { const [u, v] = lakePt(a, d); if (hAt(u, v) > G.shore + lift) return d; }
     return -1;
   };
   // 相互叠压、融成一片的断裂岩块
@@ -160,19 +167,24 @@ export function createGrotto(ctx) {
   const ledges = [];
   cliffWall(rocks, hAt, cliffFoot, ledges);
   // 崖脚零星的落石
-  for (let a = -Math.PI; a < Math.PI; a += 0.12 + CR() * 0.15) {
+  for (let a = -Math.PI; a < Math.PI;) {
+    const [pu, pv] = lakePt(a, 2), S = cliffScale(pu, pv);
+    a += (0.12 + CR() * 0.15) * AS * (S > 1.4 ? 3 : 1);
     const d0 = cliffFoot(a);
     if (d0 < 0) continue;
-    const cu = Math.cos(a), cv = Math.sin(a);
+    const [cu, cv] = lakeN(a);
     const [fu, fv] = lakePt(a, d0);
     if (nearCave(fu, fv, 0.4) || nearFalls(fu, fv) || dockNear(fu, fv, 1.4)) continue;
-    const s0 = 0.35 + CR() * 0.6;
+    const s0 = (0.35 + CR() * 0.6) * S;
     chunk(fu + cu * 0.2, G.shore + s0 * 0.1, fv + cv * 0.2, s0 * 1.4, s0 * 0.8, s0, Math.atan2(cu, cv) + (CR() - 0.5));
   }
   // 瀑布两侧的岩壁，向外逐渐退进周围的崖体
-  const tiers = FALL_TIERS.map(([tv, ty]) => [FALLS.v + tv + 0.2, ty]);
+  const tiers = FALL_TIERS.map(([tv, ty]) => [tv + 0.2, ty]);
   const fallTop = FALL_TIERS[0][1];
-  const block = (u, y, v, sx, sy, sz, ry) => chunk(u, y, v, sx * 1.15, sy * 1.1, sz * 1.15, ry, 0.25);
+  const FS = FALLS.s;
+  const fYaw = Math.atan2(-FALLS.nu, FALLS.nv);
+  const fchunk = (fu, y, fv, sx, sy, sz, ry, tilt = 0.2) => { const [u, v] = FALLS.p(fu, fv); chunk(u, y, v, sx * FS, sy * FS, sz * FS, fYaw + ry, tilt); };
+  const block = (fu, y, fv, sx, sy, sz, ry) => fchunk(fu, FALLS.y(y), fv, sx * 1.15, sy * 1.1, sz * 1.15, ry, 0.25);
   for (const sg of [-1, 1]) {
     for (let col = 0; col < 5; col++) {
       const off = 2.9 + col * 1.15;
@@ -180,27 +192,28 @@ export function createGrotto(ctx) {
       let y = G.water - 0.4;
       while (y < colTop) {
         const sx = 1.0 + CR() * 0.4, sy = 1.0 + CR() * 0.7, sz = 1.1 + CR() * 0.4;
-        const u = FALLS.u + sg * Math.max(off + (CR() - 0.5) * 0.4, 1.8 + sx * 1.05);
-        const v = FALLS.v + 1.0 + col * 0.55 + (CR() - 0.5) * 0.5 + (y / fallTop) * 0.5;
-        block(u, y + sy, v, sx, sy * 1.08, sz, (CR() - 0.5) * 0.5);
-        ledges.push([u, y + sy * 2, v - sz * 0.3, 1]);
+        const fu = sg * Math.max(off + (CR() - 0.5) * 0.4, 1.8 + sx * 1.05);
+        const fv = 1.0 + col * 0.55 + (CR() - 0.5) * 0.5 + (y / fallTop) * 0.5;
+        block(fu, y + sy, fv, sx, sy * 1.08, sz, (CR() - 0.5) * 0.5);
+        const [lu, lv] = FALLS.p(fu, fv - sz * 0.3);
+        ledges.push([lu, FALLS.y(y + sy * 2), lv, 1.5]);
         y += sy * 1.5;
       }
-      for (let yy = 2; yy < colTop; yy += 2.4) chunk(FALLS.u + sg * (off + 0.4), yy, FALLS.v + 2.2 + col * 0.4, 1.6, 1.6, 1.3, CR() * 3);
+      for (let yy = 2; yy < colTop; yy += 2.4) fchunk(sg * (off + 0.4), FALLS.y(yy), 2.2 + col * 0.4, 1.6, 1.6, 1.3, CR() * 3);
     }
-    chunk(FALLS.u + sg * 2.3, fallTop + 0.1, FALLS.v + 1.0, 0.9, 0.55, 0.9, 0.3);
-    chunk(FALLS.u + sg * 3.3, fallTop + 1.1, FALLS.v + 3.4, 1.8, 1.3, 1.4, 0.5);
-    chunk(FALLS.u + sg * 3.3, G.water + 0.2, FALLS.v - 0.7, 1.3, 0.9, 1.0, 0.8);
+    fchunk(sg * 2.3, FALLS.y(fallTop + 0.1), 1.0, 0.9, 0.55, 0.9, 0.3);
+    fchunk(sg * 3.3, FALLS.y(fallTop + 1.1), 3.4, 1.8, 1.3, 1.4, 0.5);
+    fchunk(sg * 3.3, G.water + 0.2, -0.7, 1.3, 0.9, 1.0, 0.8);
   }
-  chunk(FALLS.u, fallTop + 1.6, FALLS.v + 4.6, 3.8, 1.4, 1.5, 0, 0.1);
+  fchunk(0, FALLS.y(fallTop + 1.6), 4.6, 3.8, 1.4, 1.5, 0, 0.1);
   // 水帘背后平整的湿岩壁，盖住地形网格的锯齿
   {
     const NX = 16, NY = 24, b0 = rocks.p.length / 3, wc = C(0x6a6460);
     for (let j = 0; j <= NY; j++) for (let i = 0; i <= NX; i++) {
       const s = i / NX, t = j / NY;
-      const u = FALLS.u + (s - 0.5) * 6.4, y = lerp(G.water - 0.5, fallTop - 0.05, t);
-      const v = FALLS.v - 0.35 + 0.6 * ss(t, 0, 0.35) - 0.05 * Math.sin(s * Math.PI);
-      rocks.v(-u, y, v, 0, 0, -1, wc);
+      const y = lerp(G.water - 0.5, FALLS.y(fallTop) - 0.05, t);
+      const [u, v] = FALLS.p((s - 0.5) * 6.4, -0.35 + 0.6 * ss(t, 0, 0.35) - 0.05 * Math.sin(s * Math.PI));
+      rocks.v(-u, y, v, FALLS.nu, 0, -FALLS.nv, wc);
       if (i < NX && j < NY) { const k = b0 + j * (NX + 1) + i; rocks.i.push(k, k + 1, k + NX + 1, k + 1, k + NX + 2, k + NX + 1); }
     }
   }
@@ -243,9 +256,9 @@ export function createGrotto(ctx) {
     shoreRocks.push([u, v, r, y + sy]);
     if (h < G.water + 0.05 && y + sy * 0.7 > G.water && s > 0.25 && wetRocks.length < 20) wetRocks.push([...G.w(u, v), r * 0.8]);
   };
-  const rockOk = (u, v, r) => !dockNear(u, v, 1.0 + r) && !nearCave(u, v, 1.2 + r) && !nearFalls(u, v, 3.2) && !(u < -2 && v < -6 && lakeD(u, v) > -0.2);
-  for (let k = 0; k < 16; k++) {
-    const a0 = -Math.PI + (k + LR() * 0.9) / 16 * Math.PI * 2;
+  const rockOk = (u, v, r) => !dockNear(u, v, 1.0 + r) && !nearCave(u, v, 1.2 + r) && !nearFalls(u, v, 3.2) && laneClear(u, v, r) && !(u < -2 && u > -16 && v < -6 && lakeD(u, v) > -0.2);
+  for (let k = 0; k < 22; k++) {
+    const a0 = k < 12 ? homeA - 0.3 + (k + LR() * 0.9) / 12 * 0.6 : -Math.PI + (k - 12 + LR() * 0.9) / 10 * Math.PI * 2;
     const [cu, cv] = lakePt(a0, -0.3 + LR() * 0.3);
     if (!rockOk(cu, cv, 0.8)) continue;
     const big = k % 3 === 0 ? 0.95 + LR() * 0.35 : 0.4 + LR() * 0.35;
@@ -253,7 +266,7 @@ export function createGrotto(ctx) {
     const n = 6 + Math.floor(LR() * 6);
     for (let j = 0; j < n; j++) {
       const s = 0.1 + Math.pow(LR(), 1.8) * big * 0.5;
-      const da = (LR() - 0.5) * 0.3, dd = -0.8 + LR() * 1.3;
+      const da = (LR() - 0.5) * 0.3 * AS, dd = -0.8 + LR() * 1.3;
       const [u, v] = lakePt(a0 + da, dd);
       if (!rockOk(u, v, s)) continue;
       if (shoreRocks.some(([a, b, r]) => Math.hypot(a - u, b - v) < (r + s) * 0.7)) continue;
@@ -261,18 +274,18 @@ export function createGrotto(ctx) {
     }
   }
   // 崖脚的碎石堆
-  for (let i = 0, n = 0; i < 600 && n < 70; i++) {
-    const a = LR() * 6.283 - Math.PI;
+  for (let i = 0, n = 0; i < 600 && n < 60; i++) {
+    const a = nearA(LR(), 0.4);
     const d0 = cliffFoot(a, 0.5);
     if (d0 < 1.2) continue;
     const [u, v] = lakePt(a, d0 - 0.5 - LR() * 0.5);
-    if (!rockOk(u, v, 0.3) || (v < 0 && d0 < 2.0)) continue;
+    if (!rockOk(u, v, 0.3) || (isHome(u, v, 18) && d0 < 2.0)) continue;
     if (shoreRocks.some(([p0, p1, r]) => Math.hypot(p0 - u, p1 - v) < r + 0.2)) continue;
     shoreRock(u, v, 0.12 + Math.pow(LR(), 2) * 0.35); n++;
   }
   // 瀑布脚下的湿石
   for (const sg of [-1, 1]) for (let j = 0; j < 4; j++) {
-    const u = FALLS.u + sg * (1.9 + j * 0.45 + LR() * 0.3), v = FALLS.v - 1.2 - LR() * 1.2, s = 0.35 + LR() * 0.35;
+    const [u, v] = FALLS.p(sg * (1.9 + j * 0.45 + LR() * 0.3), -1.2 - LR() * 1.2), s = (0.35 + LR() * 0.35) * 2;
     const h = hAt(u, v);
     rocks.add(srg[(j + 3) % 8], M4(-u, Math.max(h, G.water - s * 0.5), v, s * 1.3, s * 1.1, s, LR() * 6.28), srcs[j % 5]);
     shoreRocks.push([u, v, s * 1.3, G.water + s]);
@@ -286,14 +299,16 @@ export function createGrotto(ctx) {
   const stoneMesh = new THREE.Mesh(stones.build(), solidMaterial('caveStone', { strata: 0.8, rock: 0.25, dapple: 1 }));
   stoneMesh.receiveShadow = true; frame.add(stoneMesh);
   // 岩石顶面，供植被落脚
-  const rockTop = new Heightfield(rockMesh, { cell: 0.15, floor: -5 });
+  const rockFine = new Heightfield(rockMesh, { cell: 0.15, floor: -5, bounds: WORLD_BOUNDS });
+  const rockCoarse = new Heightfield(rockMesh, { cell: 0.6, floor: -5 });
+  const rockTop = { at: (x, z) => (x > WORLD_BOUNDS.x0 && x < WORLD_BOUNDS.x1 && z > WORLD_BOUNDS.z0 && z < WORLD_BOUNDS.z1 ? rockFine : rockCoarse).at(x, z) };
   const surf = (u, v) => { const [x, z] = G.w(u, v); return Math.max(terrain.at(x, z), rockTop.at(x, z)); };
   const onRock = (u, v, pad = 0) => shoreRocks.some(([a, b, r]) => Math.hypot(a - u, b - v) < r + pad);
 
   // 岸滩上的卵石与碎砾（低矮，不阻挡行走）
   const pebbles = [];
   for (let i = 0; i < 4000 && pebbles.length < 380; i++) {
-    const a = LR() * 6.283 - Math.PI;
+    const a = nearA(LR(), 0.3);
     const open = shoreOpen(a);
     if (LR() > 0.15 + open) continue;
     const [u, v] = lakePt(a, -0.5 + Math.pow(LR(), 1.4) * (0.5 + open * 1.1));
@@ -304,7 +319,7 @@ export function createGrotto(ctx) {
     pebbles.push([u, y, v, s]);
   }
   // 石群周围散落的小石子
-  for (const [ru, rv, r] of shoreRocks) for (let j = 0; j < 7; j++) {
+  for (const [ru, rv, r] of shoreRocks) for (let j = 0; j < (isHome(ru, rv, 40) ? 6 : 0); j++) {
     const a = LR() * 6.283, d = r * (0.9 + LR() * 0.7);
     const u = ru + Math.cos(a) * d, v = rv + Math.sin(a) * d;
     if (dockNear(u, v, 0.15) || nearFalls(u, v, 2.5) || onRock(u, v, -0.08)) continue;
@@ -330,40 +345,69 @@ export function createGrotto(ctx) {
   for (let v = Bd.v0 + 0.6; v <= Bd.v1; v += 1.15) for (const u of [Bd.u0 + 0.08, Bd.u1 - 0.08]) posts.push([u, v]);
   const foamSpots = [...posts.filter(([u, v]) => lakeD(u, v) < 0).map(([u, v]) => [...G.w(u, v), 0.08]), ...wetRocks].slice(0, 40);
   while (foamSpots.length < 40) foamSpots.push([0, 0, -10]);
-  const lagGeo = new THREE.PlaneGeometry(LAKE.ru * 2 + 4, LAKE.rv0 + LAKE.rv1 + 4, 150, 180).rotateX(-Math.PI / 2);
+  // 贴合湖岸的环形网格：岸边细分，湖心稀疏
+  const lagGeo = new THREE.BufferGeometry();
   {
-    const P = lagGeo.attributes.position, dep = new Float32Array(P.count);
-    for (let i = 0; i < P.count; i++) {
-      const u = -P.getX(i), v = P.getZ(i);
-      P.setY(i, G.water);
-      dep[i] = G.water - hAt(u, v);
+    const angs = [];
+    for (let a = -Math.PI; a < Math.PI;) {
+      angs.push(a);
+      const [u, v] = lakePt(a, 0);
+      const near = 1 - ss(Math.hypot(u + 2, v + 12), 16, 45);
+      const nf = 1 - ss(Math.hypot(u - FALLS.u, v - FALLS.v), 10, 25);
+      a += lerp(1.6, 0.3, Math.max(near, nf * 0.6)) / 100;
     }
-    lagGeo.setAttribute('aDepth', new THREE.BufferAttribute(dep, 1));
+    const rings = [1.5, 0.6, 0.2, 0, -0.2, -0.4, -0.7, -1.0, -1.4, -1.9, -2.5, -3.2, -4, -5, -6.2, -7.6, -9.5, -12, -15, -19, -24, -30, -38, -48, -60, -74, -88];
+    const NA = angs.length, NR = rings.length;
+    const pos = [], dep = [], idx = [], lds = [];
+    for (let i = 0; i < NA; i++) {
+      const a = angs[i];
+      const [su, sv] = lakePt(a, 0);
+      const r0 = Math.hypot(su - LAKE.cu, sv - LAKE.cv);
+      for (let j = 0; j < NR; j++) {
+        const d = rings[j];
+        const t = Math.max(0.02, (r0 + d) / r0), u = LAKE.cu + (su - LAKE.cu) * t, v = LAKE.cv + (sv - LAKE.cv) * t;
+        pos.push(-u, G.water, v);
+        dep.push(G.water - hAt(u, v)); lds.push(Math.max(-60, d));
+        if (j < NR - 1) { const p0 = i * NR + j, p1 = ((i + 1) % NA) * NR + j; idx.push(p0, p1, p0 + 1, p0 + 1, p1, p1 + 1); }
+      }
+    }
+    const c0 = pos.length / 3;
+    pos.push(-LAKE.cu, G.water, LAKE.cv); dep.push(G.water - hAt(LAKE.cu, LAKE.cv)); lds.push(-60);
+    for (let i = 0; i < NA; i++) idx.push(i * NR + NR - 1, ((i + 1) % NA) * NR + NR - 1, c0);
+    lagGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    lagGeo.setAttribute('aDepth', new THREE.Float32BufferAttribute(dep, 1));
+    lagGeo.setAttribute('aLD', new THREE.Float32BufferAttribute(lds, 1));
+    lagGeo.setIndex(idx);
+    lagGeo.computeVertexNormals();
+    if (lagGeo.attributes.normal.getY(0) < 0) { for (let i = 0; i < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; } lagGeo.setIndex(idx); lagGeo.computeVertexNormals(); }
   }
-  const fallBase = G.w(FALLS.u, FALLS.v - 1.1);
+  const fallBase = G.w(...FALLS.p(0, -1.1));
   const lagMat = new THREE.ShaderMaterial({
-    uniforms: { ...U, ...shoreU, ...rippleU, uLakeAO: { value: lakeAOTex }, uFall: { value: new THREE.Vector2(...fallBase) }, uSpots: { value: foamSpots.map((s) => new THREE.Vector3(...s)) },
+    uniforms: { ...U, ...shoreU, ...rippleU, uLakeAO: { value: lakeAOTex }, uLakeFar: { value: lakeFarTex }, uFall: { value: new THREE.Vector2(...fallBase) }, uSpots: { value: foamSpots.map((s) => new THREE.Vector3(...s)) },
       uC: { value: new THREE.Vector2(G.cx, G.cz) }, uR: { value: new THREE.Vector2(G.rx, G.rz) }, uF: { value: new THREE.Vector2(G.fx, G.fz) } },
     transparent: true, depthWrite: false,
-    vertexShader: `attribute float aDepth; varying float vD; varying vec3 vW; uniform float uTime;
-      void main(){ vD = aDepth; vec4 w = modelMatrix * vec4(position, 1.);
+    vertexShader: `attribute float aDepth, aLD; varying float vD, vLD; varying vec3 vW; uniform float uTime;
+      void main(){ vD = aDepth; vLD = aLD; vec4 w = modelMatrix * vec4(position, 1.);
         w.y += sin(w.x * 1.3 + uTime * 1.1) * .006 + sin(w.z * 1.7 - uTime * .9) * .005;
         vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: `uniform float uTime, uDusk; uniform vec3 uSun, uSunC, uTop, uHor; uniform vec2 uFall, uC, uR, uF; uniform vec3 uSpots[40]; uniform sampler2D uLakeAO;
-      varying float vD; varying vec3 vW;
+      varying float vD, vLD; varying vec3 vW;
       ${SHORE_GLSL}
       ${RIPPLE_GLSL}
       ${LAKE_LIN}
+      ${LAKE_AO_GLSL}
       vec2 ng(vec2 p){ float e = .2; float n = sNoise(p); return vec2(sNoise(p + vec2(e, 0.)) - n, sNoise(p + vec2(0., e)) - n) / e; }
       void main(){
         if (vD < -.08) discard;
         vec2 p = vW.xz;
         vec3 V = normalize(cameraPosition - vW);
         float dist = length(cameraPosition - vW);
-        float fade = 1. - smoothstep(15., 45., dist) * .6;
+        float fade = 1. - smoothstep(15., 45., dist) * .6 - smoothstep(45., 140., dist) * .25;
         vec2 g = (ng(p * 0.9 + uTime * vec2(.12, .08)) * .016 + ng(vec2(p.x * 1.6, p.y * 3.2) - uTime * vec2(.15, .2)) * .014 + ng(p * 6. + uTime * .3) * .004) * fade;
-        g += vec2(sin(p.x * 1.6 + uTime * .9), cos(p.y * 1.9 - uTime * .7)) * .008;
-        vec2 fd = p - uFall; float fl = length(fd);
+        g += vec2(sin(p.x * 1.6 + uTime * .9), cos(p.y * 1.9 - uTime * .7)) * .008 * (1. - smoothstep(30., 90., dist));
+        // 大湖面上缓慢移动的风纹
+        g += ng(p * .08 + uTime * vec2(.02, .01)) * .012 * smoothstep(20., 80., dist);
+        vec2 fd = (p - uFall) / ${FS.toFixed(2)}; float fl = length(fd);
         float ring = sin(fl * 5. - uTime * 2.6) * exp(-fl * .25);
         g += fd / max(fl, .01) * ring * .06;
         vec4 rp = ripplesK(p, dist, 1.6) * vec4(.5, .5, 1., 1.);
@@ -371,12 +415,16 @@ export function createGrotto(ctx) {
         vec3 N = normalize(vec3(-g.x, 1., -g.y));
         float d = max(vD, 0.);
         vec2 lp = vec2(dot(p - uC, uR), dot(p - uC, uF));
-        float lr = length(lp / vec2(${LAKE.ru.toFixed(2)}, ${LAKE.rv1.toFixed(2)}));
+        vec2 lq = lp - vec2(${LAKE.cu.toFixed(2)}, ${LAKE.cv.toFixed(2)});
+        float lr = length(lq) / ${LAKE.ru.toFixed(2)};
         // 浅滩清透的玉绿 → 湖心碧绿
-        float dk = clamp(smoothstep(.1, .9, d) * .55 + (1. - smoothstep(.1, .85, lr + (sNoise(p * .25) - .5) * .15)) * .5, 0., 1.);
+        float dk = clamp(smoothstep(.1, .9, d) * .55 + smoothstep(2., 16., -vLD + (sNoise(p * .12) - .5) * 5.) * .5, 0., 1.);
         vec3 shallow = lakeLin(vec3(.62, .82, .72)), midC = lakeLin(vec3(.2, .62, .66)), deep = lakeLin(vec3(.05, .34, .5));
         vec3 body = dk < .5 ? mix(shallow, midC, dk * 2.) : mix(midC, deep, (dk - .5) * 2.);
         body *= .97 + .06 * sNoise(p * .35 + uTime * .03);
+        // 远处成片的微风水纹
+        float gust = smoothstep(.35, .7, sNoise(vec2(p.x * .05, p.y * .12) + uTime * vec2(.01, .004)));
+        body *= 1. + (gust - .5) * .1 * smoothstep(15., 60., dist);
         body = mix(body, body * vec3(.8, .75, .95), uDusk * .6);
         body *= mix(vec3(1.), uSunC, .15);
         vec3 Rf = refract(-V, N, .75);
@@ -391,21 +439,22 @@ export function createGrotto(ctx) {
         float cloud = smoothstep(.5, .85, sNoise(cp * 1.5 + uTime * .01) * .7 + sNoise(cp * 4.) * .3);
         sky = mix(sky, mix(vec3(1.), uSunC, .3), cloud * .3);
         vec2 rd = normalize(vec2(dot(Rr.xz, uR), dot(Rr.xz, uF)) + 1e-5);
-        vec2 sc = vec2(${(LAKE.ru + 3).toFixed(2)}, ${(LAKE.rv1 + 3).toFixed(2)});
-        vec2 o = lp / sc, dd = rd / sc;
+        vec2 sc = vec2(${(LAKE.ru + 6).toFixed(2)});
+        vec2 o = lq / sc, dd = rd / sc;
         float qa = dot(dd, dd), qb = dot(o, dd), qc = dot(o, o) - 1.;
         float tt = (-qb + sqrt(max(qb * qb - qa * qc, 0.))) / max(qa, 1e-6);
         float hitY = Rr.y / max(length(Rr.xz), 1e-3) * tt;
         vec2 hp = lp + rd * tt;
-        float cliffH = 6. + 8. * smoothstep(-10., 10., hp.y) + 2. * sin(atan(hp.y, hp.x) * 2.3 + .7);
-        float treeN = sNoise(hp * .8) * 3.;
-        float env = 1. - smoothstep(cliffH + treeN - 1.2, cliffH + treeN + 1.2, hitY);
+        vec2 hq = hp - vec2(${LAKE.cu.toFixed(2)}, ${LAKE.cv.toFixed(2)});
+        float cliffH = (6. + 8. * smoothstep(-10., 40., hp.y) + 2. * sin(atan(hq.y, hq.x) * 2.3 + .7)) * (1. + 1.6 * smoothstep(14., 70., length(hp - vec2(-2., -14.))) * mix(.55, 1., smoothstep(-20., 20., hp.y)));
+        float treeN = sNoise(hp * .2) * 5.;
+        float env = 1. - smoothstep(cliffH + treeN - 6., cliffH + treeN + 6., hitY);
         float leafy = smoothstep(.35, .55, sNoise(vec2(hp.x * 1.3 + hp.y, hitY * .7)));
         vec3 envC = mix(vec3(.3, .32, .28), vec3(.16, .32, .24), leafy) * mix(1., .5, uDusk);
         envC = mix(envC, body * 1.1, .6);
         vec3 refl = mix(sky, envC, env * .7);
         float fres = .06 + .94 * pow(1. - max(dot(N, V), 0.), 3.);
-        float rim = smoothstep(.45, 1., lr);
+        float rim = smoothstep(.9, 1., lr);
         vec3 c = mix(body, refl, clamp(fres * .45 + .02, 0., .45));
         float s = max(dot(Rr, normalize(uSun)), 0.);
         c += uSunC * (pow(s, 220.) * .7 + pow(s, 20.) * .03);
@@ -448,26 +497,28 @@ export function createGrotto(ctx) {
         vec2 fo = fd / max(fl, .01);
         float fn = sNoise(p * 2.2 - fo * uTime * .8) * .6 + sNoise(p * 6. - fo * uTime * 1.3) * .4;
         float ff = (1. - smoothstep(.4, 3.6, fl + (fn - .5) * 1.6)) * smoothstep(.25, .75, fn);
-        vec2 cq = p * 5. + vec2(sNoise(p * 2. + uTime * .5), sNoise(p * 2. - uTime * .4 + 5.)) * 2.;
+        vec2 cq = p * 2.5 + vec2(sNoise(p * 2. + uTime * .5), sNoise(p * 2. - uTime * .4 + 5.)) * 2.;
         float churn = smoothstep(.4, .75, sNoise(cq - fo * uTime * 1.5) * .55 + sNoise(cq * 2.3 + uTime * .8) * .45);
         float core = 1. - smoothstep(.2, 2.2, fl + (fn - .5) * 1.2);
         float ang = atan(fd.y, fd.x);
-        float strand = smoothstep(.55, .8, sNoise(vec2(ang * 9., fl * 1.2 - uTime * .9)) * .7 + fn * .3) * (1. - smoothstep(1., 5., fl));
+        float strand = smoothstep(.55, .8, sNoise(vec2(ang * 22., fl * 2.6 - uTime * .9)) * .7 + fn * .3) * (1. - smoothstep(1., 5., fl));
         c = mix(c, c * vec3(1.1, 1.15, 1.12) + .02, core * .3);
-        vec2 lf = lp - vec2(${FALLS.u.toFixed(2)}, ${(FALLS.v - 1.2).toFixed(2)});
+        vec2 lf0 = (lp - vec2(${FALLS.u.toFixed(2)}, ${FALLS.v.toFixed(2)})) / ${FS.toFixed(2)};
+        vec2 lf = vec2(dot(lf0, vec2(${FALLS.tu.toFixed(4)}, ${FALLS.tv.toFixed(4)})), dot(lf0, vec2(${FALLS.nu.toFixed(4)}, ${FALLS.nv.toFixed(4)})) + 1.2);
         float fe = length(vec2(lf.x * .65, lf.y * (lf.y < 0. ? .8 : 1.4)));
         float spread = 1. - smoothstep(.6, 3.4, fe + (fn - .5) * 1.4);
-        float lace = smoothstep(.45, .7, sNoise(cq * 1.3 - fo * uTime * 1.2) * .6 + fn * .4);
-        foam = max(foam, ff * .2 + core * churn * .5 + strand * .22 + spread * lace * .4);
+        float lace = smoothstep(.45, .75, sNoise(cq * 2.6 - fo * uTime * 1.2) * .45 + sNoise(cq * 6. + uTime * .6) * .3 + fn * .25);
+        foam = max(foam, ff * .2 + core * churn * .5 + strand * .16 + spread * lace * .32);
         if (rp.w > .02) foam = max(foam, ripFoam(p + g * .02, uTime, rp.w));
         c = mix(c, mix(vec3(.95, 1., .98), vec3(1., .8, .65), uDusk), clamp(foam, 0., .85));
-        vec4 lao = texture2D(uLakeAO, (lp + 26.) / 52.);
+        vec4 lao = lakeAOAt(lp);
         c *= mix(vec3(1.), vec3(.55, .62, .6), lao.a * .75);
         float wsh = smoothstep(.15, .8, lao.b) * (1. - uDusk * .7) * (1. - smoothstep(.3, .85, d) * .5);
         c *= mix(vec3(1.06, 1.05, 1.02), vec3(.68, .74, .9), wsh);
         float a = mix(.1, .92, smoothstep(.15, .85, d) * .75 + dk * .25);
         a = max(a, lao.a * .55);
         if (uRipN + uDropN > 0) a = max(a, min(.9, a + length(rp.xy) * .6));
+        c = mix(c, mix(vec3(.62, .72, .76), vec3(.7, .5, .45), uDusk), smoothstep(60., 300., dist) * .15);
         a = max(a, foam * .7) * smoothstep(-.04, .08, vD);
         gl_FragColor = vec4(c, a);
         #include <tonemapping_fragment>
@@ -489,7 +540,7 @@ export function createGrotto(ctx) {
         float sp = 2.6 + uLayer * 1.1;
         float t = vUv.y;
         float x0 = vUv.x + uLayer * .37;
-        float yy = vW.y;
+        float yy = vW.y / ${(FS * 0.7).toFixed(2)};
         // 随下落逐渐散开、弯曲的水流
         float bend = (n(vec2(x0 * 4., yy * .35 + uTime * sp * .6)) - .5) * (.04 + t * .08);
         float x = x0 + bend;
@@ -533,8 +584,8 @@ export function createGrotto(ctx) {
       float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
       void main(){ vec2 d = vUv - .5; float r = length(d) * 2.; float an = atan(d.y, d.x);
         float rings = sin(r * 14. - uTime * 3.5) * .5 + .5;
-        float nz = n(vec2(an * 4., r * 6. - uTime * 1.5));
-        float nz2 = n(d * 14. + vec2(uTime * .7, -uTime * 1.1));
+        float nz = n(vec2(an * 8., r * 10. - uTime * 1.5));
+        float nz2 = n(d * 30. + vec2(uTime * .7, -uTime * 1.1)) * .6 + n(d * 70. - vec2(uTime * .9, uTime * .5)) * .4;
         float a = (1. - smoothstep(.1, .95, r + (nz - .5) * .4)) * smoothstep(.45, .8, nz * .45 + nz2 * .55 + rings * .12) * .4;
         gl_FragColor = vec4(mix(vec3(.93, .98, 1.), vec3(1., .82, .7), uDusk), clamp(a, 0., .75) * (1. - smoothstep(.75, 1., r)));
         #include <tonemapping_fragment>
@@ -545,6 +596,11 @@ export function createGrotto(ctx) {
   const falls = [];
   {
     const [lv, top] = tiers[0], bot = G.water, w = 3.0;
+    const fg = new THREE.Group();
+    fg.position.set(-FALLS.u, G.water, FALLS.v);
+    fg.rotation.y = fYaw;
+    fg.scale.setScalar(FS);
+    frame.add(fg);
     const sheet = (ww, off, mat, order) => {
       const pos = [], uv = [], idx = [];
       const S = 32, W = 16;
@@ -554,8 +610,8 @@ export function createGrotto(ctx) {
         const vv = lv - 0.3 - off - Math.sqrt(t) * 1.0;
         for (let i = 0; i <= W; i++) {
           const s = i / W;
-          const uu = FALLS.u + (s - 0.5) * ww * (0.92 + t * 0.25) + Math.sin(t * 5 + off * 9) * 0.06;
-          pos.push(-uu, y, vv - Math.sin(s * Math.PI) * 0.25 + Math.sin(s * 9 + t * 4 + off * 7) * 0.06 * (0.5 + t));
+          const uu = (s - 0.5) * ww * (0.92 + t * 0.25) + Math.sin(t * 5 + off * 9) * 0.06;
+          pos.push(-uu, y - G.water, vv - Math.sin(s * Math.PI) * 0.25 + Math.sin(s * 9 + t * 4 + off * 7) * 0.06 * (0.5 + t));
           uv.push(s, t);
           if (i < W && j < S) { const k = j * (W + 1) + i; idx.push(k, k + W + 1, k + 1, k + 1, k + W + 1, k + W + 2); }
         }
@@ -564,13 +620,13 @@ export function createGrotto(ctx) {
       geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
       geo.setIndex(idx);
-      const m = new THREE.Mesh(geo, mat); m.renderOrder = order; frame.add(m);
+      const m = new THREE.Mesh(geo, mat); m.renderOrder = order; fg.add(m);
     };
     sheet(w * 1.08, 0, fallMat, 3);
     sheet(w * 0.95, 0.15, fallMat2, 4);
     sheet(w * 0.6, 0.3, fallMat2, 4);
     const run = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.9, 2.4).rotateX(-Math.PI / 2), fallMat);
-    run.position.set(-FALLS.u, top + 0.06, lv + 0.9); run.renderOrder = 3; frame.add(run);
+    run.position.set(0, top - G.water + 0.06, lv + 0.9); run.renderOrder = 3; fg.add(run);
     // 落水处翻涌的低矮水花
     const churnMat = new THREE.ShaderMaterial({
       uniforms: { ...U }, transparent: true, depthWrite: false, side: THREE.DoubleSide,
@@ -596,24 +652,26 @@ export function createGrotto(ctx) {
       const cg = new THREE.CylinderGeometry(1.0 + k * 0.3, 1.15 + k * 0.35, 0.6 - k * 0.12, 48, 4, true);
       const cm = new THREE.Mesh(cg, churnMat);
       cm.scale.set(1.6, 1, 0.5);
-      cm.position.set(-FALLS.u + (k - 1) * 0.15, bot + 0.28 - k * 0.06, lv - 1.3 - k * 0.25);
-      cm.renderOrder = 5; frame.add(cm);
+      cm.position.set((k - 1) * 0.15, 0.28 - k * 0.06, lv - 1.3 - k * 0.25);
+      cm.renderOrder = 5; fg.add(cm);
     }
     const foam = new THREE.Mesh(new THREE.PlaneGeometry(w * 2.0, w * 1.5).rotateX(-Math.PI / 2), foamMat);
-    foam.position.set(-FALLS.u, bot + 0.03, lv - 1.4); foam.renderOrder = 4; frame.add(foam);
-    falls.push(G.v3(FALLS.u, bot, lv - 1.4));
+    foam.position.set(0, 0.03, lv - 1.4); foam.renderOrder = 4; fg.add(foam);
+    const [bu, bv] = FALLS.p(0, lv - 1.4);
+    falls.push(G.v3(bu, bot, bv));
   }
 
   // 水雾
   const tex = softTexture();
   const mist = [];
+  const fwx = G.rx * FALLS.nu + G.fx * FALLS.nv, fwz = G.rz * FALLS.nu + G.fz * FALLS.nv;
   for (let i = 0; i < 48; i++) {
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: 0xf4fbff, transparent: true, opacity: 0, depthWrite: false }));
     s.renderOrder = 5; out.add(s);
     mist.push({ s, base: falls[0], ph: R(), ox: (R() - 0.5) * 5, oz: (R() - 0.5) * 2.6, sz: 1.6 + R() * 2.0 });
   }
   const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: 0xffffff, transparent: true, opacity: 0.0, depthWrite: false }));
-  halo.position.copy(falls[0]).add(new THREE.Vector3(0, 0.6, 0)); halo.scale.set(6, 2.6, 1); halo.renderOrder = 5; out.add(halo);
+  halo.position.copy(falls[0]).add(new THREE.Vector3(0, 0.6 * FS, 0)); halo.scale.set(6 * FS, 2.6 * FS, 1); halo.renderOrder = 5; out.add(halo);
 
   // ---------- L 形木栈道 ----------
   const dc = new Craft(), pa = new Craft(), pb = new Craft();
@@ -692,23 +750,17 @@ export function createGrotto(ctx) {
   const seatU = Bd.u1 - 0.02, seatV = Bd.v1 - 0.9;
   const [sx, sz] = G.w(seatU, seatV);
   seat.position.set(sx, DOCK.y - 0.5, sz);
-  // 面向瀑布（+u 方向）
-  seat.rotation.y = Math.atan2(G.rx, G.rz);
+  // 面向瀑布
+  { const [fx, fz] = G.w(FALLS.u, FALLS.v); seat.rotation.y = Math.atan2(fx - sx, fz - sz); }
   seat.visible = false;
   out.add(seat);
 
   // ---------- 睡莲 ----------
   LR = rng(2711);
   const pads = [], lotuses = [];
-  const clusters = [[FALLS.u - 4.8, FALLS.v - 3.0], [FALLS.u + 4.0, FALLS.v - 4.6], lakePt(0.15, -1.6), lakePt(-0.45, -1.8), lakePt(-1.05, -1.8), lakePt(2.2, -1.6), lakePt(2.75, -1.5), [FALLS.u - 3.4, FALLS.v - 5.6], [3.8, -10.6], [6.0, -7.6]];
-  // 栈道尽头到莲灯靶的投掷通道
-  const laneD = (u, v) => {
-    const ax = -4.2, av = -5.6, bx = 2.0, bv = 3.0, dx = bx - ax, dv = bv - av;
-    const t = clamp(((u - ax) * dx + (v - av) * dv) / (dx * dx + dv * dv), 0, 1);
-    return Math.hypot(u - ax - dx * t, v - av - dv * t);
-  };
-  const leap = [[-1.8, -6.5], [2.5, -9.5], [-1.5, -3.0], [FALLS.u - 2.5, FALLS.v - 4.5], [6, -3]];
-  clusters.push(lakePt(-0.75, -1.5), lakePt(2.45, -1.4), lakePt(0.5, -1.3));
+  const clusters = [FALLS.p(-4.8, -3.0), FALLS.p(4.0, -4.6), [3.8, -10.6], [6.0, -7.6]];
+  for (const o of [0.1, 0.14, 0.19, 0.25, -0.16, -0.21, -0.27, 0.32]) clusters.push(lakePt(homeA + o, -1.7));
+  const leap = [[-1.8, -6.5], [2.5, -9.5], [-1.5, -3.0], FALLS.p(-2.5, -4.5), [6, -3]];
   clusters.forEach(([cu, cv], ci) => {
     let n = 0;
     for (let i = 0; i < 160 && n < 17; i++) {
@@ -718,8 +770,8 @@ export function createGrotto(ctx) {
       const r = 0.3 * s;
       const [x, z] = G.w(u, v);
       if (lakeD(u, v) > -0.45 - r || onDock(x, z, 0.5 + r) || onRock(u, v, r + 0.1)) continue;
-      if (laneD(u, v) < 1.8 + r * 0.5 || Math.hypot(u - 2, v - 3) < 2.2) continue;
-      if (Math.hypot((u - FALLS.u) * 0.8, v - (FALLS.v - 1.3)) < 3.0 + r) continue;
+      if (!laneClear(u, v, r) || Math.hypot(u - TARGET[0], v - TARGET[1]) < 3) continue;
+      { const [fu, fv] = FALLS.q(u, v); if (Math.hypot(fu * 0.8, fv + 1.3) < 3.0 + r) continue; }
       if (leap.some(([lu, lv]) => Math.hypot(u - lu, v - lv) < 1.0 + r)) continue;
       if (pads.some(([pu, pv, ps]) => Math.hypot(u - pu, v - pv) < (r + 0.3 * ps) * 0.72)) continue;
       pads.push([u, v, s, pads.length]); n++;
@@ -767,9 +819,9 @@ export function createGrotto(ctx) {
   }, { cast }));
   const spot = (u, v, s) => [u, hAt(u, v) - 0.03, v, s];
   const shrubs = [];
-  for (const [u, v] of [[-10.6, -12.2], [-11.4, -8.6], [-11.8, -7.6], [-9.2, -12.6], [-12.0, -6.0], [-3.4, -15.2], [-4.0, -14.6], lakePt(2.5, 0.8)]) {
+  for (const [u, v] of [[-11.2, -12.4], [-12.2, -9.0], [-12.6, -7.8], [-9.6, -13.2], [-13.0, -6.4], [-3.4, -15.4], [-4.0, -15.0], lakePt(homeA - 0.2, 0.8)]) {
     const [x, z] = G.w(u, v);
-    if (onDock(x, z, 0.3) || onRock(u, v, 0.3)) continue;
+    if (onDock(x, z, 0.3) || onRock(u, v, 0.3) || lakeD(u, v) < 0.4 || hAt(u, v) > G.shore + 0.3) continue;
     shrubs.push(spot(u, v, 1.0 + R() * 0.3));
   }
   place(shrubG.build(), shrubs, 'shrub', true);
@@ -782,10 +834,10 @@ export function createGrotto(ctx) {
     if (d < -0.55 || dockNear(u, v, 0.35 + r) || nearFalls(u, v, 3.0) || nearCave(u, v, 0.2)) return false;
     if (Math.abs(u) < 2.8 && v < -12) return false;
     // 通往栈道的岸边小路与近处的投掷位置不长高草
-    if (u < -2 && v < -6 && (tall || d > 0.5)) return false;
+    if (u < -2 && u > -16 && v < -4 && (tall || d > 0.5)) return false;
     if (tall && v < -9 && Math.abs(u) < 6.5) return false;
-    if (tall && v < 0 && d > 0.55) return false;
-    if (laneD(u, v) < 2.2) return false;
+    if (tall && isHome(u, v, 22) && d > 0.55) return false;
+    if (!laneClear(u, v, r)) return false;
     if (onRock(u, v, r * 0.6)) return false;
     const y = hAt(u, v);
     if (y > G.shore + 0.25 || surf(u, v) > y + 0.08) return false;
@@ -799,7 +851,7 @@ export function createGrotto(ctx) {
   };
   const clumps = [];
   for (let c = 0; c < 600 && clumps.length < 18; c++) {
-    const a0 = LR() * 6.283 - Math.PI;
+    const a0 = nearA(LR(), 0.36);
     const open = shoreOpen(a0);
     if (LR() < open * 0.8) continue;
     const [cu, cv] = lakePt(a0, 0.1);
@@ -816,15 +868,15 @@ export function createGrotto(ctx) {
     }
     if (got < 2) continue;
     clumps.push([cu, cv]);
-    for (let j = 0; j < 5; j++) { const [u, v] = lakePt(a0 + (LR() - 0.5) * 0.2, 0.2 + LR() * 1.0); addPlant(j % 2 ? 'sedge' : 'broad', u, v, 0.8 + LR() * 0.7, 0.2, false); }
+    for (let j = 0; j < 5; j++) { const [u, v] = lakePt(a0 + (LR() - 0.5) * 0.2 * AS, 0.2 + LR() * 1.0); addPlant(j % 2 ? 'sedge' : 'broad', u, v, 0.8 + LR() * 0.7, 0.2, false); }
   }
   for (let c = 0; c < 140; c++) {
-    const a0 = LR() * 6.283 - Math.PI;
+    const a0 = nearA(LR(), 0.36);
     if (LR() < shoreOpen(a0)) continue;
-    for (let j = 0; j < 3; j++) { const [u, v] = lakePt(a0 + (LR() - 0.5) * 0.1, 0.15 + LR() * 0.9); addPlant(j ? 'sedge' : 'broad', u, v, 0.8 + LR() * 0.7, 0.2, false); }
+    for (let j = 0; j < 3; j++) { const [u, v] = lakePt(a0 + (LR() - 0.5) * 0.1 * AS, 0.15 + LR() * 0.9); addPlant(j ? 'sedge' : 'broad', u, v, 0.8 + LR() * 0.7, 0.2, false); }
   }
   for (let i = 0; i < 260; i++) {
-    const a = LR() * 6.283 - Math.PI;
+    const a = nearA(LR(), 0.36);
     const [u, v] = lakePt(a, 0.3 + shoreOpen(a) * 0.9 + LR() * 1.2);
     addPlant(i % 4 ? 'sedge' : 'broad', u, v, 0.7 + LR() * 0.6, 0.18, false);
   }
@@ -918,7 +970,7 @@ export function createGrotto(ctx) {
   const drape = [];
   const ivyPal = palette(0x2c5a26, 0x5a8e34, 0xa4c858);
   for (let i = 0, made = 0; i < 800 && made < 8; i++) {
-    const a = LR() * 6.283 - Math.PI, cu = Math.cos(a), cv = Math.sin(a);
+    const a = nearA(LR(), 0.4), [cu, cv] = lakeN(a);
     const d0 = cliffFoot(a, 0.5);
     if (d0 < 0) continue;
     const [fu, fv] = lakePt(a, d0);
@@ -932,7 +984,7 @@ export function createGrotto(ctx) {
     const strands = 3 + Math.floor(LR() * 4);
     let any = false;
     for (let s = 0; s < strands; s++) {
-      const sa = a + (s - strands / 2) * 0.018;
+      const sa = a + (s - strands / 2) * 0.018 * AS;
       const sl = len * (0.5 + LR() * 0.5);
       const pts = [];
       let prevD = -1;
@@ -1004,21 +1056,21 @@ export function createGrotto(ctx) {
   };
   // 湖边低处的树，靠在崖脚，不挡住岸边小路
   for (let i = 0, n = 0; i < 3000 && n < 8; i++) {
-    const a = LR() * 6.283 - Math.PI;
+    const a = nearA(LR(), 0.5);
     const d0 = cliffFoot(a, 0.6);
     if (d0 < 1.0) continue;
     const fd = faceAt(a, G.shore + 0.6, d0 - 2, d0 + 1);
     const [u, v] = lakePt(a, (fd < 0 ? d0 : fd) - 0.55);
     // 近处可走的岸边不种树，免得挡住镜头
-    if (v < 1.5) continue;
+    if (isHome(u, v, 15)) continue;
     const s = 0.9 + LR() * 0.5;
     if (!treeOk(u, v, s) || onRock(u, v, 0.5)) continue;
     const y = surf(u, v);
     if (y > G.shore + 0.6) continue;
     plantTree(u, v, s, n % 5); n++;
   }
-  for (let i = 0; i < 8000 && ctrees.length < 64; i++) {
-    const a = LR() * 6.283 - Math.PI;
+  for (let i = 0; i < 8000 && ctrees.length < 56; i++) {
+    const a = nearA(LR(), 0.42);
     const d0 = cliffFoot(a, 0.5);
     if (d0 < 0) continue;
     const [u, v] = lakePt(a, d0 + 2.6 + Math.pow(LR(), 1.2) * 6);
@@ -1028,15 +1080,15 @@ export function createGrotto(ctx) {
     const ny = 1 / Math.sqrt(1 + ((surf(u + 0.4, v) - surf(u - 0.4, v)) / 0.8) ** 2 + ((surf(u, v + 0.4) - surf(u, v - 0.4)) / 0.8) ** 2);
     if (ny < 0.5 || terrain.normalY(x, z, 0.4) < 0.4) continue;
     // 近岸低处的树冠不伸到玩家头顶
-    if (v < 0 && lakeD(u, v) < 4.5) continue;
+    if (isHome(u, v, 16) && lakeD(u, v) < 4.5) continue;
     const s = (v < -6 ? 0.7 : 0.75) + LR() * (v < -6 ? 0.7 : 1.0);
     if (!treeOk(u, v, s)) continue;
     plantTree(u, v, s, Math.floor(LR() * 5));
   }
   // 崖顶上成团的灌木
   const flatAt = (u, v) => 1 / Math.sqrt(1 + ((surf(u + 0.3, v) - surf(u - 0.3, v)) / 0.6) ** 2 + ((surf(u, v + 0.3) - surf(u, v - 0.3)) / 0.6) ** 2);
-  for (let i = 0, n = 0; i < 14000 && n < 540; i++) {
-    const a = R() * 6.28 - Math.PI, d0 = cliffFoot(a, 0.5);
+  for (let i = 0, n = 0; i < 14000 && n < 340; i++) {
+    const a = nearA(R(), 0.4), d0 = cliffFoot(a, 0.5);
     if (d0 < 0) continue;
     const [cu, cv] = lakePt(a, d0 + 2.2 + R() * 5);
     if (grove(cu + 3, cv - 2) < 0.38) continue;
@@ -1056,15 +1108,16 @@ export function createGrotto(ctx) {
     const roof = CAVE.floor + CAVE.height + 1.9 - Math.abs(u) * 0.4;
     bushes.push([u, Math.max(roof, surf(u, v)) - 0.3, v, 1.1 + R() * 0.5]);
   }
+  const farTrees = [];
   for (const sg of [-1, 1]) for (let k = 0; k < 4; k++) {
-    const u = FALLS.u + sg * (3.8 + k * 0.4), v = FALLS.v + 1.4 + k * 1.2;
-    bushes.push([u, surf(u, v) - 0.2, v, 1.5 + R() * 0.6]);
+    const [u, v] = FALLS.p(sg * (3.8 + k * 0.4), 1.4 + k * 1.2);
+    farTrees.push([u, surf(u, v) - 0.3, v, 1.2 + R() * 0.5]);
   }
-  for (let k = -2; k <= 2; k++) { const u = FALLS.u + k * 1.4, v = FALLS.v + 4.6; bushes.push([u, surf(u, v) - 0.2, v, 2.0]); }
+  for (let k = -2; k <= 2; k++) { const [u, v] = FALLS.p(k * 1.4, 4.6); farTrees.push([u, surf(u, v) - 0.3, v, 1.6]); }
   // 外崖上的绿意
   const R2 = rng(4242);
-  for (let i = 0, n = 0; i < 12000 && n < 200; i++) {
-    const a = R2() * 6.28;
+  for (let i = 0, n = 0; i < 12000 && n < 120; i++) {
+    const a = nearA(R2(), 0.45);
     const [u, v] = lakePt(a, 6 + R2() * 9);
     const [x, z] = G.w(u, v), y = terrain.at(x, z);
     if (y < 0.6 || !terrain.isNew(x, z)) continue;
@@ -1093,8 +1146,8 @@ export function createGrotto(ctx) {
   }
   // 崖脚成团的灌丛
   const footC = [];
-  for (let i = 0, n = 0; i < 5000 && n < 150; i++) {
-    const a = LR() * 6.283 - Math.PI;
+  for (let i = 0, n = 0; i < 5000 && n < 130; i++) {
+    const a = nearA(LR(), 0.4);
     const d0 = cliffFoot(a, 0.5);
     if (d0 < 0.9) continue;
     const [fu, fv] = lakePt(a, d0);
@@ -1102,14 +1155,14 @@ export function createGrotto(ctx) {
     footC.push([fu, fv]);
     const big = 0.6 + LR() * 0.9, cnt = 2 + Math.floor(LR() * 4);
     for (let k = 0; k < cnt; k++) {
-      const aa = a + (LR() - 0.5) * 0.14;
+      const aa = a + (LR() - 0.5) * 0.14 * AS;
       const fd = faceAt(aa, G.shore + 0.5, d0 - 2, d0 + 1);
       const [u, v] = lakePt(aa, (fd < 0 ? d0 : fd) - 0.15 - LR() * 0.3);
       if (nearCave(u, v, 0.3) || nearFalls(u, v, 3.0) || dockNear(u, v, 0.9)) continue;
-      if (u < -2 && v < -6 && d0 < 2.2) continue;
+      if (u < -2 && u > -16 && v < -4 && d0 < 2.2) continue;
       const y = surf(u, v);
       if (y > G.shore + 1.2) continue;
-      const walk = v < 1.5;
+      const walk = isHome(u, v, 15);
       if (walk && d0 < 1.8) continue;
       bushes.push([u, y - 0.15, v, walk ? 0.4 + LR() * 0.5 : (k ? 0.45 + LR() * 0.8 : 1.0 + LR() * 0.6) * big]); n++;
     }
@@ -1117,7 +1170,8 @@ export function createGrotto(ctx) {
   // 岩台上成簇的灌木
   for (const [lu, ly, lv, ls] of ledges) {
     if (LR() < 0.15 || dockNear(lu, lv, 1.0) || nearCave(lu, lv, 0.3)) continue;
-    if (Math.abs(lu - FALLS.u) < 2.8 && lv > FALLS.v - 3) continue;
+    if (nearFalls(lu, lv, 2.8)) continue;
+    if (!isHome(lu, lv, 45)) { if (LR() < 0.25) { const y = surf(lu, lv); if (Math.abs(y - ly) < 1.2) farTrees.push([lu, y - 0.3, lv, 0.7 + LR() * 0.5]); } continue; }
     if (grove(lu + 5, lv + 1) < 0.36) continue;
     const y = surf(lu, lv);
     if (y < G.shore + 0.5 || Math.abs(y - ly) > 0.6 || flatAt(lu, lv) < 0.45) continue;
@@ -1125,16 +1179,16 @@ export function createGrotto(ctx) {
     for (let k = 0; k < n; k++) {
       const u = lu + (LR() - 0.5) * 1.0 * ls, v = lv + (LR() - 0.5) * 0.8 * ls;
       const yy = surf(u, v);
-      if (Math.abs(yy - y) > 0.5 || (Math.abs(u - FALLS.u) < 2.6 && v > FALLS.v - 3)) continue;
+      if (Math.abs(yy - y) > 0.5 || nearFalls(u, v, 2.6)) continue;
       bushes.push([u, yy - 0.2, v, 0.7 + LR() * 0.7]);
     }
   }
   // 瀑布两侧岩顶上的绿植
   for (const sg of [-1, 1]) for (let k = 0, m = 0; k < 200 && m < 10; k++) {
-    const u = FALLS.u + sg * (3.2 + LR() * 3.8), v = FALLS.v + 0.2 + LR() * 3.0;
+    const [u, v] = FALLS.p(sg * (3.2 + LR() * 3.8), 0.2 + LR() * 3.0);
     const y = surf(u, v);
     if (y < G.shore + 0.3 || flatAt(u, v) < 0.6) continue;
-    bushes.push([u, y - 0.25, v, 0.9 + LR() * 0.8]); m++;
+    farTrees.push([u, y - 0.3, v, 0.8 + LR() * 0.6]); m++;
   }
   const setL = ([u, y, v, s], i, m) => { q.setFromAxisAngle(Y, R() * 6.28); m.compose(p.set(-u, y, v), q, sc.setScalar(s)); };
   const tint = (im, i, k = 1) => { const t = LR(); im.setColorAt(i, new THREE.Color(1 + (t - 0.5) * 0.3 * k, 1 + (t - 0.5) * 0.14 * k, 1 - (t - 0.5) * 0.25 * k)); };
@@ -1152,6 +1206,48 @@ export function createGrotto(ctx) {
     q.setFromAxisAngle(Y, LR() * 6.28); m.compose(p.set(-u, y, v), q, sc.set(s * (1.0 + LR() * 0.4), s * (0.8 + LR() * 0.5), s)); tint(im, i, 0.7);
   }, { cast: true }));
 
+  // 远岸的树林：低面数树冠，保持真实尺度
+  const FR = rng(2828);
+  for (let i = 0, n = 0; i < 20000 && n < 420; i++) {
+    const a = FR() * 6.283 - Math.PI;
+    const d0 = cliffFoot(a, 0.5);
+    if (d0 < 0) continue;
+    const [pu, pv] = lakePt(a, d0);
+    if (isHome(pu, pv, 36)) continue;
+    const S = cliffScale(pu, pv);
+    const [cu, cv] = lakePt(a, d0 + 2.5 * S + FR() * 10 * S);
+    if (grove(cu * 0.4, cv * 0.4) < 0.4) continue;
+    for (let k = 0; k < 5; k++) {
+      const u = cu + (FR() - 0.5) * 9, v = cv + (FR() - 0.5) * 9;
+      if (nearFalls(u, v, 3.2) || nearCave(u, v, 2)) continue;
+      const [x, z] = G.w(u, v);
+      if (!terrain.isNew(x, z)) continue;
+      const y = surf(u, v);
+      if (y < G.shore + 0.5 || terrain.normalY(x, z, 1.0) < 0.6) continue;
+      if (farTrees.some((t) => Math.abs(t[0] - u) < 3 && Math.hypot(t[0] - u, t[2] - v) < 2.6)) continue;
+      farTrees.push([u, y - 0.3, v, 1.0 + FR() * 0.9]); n++;
+    }
+  }
+  // 远岸崖脚的树
+  for (let i = 0, n = 0; i < 3000 && n < 70; i++) {
+    const a = FR() * 6.283 - Math.PI;
+    const d0 = cliffFoot(a, 0.6);
+    if (d0 < 1.5) continue;
+    const [u, v] = lakePt(a, d0 - 0.8);
+    if (isHome(u, v, 36) || nearFalls(u, v, 4.5)) continue;
+    const y = surf(u, v);
+    if (y > G.shore + 0.8) continue;
+    farTrees.push([u, y - 0.2, v, 1.1 + FR() * 0.8]); n++;
+  }
+  for (let k = 0; k < 3; k++) {
+    const T = farTreeGeo(k, 90 + k);
+    const list = farTrees.filter((_, i) => i % 3 === k);
+    const ry = list.map(() => FR() * 6.28);
+    const setT = ([u, y, v, s], i, m) => { q.setFromAxisAngle(Y, ry[i]); m.compose(p.set(-u, y, v), q, sc.setScalar(s)); };
+    frame.add(instanced(T.trunk, barkM, list, setT));
+    frame.add(instanced(T.leaves, crownM, list, (t, i, m, im) => { setT(t, i, m); tint(im, i); }));
+  }
+
   // 洞壁脚下与岸边的蕨类
   const ferns = [];
   for (let i = 0; i < 30; i++) {
@@ -1159,11 +1255,11 @@ export function createGrotto(ctx) {
     ferns.push([u, hAt(u, v) - 0.02, v, 0.7 + R() * 0.5]);
   }
   for (let i = 0; i < 80; i++) {
-    const [u, v] = lakePt(R() * 6.28, 0.8 + R() * 1.5);
+    const [u, v] = lakePt(nearA(R(), 0.3), 0.8 + R() * 1.5);
     if (dockNear(u, v, 0.4) || nearCave(u, v, 0) || nearFalls(u, v, 3)) continue;
     const y = hAt(u, v);
     if (y > G.shore + 0.4 || onRock(u, v, 0.3) || surf(u, v) > y + 0.08) continue;
-    if (u < -2 && v < -6) continue;
+    if (u < -2 && u > -16 && v < -4) continue;
     ferns.push([u, y - 0.02, v, 0.9 + R() * 0.8]);
   }
   frame.add(instanced(fernGeo(), leafMaterial(wind, { amp: 0.04, key: 'fern', cards: true, glow: 0.15, lake: 1 }), ferns, setL));
@@ -1227,6 +1323,45 @@ export function createGrotto(ctx) {
       lakeAOData[q * 4 + 3] = lil[q] * 255;
     }
     lakeAOTex.needsUpdate = true;
+
+    // 整座大湖的粗略光影
+    const FN = LAKE_FAR_N, FSs = LAKE_FAR_S / FN;
+    const fu0 = LAKE.cu - LAKE_FAR_S / 2, fv0 = LAKE.cv - LAKE_FAR_S / 2;
+    const FH = new Float32Array(FN * FN), FSh = new Float32Array(FN * FN), FO = new Float32Array(FN * FN);
+    for (let j = 0; j < FN; j++) for (let i = 0; i < FN; i++) FH[j * FN + i] = surf(fu0 + (i + 0.5) * FSs, fv0 + (j + 0.5) * FSs);
+    const fsplat = (arr, u, v, r, k) => {
+      const i0 = Math.max(0, Math.floor((u - r - fu0) / FSs)), i1 = Math.min(FN - 1, Math.ceil((u + r - fu0) / FSs));
+      const j0 = Math.max(0, Math.floor((v - r - fv0) / FSs)), j1 = Math.min(FN - 1, Math.ceil((v + r - fv0) / FSs));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const d = Math.hypot(fu0 + (i + 0.5) * FSs - u, fv0 + (j + 0.5) * FSs - v) / r;
+        if (d < 1) { const q = j * FN + i; arr[q] = Math.max(arr[q], k * (1 - ss(d, 0.35, 1))); }
+      }
+    };
+    for (const [u, y, v, s] of [...ctrees, ...farTrees]) {
+      fsplat(FO, u, v, 0.8 * s + 0.4, 0.7);
+      const o = 2.8 * s / slope;
+      fsplat(FSh, u - du * o, v - dv * o, 1.7 * s, 0.9);
+    }
+    for (const [u, , v, s] of bushes) fsplat(FO, u, v, 0.7 * s + 0.4, 0.5);
+    for (let j = 0; j < FN; j++) for (let i = 0; i < FN; i++) {
+      const q = j * FN + i, h = FH[q], h0 = Math.max(h, G.water) + 0.3;
+      for (let s = 1.2; s < 30; s += 1.2) {
+        const ii = Math.round(i + du * s / FSs), jj = Math.round(j + dv * s / FSs);
+        if (ii < 0 || jj < 0 || ii >= FN || jj >= FN) break;
+        if (FH[jj * FN + ii] > h0 + s * slope) { FSh[q] = Math.max(FSh[q], 0.85); break; }
+      }
+    }
+    const fb = new Float32Array(FN * FN);
+    for (let pass = 0; pass < 2; pass++) { for (let j = 1; j < FN - 1; j++) for (let i = 1; i < FN - 1; i++) { const q = j * FN + i; fb[q] = (FSh[q] * 2 + FSh[q - 1] + FSh[q + 1] + FSh[q - FN] + FSh[q + FN]) / 6; } FSh.set(fb); }
+    for (let j = 0; j < FN; j++) for (let i = 0; i < FN; i++) {
+      const q = j * FN + i, h = FH[q];
+      let cav = 0;
+      if (i > 1 && j > 1 && i < FN - 2 && j < FN - 2) for (const o of [2, -2, 2 * FN, -2 * FN]) cav += Math.max(0, FH[q + o] - h);
+      lakeFarData[q * 4] = Math.max(FO[q], clamp(cav / 4 / 2.0, 0, 0.45)) * 255;
+      lakeFarData[q * 4 + 1] = clamp((h + 1) / 64, 0, 1) * 255;
+      lakeFarData[q * 4 + 2] = FSh[q] * 255;
+    }
+    lakeFarTex.needsUpdate = true;
   }
 
   // ---------- 体积光束 ----------
@@ -1243,14 +1378,14 @@ export function createGrotto(ctx) {
   });
   const rays = [];
   for (let i = 0; i < 9; i++) {
-    const len = 16, w = 1.4 + R() * 1.4;
+    const len = 16 * FS, w = (1.4 + R() * 1.4) * FS;
     const geo = new THREE.PlaneGeometry(w, len, 1, 1);
     const P = geo.attributes.position;
     for (let k = 0; k < P.count; k++) if (P.getY(k) < 0) P.setX(k, P.getX(k) * 1.7);
-    const u = -8 + i * 2.0 + R() * 0.6, v = -8 + (i % 3) * 6 + R() * 2;
+    const [u, v] = FALLS.p(-6 + i * 1.5 + R() * 0.6, -3 - (i % 3) * 2 - R());
     for (const ry of [0, 1.1]) {
       const m = new THREE.Mesh(geo, rayMat);
-      m.position.set(-u, G.water + 6.5, v);
+      m.position.set(-u, G.water + 6.5 * FS, v);
       m.rotation.set(0, ry, 0.5, 'YXZ');
       m.renderOrder = 6; frame.add(m); rays.push(m);
     }
@@ -1315,7 +1450,7 @@ export function createGrotto(ctx) {
   }
   const dropG = new THREE.SphereGeometry(0.015, 5, 4);
   const dropMat = new THREE.MeshBasicMaterial({ color: 0xeafcff, transparent: true, opacity: 0.85 });
-  [[-1.8, -6.5], [2.5, -9.5], [-1.5, -3.0], [FALLS.u - 2.5, FALLS.v - 4.5], [6, -3]].forEach(([u, v], i) => {
+  leap.forEach(([u, v], i) => {
     const f = new THREE.Mesh(fishGeo, fishMat); f.visible = false; frame.add(f);
     const rings = [0, 1].map(() => { const r = new THREE.Mesh(ringG, ringMat()); r.renderOrder = 4; frame.add(r); return r; });
     const drops = Array.from({ length: 6 }, () => { const d = new THREE.Mesh(dropG, dropMat); d.visible = false; frame.add(d); return d; });
@@ -1334,7 +1469,7 @@ export function createGrotto(ctx) {
     target.add(tc.build('soft', { cast: false }));
     const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: 0xffd080, transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending }));
     glow.position.y = 0.2; glow.scale.setScalar(0.9); target.add(glow);
-    target.position.copy(G.v3(2.0, G.water + 0.02, 3.0));
+    target.position.copy(G.v3(TARGET[0], G.water + 0.02, TARGET[1]));
     out.add(target);
   }
   let targetHit = -99, now = 0;
@@ -1362,8 +1497,8 @@ export function createGrotto(ctx) {
     target.rotation.y = t * 0.15 + bounce * 0.4;
     for (const m of mist) {
       const l = (t * 0.22 + m.ph) % 1;
-      m.s.position.set(m.base.x + m.ox * (0.5 + l * 0.9) - G.fx * l * 2.2, m.base.y + 0.5 + l * 2.4, m.base.z + m.oz * (0.5 + l * 0.9) - G.fz * l * 2.2);
-      m.s.scale.setScalar(m.sz * (0.5 + l * 1.0));
+      m.s.position.set(m.base.x + (m.ox * (0.5 + l * 0.9) - fwx * l * 2.2) * FS, m.base.y + (0.5 + l * 2.4) * FS, m.base.z + (m.oz * (0.5 + l * 0.9) - fwz * l * 2.2) * FS);
+      m.s.scale.setScalar(m.sz * (0.5 + l * 1.0) * FS);
       m.s.material.opacity = Math.sin(l * Math.PI) * 0.045;
     }
     for (const b of flies) {
@@ -1415,6 +1550,6 @@ export function createGrotto(ctx) {
     return inside > 1;
   }
 
-  return { group: out, frame, life, flies, rockMesh, seat, target, hitTarget, lagoon, dock, falls, update, setTime, occludes, counts: { pads: pads.length, lotuses: lotuses.length, trees: ctrees.length, bushes: bushes.length, rocks: shoreRocks.length, pebbles: pebbles.length, vines: drape.length, ...Object.fromEntries(Object.entries(plants).map(([k, l]) => [k, l.length])) },
-    layout: { pads, lotuses, ctrees, bushes, shoreRocks, pebbles, plants, drape, shrubs, ferns, palms, surf } };
+  return { group: out, frame, life, flies, rockMesh, seat, target, hitTarget, lagoon, dock, falls, update, setTime, occludes, counts: { pads: pads.length, lotuses: lotuses.length, trees: ctrees.length, farTrees: farTrees.length, bushes: bushes.length, rocks: shoreRocks.length, pebbles: pebbles.length, vines: drape.length, ...Object.fromEntries(Object.entries(plants).map(([k, l]) => [k, l.length])) },
+    layout: { pads, lotuses, ctrees, farTrees, bushes, shoreRocks, pebbles, plants, drape, shrubs, ferns, palms, surf } };
 }

@@ -156,7 +156,7 @@ export function createHorizon(parent) {
         float s = max(dot(d, normalize(uSun)), 0.);
         float edge = 1. - smoothstep(.2, .95, t.a);
         c += uRim * (edge * .08 + t.g * .18) * (.25 + 1.1 * pow(s, 4.));
-        c = mix(c, uHaze, (1. - smoothstep(0., 35., vW.y)) * .35);
+        c = mix(c, uHaze, (1. - smoothstep(0., 52.5, vW.y)) * .35);
         c = mix(c, uRim, uDusk * pow(s, 6.) * .35);
         gl_FragColor = vec4(c, a * .96);
         #include <tonemapping_fragment>
@@ -165,6 +165,8 @@ export function createHorizon(parent) {
   });
   const cloudMesh = new THREE.Mesh(cg, cloudMat);
   cloudMesh.renderOrder = -8; cloudMesh.frustumCulled = false;
+  // 云层外推，避开扩大后的湖山，并保持看上去的大小
+  cloudMesh.scale.setScalar(1.5);
   const drift = new THREE.Group(); drift.add(cloudMesh); group.add(drift);
 
   // 北侧草甸背后的高耸夏日积云，沿用同一套云的画法与光照
@@ -179,6 +181,7 @@ export function createHorizon(parent) {
   }
   const northMesh = new THREE.Mesh(cloudGeo(north), cloudMat);
   northMesh.renderOrder = -7; northMesh.frustumCulled = false;
+  northMesh.scale.setScalar(1.5);
   const northDrift = new THREE.Group(); northDrift.add(northMesh); group.add(northDrift);
 
   // 远方雾中的小岛剪影

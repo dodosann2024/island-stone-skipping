@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { shoreU, SHORE_GLSL } from './shore.js';
 import { paintU } from './painterly.js';
 import { rippleU, RIPPLE_GLSL, swellSrc } from './ripples.js';
+import { GROTTO, lakeD } from './expansionLayout.js';
 
 export const TIME_PRESETS = {
   morning: {
@@ -398,6 +399,11 @@ export function createOcean(scene, renderer) {
     U.uTime.value = time;
     shoreU.uShoreT.value = time;
     sky.position.copy(camera.position);
+    // 靠近大湖时把雾推远，原岛海岸保持不变
+    const [lu, lv] = GROTTO.l(camera.position.x, camera.position.z);
+    const lakeAway = THREE.MathUtils.smoothstep(Math.hypot(camera.position.x + 4, Math.min(0, camera.position.z + 6)), 30, 45);
+    const lk = (1 - THREE.MathUtils.smoothstep(lakeD(lu, lv), 45, 80)) * Math.max(lakeAway, THREE.MathUtils.smoothstep(lv, -24, -12));
+    scene.fog.near = 50 + 70 * lk; scene.fog.far = 260 + 340 * lk;
     // 阴影范围贴合整座小岛，并按纹素对齐避免闪烁
     const texel = (2 * SH) / 2048;
     const ox = THREE.MathUtils.clamp(focus.x * 0.35, -2.5, 2.5), oz = THREE.MathUtils.clamp(3 + (focus.z - 3) * 0.3, 0.5, 5.5);

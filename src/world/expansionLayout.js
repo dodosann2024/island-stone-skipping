@@ -40,29 +40,102 @@ export const GROTTO = (() => {
 })();
 export const lagoonWaterY = GROTTO.water;
 
-// 泻湖水面轮廓（局部）
-export const LAKE = { ru: 11.5, rv0: 14.6, rv1: 14.4 };
-const lakeK = (a) => 1 + 0.05 * Math.sin(a * 3 + 1.2) + 0.03 * Math.sin(a * 5 + 0.4);
+// 大湖水面轮廓（局部）：以 (cu, cv) 为中心的不规则湖面，洞口与栈道所在的近岸小湾保持原位
+export const LAKE = { cu: -22, cv: 84, ru: 100, rv0: 100, rv1: 100 };
+const LAKE_N = 2048;
+const lakeTable = new Float32Array(LAKE_N + 1);
+{
+  const base = (a) => {
+    const k = 1 + 0.04 * Math.sin(2 * a + 0.6) + 0.032 * Math.sin(3 * a + 1.9) + 0.02 * Math.sin(5 * a + 0.3) + 0.011 * Math.sin(9 * a + 2.2) + 0.005 * Math.sin(17 * a + 1.1) + 0.0025 * Math.sin(31 * a + 0.4);
+    // 东南侧略收，避免新陆地伸进原岛南面的海域
+    const se = Math.exp(-(((a + 0.55) / 0.45) ** 2));
+    return LAKE.ru * k - 9 * se;
+  };
+  const bay = (u) => { const x = u - 0.2; return -14.6 + 0.062 * x * x; };
+  for (let i = 0; i < LAKE_N; i++) {
+    const a = i / LAKE_N * Math.PI * 2 - Math.PI;
+    const cu = Math.cos(a), cv = Math.sin(a);
+    let r = base(a);
+    if (cv < -0.8) {
+      // 射线与小湾抛物线的交点
+      const A = 0.062 * cu * cu, x0 = LAKE.cu - 0.2, B = 0.124 * x0 * cu - cv, C = bay(LAKE.cu) - LAKE.cv;
+      const disc = B * B - 4 * A * C;
+      const q = disc > 0 ? (2 * C) / (-B - Math.sqrt(disc)) : NaN;
+      if (q > 0) {
+        const u = LAKE.cu + cu * q;
+        const w = 1 - ss(Math.abs(u - 0.2), 10, 26);
+        if (w > 0) r = lerp(r, q, w);
+      }
+    }
+    lakeTable[i] = r;
+  }
+  lakeTable[LAKE_N] = lakeTable[0];
+}
+export function lakeRadius(a) {
+  let t = ((a + Math.PI) / (Math.PI * 2)) * LAKE_N;
+  t = ((t % LAKE_N) + LAKE_N) % LAKE_N;
+  const i = Math.floor(t);
+  return lerp(lakeTable[i], lakeTable[i + 1], t - i);
+}
+export const lakeA = (u, v) => Math.atan2(v - LAKE.cv, u - LAKE.cu);
 export function lagoonR(u, v) {
-  const k = lakeK(Math.atan2(v, u));
-  return Math.hypot(u / (LAKE.ru * k), v / ((v < 0 ? LAKE.rv0 : LAKE.rv1) * k));
+  const du = u - LAKE.cu, dv = v - LAKE.cv;
+  return Math.hypot(du, dv) / lakeRadius(Math.atan2(dv, du));
 }
 // 离湖岸的近似距离（米，湖内为负）
 export function lakeD(u, v) {
-  const r = lagoonR(u, v), l = Math.hypot(u, v);
+  const du = u - LAKE.cu, dv = v - LAKE.cv, l = Math.hypot(du, dv);
   if (l < 1e-4) return -LAKE.ru;
-  return l - l / r;
+  const a = Math.atan2(dv, du), r = lakeRadius(a);
+  const e = 0.004, s = (lakeRadius(a + e) - lakeRadius(a - e)) / (2 * e * r);
+  return (l - r) / Math.sqrt(1 + s * s);
 }
-// 湖岸上角度 a 处、向外偏移 d 的点
+// 湖岸上角度 a 处、沿法线向外偏移 d 的点
 export function lakePt(a, d = 0) {
-  const k = lakeK(a), cu = Math.cos(a), cv = Math.sin(a);
-  const rv = cv < 0 ? LAKE.rv0 : LAKE.rv1;
-  const t = 1 / Math.hypot(cu / (LAKE.ru * k), cv / (rv * k));
-  return [cu * (t + d), cv * (t + d)];
+  const r = lakeRadius(a), cu = Math.cos(a), cv = Math.sin(a);
+  const e = 0.004, s = (lakeRadius(a + e) - lakeRadius(a - e)) / (2 * e * r);
+  const n = Math.hypot(1, s);
+  const nu = (cu + s * cv) / n, nv = (cv - s * cu) / n;
+  return [LAKE.cu + cu * r + nu * d, LAKE.cv + cv * r + nv * d];
+}
+// 湖岸外法线
+export function lakeN(a) {
+  const r = lakeRadius(a), cu = Math.cos(a), cv = Math.sin(a);
+  const e = 0.004, s = (lakeRadius(a + e) - lakeRadius(a - e)) / (2 * e * r);
+  const n = Math.hypot(1, s);
+  return [(cu + s * cv) / n, (cv - s * cu) / n];
 }
 // 湖岸的开阔程度：1 为开阔的卵石滩，0 为长满水草的岸段
-export const shoreOpen = (a) => clamp(0.45 + 0.45 * Math.sin(a * 3 + 0.8) + 0.25 * Math.sin(a * 7 + 2.1) + 0.12 * Math.sin(a * 13 + 0.3), 0, 1);
-export const FALLS = { u: 5.6, v: 12.2 };
+export const shoreOpen = (a) => clamp(0.45 + 0.4 * Math.sin(a * 23 + 0.8) + 0.25 * Math.sin(a * 53 + 2.1) + 0.12 * Math.sin(a * 97 + 0.3), 0, 1);
+
+// 瀑布：位于右侧崖壁，朝向湖心。瀑布局部坐标 (fu 横向, fv 朝崖内)，按 s 倍放大
+export const FALLS = (() => {
+  const a = -0.12;
+  const [u, v] = lakePt(a, -1.0);
+  const [nu, nv] = lakeN(a);
+  const s = 3.0;
+  const tu = nv, tv = -nu;
+  return {
+    u, v, a, s, nu, nv, tu, tv,
+    // 瀑布局部 → 湖局部
+    p: (fu, fv) => [u + (tu * fu + nu * fv) * s, v + (tv * fu + nv * fv) * s],
+    // 湖局部 → 瀑布局部
+    q: (pu, pv) => { const du = pu - u, dv = pv - v; return [(du * tu + dv * tv) / s, (du * nu + dv * nv) / s]; },
+    y: (y) => GROTTO.water + (y - GROTTO.water) * s,
+  };
+})();
+
+// 主投掷通道：栈道尽头朝湖心
+export const LANE = (() => {
+  const u0 = -4.2, v0 = -5.6, du = LAKE.cu - u0, dv = LAKE.cv - v0, l = Math.hypot(du, dv);
+  return { u0, v0, du: du / l, dv: dv / l, len: 170 };
+})();
+export function laneD(u, v) {
+  const t = clamp((u - LANE.u0) * LANE.du + (v - LANE.v0) * LANE.dv, 0, LANE.len);
+  return Math.hypot(u - LANE.u0 - LANE.du * t, v - LANE.v0 - LANE.dv * t);
+}
+// 莲灯靶：偏在主通道一侧
+export const TARGET = [LANE.u0 + LANE.du * 22 + LANE.dv * 9, LANE.v0 + LANE.dv * 22 - LANE.du * 9];
 
 // L 形木栈道（局部矩形）
 export const DOCK = {

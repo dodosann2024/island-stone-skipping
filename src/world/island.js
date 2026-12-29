@@ -430,7 +430,7 @@ export async function createIsland(scene) {
   }
   const expansion = createExpansion({ group, terrain, colliders, wind });
   // 泻湖岩块的实体高度场：身体胶囊不能穿进这些装饰岩石
-  const rockField = new Heightfield(expansion.grotto.rockMesh, { cell: 0.1, floor: -5, maxY: GROTTO.water + 3.2 });
+  const rockField = new Heightfield(expansion.grotto.rockMesh, { cell: 0.1, floor: -5, maxY: GROTTO.water + 3.2, bounds: WORLD_BOUNDS });
   const rockTop = (x, z) => rockField.at(x, z);
   const inRock = (x, z, h = getTerrainHeight(x, z)) => {
     if (x < rockField.x0 || z < rockField.z0 || x > rockField.x0 + rockField.nx * rockField.cell || z > rockField.z0 + rockField.nz * rockField.cell) return false;

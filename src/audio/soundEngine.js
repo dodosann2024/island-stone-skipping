@@ -44,7 +44,7 @@ export class SoundEngine {
     g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     o.connect(g).connect(this.master); o.start(t); o.stop(t + dur + 0.02);
   }
-  skip(n) { this.tone(500 + n * 45, 1100 + n * 50, 0.09, 0.12); this.burst(1800, 0.18, 0.12, 'bandpass', 0.8); }
+  skip(n) { n = Math.min(n, 24) * 0.6; this.tone(500 + n * 45, 1100 + n * 50, 0.09, 0.12); this.burst(1800, 0.18, 0.12, 'bandpass', 0.8); }
   sink() { this.tone(320, 120, 0.25, 0.14); this.burst(700, 0.5, 0.18, 'lowpass'); }
   step(wood) { this.burst(wood ? 420 : 900, wood ? 0.07 : 0.1, wood ? 0.08 : 0.035, wood ? 'bandpass' : 'lowpass', wood ? 3 : 1); }
   chime() { [660, 880, 1100].forEach((f, i) => this.tone(f, f, 0.5, 0.06, i * 0.09)); }

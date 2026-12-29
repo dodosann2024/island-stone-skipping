@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { rng, fbm2, noise2, ss, clamp, lerp, GROTTO as G, CAVE, FALLS, DOCK, lakePt } from './expansionLayout.js';
+import { rng, fbm2, noise2, ss, clamp, lerp, GROTTO as G, CAVE, FALLS, DOCK, lakePt, LAKE, lakeA } from './expansionLayout.js';
+import { cliffScale } from './expansionTerrain.js';
 
 // 崖壁的岩柱与倾斜岩层：几何与着色共用同一套划分
 export const COLW = 2.6;
@@ -12,7 +13,7 @@ const hsh = (a, b) => {
   return (x & 0xffffff) / 16777216;
 };
 // 沿湖岸的弧长坐标（米）
-export const arcOf = (u, v, y) => Math.atan2(v, u) * 16 + y * 0.22;
+export const arcOf = (u, v, y) => lakeA(u, v) * 60 + y * 0.22;
 export function blockAt(u, v, y) {
   const s = arcOf(u, v, y) / COLW;
   const i0 = Math.floor(s);
@@ -31,10 +32,20 @@ export function blockAt(u, v, y) {
 
 // 一整片由倾斜岩柱和错落岩层组成的连续崖面（参考 Shadeland 的岩柱与岩层位移）
 export function cliffWall(rocks, hAt, cliffFoot, ledges) {
-  const NA = 1100, NY = 72;
+  // 近岸细分、远处放疏，控制总面数
+  const NY = 40;
+  const angs = [];
+  for (let a = -Math.PI; a < Math.PI;) {
+    angs.push(a);
+    const [u, v] = lakePt(a, 2);
+    const near = 1 - ss(Math.hypot(u + 2, v + 12), 18, 60);
+    const step = lerp(1.15, 0.2, near);
+    a += step / 100;
+  }
+  const NA = angs.length;
   const cols = [];
   for (let i = 0; i <= NA; i++) {
-    const a = (i % NA) / NA * Math.PI * 2 - Math.PI;
+    const a = angs[i % NA];
     const f = cliffFoot(a, 0.5);
     cols.push({ a, f: f < 0 ? 2 : f });
   }
@@ -42,8 +53,11 @@ export function cliffWall(rocks, hAt, cliffFoot, ledges) {
   const fs = sm('f', 10);
   cols.forEach((c, i) => {
     c.d0 = fs[i];
-    let top = 0, dt = c.d0 + 4;
-    for (let d = c.d0; d < c.d0 + 6; d += 0.2) { const [u, v] = lakePt(c.a, d); const h = hAt(u, v); if (h > top) { top = h; dt = d; } }
+    const [su, sv] = lakePt(c.a, c.d0);
+    c.S = cliffScale(su, sv);
+    const K = 1 + (c.S - 1) * 0.8;
+    let top = 0, dt = c.d0 + 4 * K;
+    for (let d = c.d0; d < c.d0 + 6 * K; d += 0.2 * K) { const [u, v] = lakePt(c.a, d); const h = hAt(u, v); if (h > top) { top = h; dt = d; } }
     c.top = top; c.dt = dt;
   });
   const ts = sm('top', 12), dts = sm('dt', 12);
@@ -52,7 +66,9 @@ export function cliffWall(rocks, hAt, cliffFoot, ledges) {
     const c = cols[i], a = c.a, cu = Math.cos(a), cv = Math.sin(a);
     const [fu, fv] = lakePt(a, c.d0);
     const caveK = fv < CAVE.v1 + 6 ? 1 - ss(Math.abs(fu), CAVE.half + 1.0, CAVE.half + 3.0) : 0;
-    const fallK = (1 - ss(Math.abs(fu - FALLS.u), 2.2, 4.0)) * ss(fv, FALLS.v - 6, FALLS.v - 3);
+    const [qu, qv] = FALLS.q(fu, fv);
+    const fallK = (1 - ss(Math.abs(qu), 2.2, 4.0)) * ss(qv, -6, -3) * (1 - ss(qv, 10, 12));
+    const S = c.S;
     let dockK = 0;
     for (const r of DOCK.rects) {
       const du = Math.max(r.u0 - fu, 0, fu - r.u1), dv = Math.max(r.v0 - fv, 0, fv - r.v1);
@@ -65,30 +81,30 @@ export function cliffWall(rocks, hAt, cliffFoot, ledges) {
     let dd = d0 - 0.6;
     for (let j = 0; j <= NY; j++) {
       const y = lerp(y0, top + 0.15, j / NY);
-      while (dd < dt) { const [u, v] = lakePt(a, dd); if (hAt(u, v) >= y) break; dd += 0.06; }
+      while (dd < dt) { const [u, v] = lakePt(a, dd); if (hAt(u, v) >= y) break; dd += 0.06 * S; }
       prof.push([y, dd]);
     }
     for (let j = 0; j <= NY; j++) {
       const t = j / NY;
       const [y, td] = prof[j];
       const smooth = lerp(d0 - 0.25, dt - 0.25, Math.pow(t, 1.1));
-      let d = Math.min(td - 0.12, smooth - 0.6 * ss(t, 0.05, 0.3) * (1 - ss(t, 0.7, 0.95)));
+      let d = Math.min(td - 0.12 * S, smooth - 0.6 * S * ss(t, 0.05, 0.3) * (1 - ss(t, 0.7, 0.95)));
       const [bu, bv] = lakePt(a, d0 + 1.5);
       const b = blockAt(bu, bv, y);
       // 岩柱在节理处不留缝，整根前后错开；岩层顶缘略收
       const round1 = ss(b.joint, 0, 0.45);
       const bed = ss(b.f, 0, 0.05) * (1 - ss(b.f, 0.9, 0.99));
-      const big = fbm2(cu * 2.5 + 3, cv * 2.5 + y * 0.08, 2) - 0.5;
-      const chip = (noise2(a * 60 + b.layer, y * 3.1) - 0.5) * 0.12 + (noise2(a * 140, y * 7) - 0.5) * 0.05;
+      const big = fbm2(cu * 14 + 3, cv * 14 + y * 0.08, 2) - 0.5;
+      const chip = (noise2(a * 400 + b.layer, y * 3.1) - 0.5) * 0.12 + (noise2(a * 900, y * 7) - 0.5) * 0.05;
       const push = (0.15 + round1 * (b.r3 * 0.75 - 0.2 + bed * (b.b1 - 0.35) * 0.5) + big * 0.9 + chip) * ss(t, 0, 0.1) * (1 - ss(t, 0.88, 0.96));
-      d -= clamp(push, -0.15, 1.0);
+      d -= clamp(push, -0.15, 1.0) * S;
       const back = ss(t, 0.92, 1);
       d = lerp(d, dt + 0.8, back);
       const [u, v] = lakePt(a, lerp(td + 0.4, d, mask));
       const yy = t > 0.92 ? lerp(y, hAt(u, v) - 0.1, back) : y;
       P.push(-u, yy, v);
       K.push(mask);
-      if (mask > 0.9 && i % 5 === 0 && b.f > 0.9 && b.f < 0.97 && b.b1 > 0.4 && t > 0.08 && t < 0.88) ledges.push([u, yy, v, 1]);
+      if (mask > 0.9 && i % (S > 1.5 ? 6 : 4) === 0 && b.f > 0.9 && b.f < 0.97 && b.b1 > 0.4 && t > 0.08 && t < 0.88) ledges.push([u, yy, v, S]);
     }
   }
   const g = new THREE.BufferGeometry();
@@ -101,7 +117,7 @@ export function cliffWall(rocks, hAt, cliffFoot, ledges) {
   }
   g.setIndex(ind); g.computeVertexNormals();
   let N = g.attributes.normal, s = 0;
-  for (let i = 0; i < N.count; i += 7) s += N.getX(i) * P[i * 3] + N.getZ(i) * P[i * 3 + 2];
+  for (let i = 0; i < N.count; i += 7) s += N.getX(i) * (P[i * 3] + LAKE.cu) + N.getZ(i) * (P[i * 3 + 2] - LAKE.cv);
   if (s > 0) { for (let i = 0; i < ind.length; i += 3) { const t = ind[i + 1]; ind[i + 1] = ind[i + 2]; ind[i + 2] = t; } g.setIndex(ind); g.computeVertexNormals(); N = g.attributes.normal; }
   const base = rocks.p.length / 3, col = new THREE.Color(0xa89880);
   for (let i = 0; i < P.length / 3; i++) rocks.v(P[i * 3], P[i * 3 + 1], P[i * 3 + 2], N.getX(i), N.getY(i), N.getZ(i), col);

@@ -142,3 +142,13 @@ export function canopyBushGeo(kind, seed) {
   crown(L, BUSHES[kind % 4], 0.8, R, 0.3, 13, [0.3, 0.55, 0.2, 0.7][kind % 4], true);
   return L.build();
 }
+
+// 远处树林用的低面数树
+export function farTreeGeo(kind, seed) {
+  const R = rng(seed), spec = TREES[(kind * 2) % 5], H = 4.2;
+  const T = new Geo(), L = new Geo();
+  const M = crown(L, { ...spec, masses: spec.masses.slice(0, 4) }, H, R, 1.15, 9, [0.2, 0.45, 0.65][kind % 3], true);
+  const wood = new THREE.Color(0x7a624e), w = spec.trunk * H;
+  T.limb([[0, -0.8, 0], [0, spec.fork * H, 0.04], M[0].c.toArray()], w, w * 0.2, wood, 5, 2);
+  return { trunk: T.build(), leaves: L.build() };
+}

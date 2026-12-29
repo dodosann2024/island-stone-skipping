@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { Geo, cragGeo, rockColor, leafMaterial, solidMaterial, instanced } from './natureKit.js';
 import { pineGeo, oakGeo, birchGeo, bushGeo } from './trees.js';
-import { rng, fbm2, noise2, ss, HILLTOP, MEADOW, GROTTO, CAVE, lakeD, shoreOpen, trailInfo, WORLD_BOUNDS, onDock } from './expansionLayout.js';
+import { rng, fbm2, noise2, ss, HILLTOP, MEADOW, GROTTO, CAVE, lakeD, shoreOpen, trailInfo, WORLD_BOUNDS, onDock, lakeA } from './expansionLayout.js';
 import { paintU, PAINT_LIGHT, GOUACHE_GLSL, matte, matteShader } from './painterly.js';
-import { CLOUD_GLSL } from './expansionTerrain.js';
+import { CLOUD_GLSL, baseMask } from './expansionTerrain.js';
 import { Craft } from './craft.js';
 import { woodify } from './woodMat.js';
 import { flowerCluster } from './plants.js';
@@ -68,7 +68,9 @@ function grassMaterial(wind) {
 export function meadowWeight(x, z) {
   const e = Math.hypot((x - MEADOW.x) / (MEADOW.rx + 2), (z - MEADOW.z) / (MEADOW.rz + 2));
   const [u, v] = GROTTO.l(x, z);
-  return (1 - ss(e, 0.85, 1.15)) * ss(lakeD(u, v), 8, 12);
+  // 沿用原先小湖周围的留白，避免草铺上新山体
+  const old = Math.hypot(u / 11.5, v / 14.5);
+  return (1 - ss(e, 0.85, 1.15)) * ss(lakeD(u, v), 8, 12) * ss(old, 1.75, 2.1);
 }
 
 export function createMeadow(ctx) {
@@ -167,7 +169,8 @@ export function createMeadow(ctx) {
     const [u, v] = GROTTO.l(px, pz);
     const ld = lakeD(u, v);
     const inL = ld < 8;
-    if (inL && !(ld > 0.35 + shoreOpen(Math.atan2(v, u)) * 1.1 && y < GROTTO.shore + 0.3 && R() < 0.3)) continue;
+    if (inL && !(ld > 0.35 + shoreOpen(lakeA(u, v)) * 1.1 && y < GROTTO.shore + 0.3 && Math.hypot(u + 2, v + 12) < 24 && R() < 0.3)) continue;
+    if (!inL && baseMask(px, pz) > 0.95) continue;
     if (inL && (onDock(px, pz, 0.3) || (Math.abs(u) < 3.2 && v < CAVE.v1 + 3.5))) continue;
     if (terrain.normalY(px, pz, 0.2) < 0.8) continue;
     trailInfo(px, pz, ti);

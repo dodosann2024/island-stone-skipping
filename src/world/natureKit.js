@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { paintU, PAINT_GLSL, PAINT_LIGHT, GOUACHE_GLSL, matte, matteShader } from './painterly.js';
 import { canyonTextures, barkTexture, brushTexture } from './gouache.js';
-import { noise2, fbm2, clamp, ss, rng } from './expansionLayout.js';
+import { noise2, fbm2, clamp, ss, rng, LAKE, FALLS } from './expansionLayout.js';
 
 // 顶点色几何拼装
 export class Geo {
@@ -382,8 +382,8 @@ export function leafMaterial(wind, { amp = 0.06, key = 'leaf', height = 0, side 
         }
         #include <opaque_fragment>`);
     if (lake) {
-      Object.assign(sh.uniforms, { uCaveDusk: caveU.uCaveDusk, uCaveC: caveU.uCaveC, uCaveR: caveU.uCaveR, uCaveF: caveU.uCaveF, uLakeAO: { value: lakeAOTex } });
-      sh.fragmentShader = 'uniform float uCaveDusk; uniform vec2 uCaveC, uCaveR, uCaveF; uniform sampler2D uLakeAO;\nvec2 caveL(vec3 P){ vec2 d = P.xz - uCaveC; return vec2(dot(d, uCaveR), dot(d, uCaveF)); }\nvec4 lakeAO(vec3 P){ vec2 L = caveL(P); vec2 uv = (L + 26.) / 52.; if (uv.x < 0. || uv.y < 0. || uv.x > 1. || uv.y > 1.) return vec4(0.); return texture2D(uLakeAO, uv); }\n' + (lake === 2 ? LAKE_LIN + '\nvec3 lGreen(float h, vec3 a, vec3 b, vec3 c){ return h < .5 ? mix(a, b, h * 2.) : mix(b, c, h * 2. - 1.); }\n' : '') + sh.fragmentShader.replace('#include <opaque_fragment>', (lake === 2 ? '' : lakeLight('vLW', 0.6, 0.25)) + LAKE_HAZE + '\n#include <opaque_fragment>');
+      Object.assign(sh.uniforms, { uCaveDusk: caveU.uCaveDusk, uCaveC: caveU.uCaveC, uCaveR: caveU.uCaveR, uCaveF: caveU.uCaveF, uLakeAO: { value: lakeAOTex }, uLakeFar: { value: lakeFarTex } });
+      sh.fragmentShader = 'uniform float uCaveDusk; uniform vec2 uCaveC, uCaveR, uCaveF; uniform sampler2D uLakeAO;\nvec2 caveL(vec3 P){ vec2 d = P.xz - uCaveC; return vec2(dot(d, uCaveR), dot(d, uCaveF)); }\n' + LAKE_AO_GLSL + '\nvec4 lakeAO(vec3 P){ return lakeAOAt(caveL(P)); }\n' + (lake === 2 ? LAKE_LIN + '\nvec3 lGreen(float h, vec3 a, vec3 b, vec3 c){ return h < .5 ? mix(a, b, h * 2.) : mix(b, c, h * 2. - 1.); }\n' : '') + sh.fragmentShader.replace('#include <opaque_fragment>', (lake === 2 ? '' : lakeLight('vLW', 0.6, 0.25)) + LAKE_HAZE + '\n#include <opaque_fragment>');
     }
   };
   m.customProgramCacheKey = () => 'leaf-v14-' + key + (cards ? '-c' : '') + (lake ? '-l' + lake : '');
@@ -430,7 +430,20 @@ export const caveU = {
 export const LAKE_AO_N = 256;
 export const lakeAOData = new Uint8Array(LAKE_AO_N * LAKE_AO_N * 4);
 export const lakeAOTex = (() => { const t = new THREE.DataTexture(lakeAOData, LAKE_AO_N, LAKE_AO_N, THREE.RGBAFormat); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t; })();
-export function caveUniforms() { caveU.uLakeAO.value = lakeAOTex; const r = canyonTextures(); caveU.uRockTex.value = r.map; caveU.uRockBump.value = r.bump; caveU.uDapple.value = dappleTexture(); caveU.uBark.value = barkTexture(); caveU.uBrush.value = brushTexture(); return caveU; }
+// 覆盖整座大湖的粗略光影图
+export const LAKE_FAR_N = 512, LAKE_FAR_S = 300;
+export const lakeFarData = new Uint8Array(LAKE_FAR_N * LAKE_FAR_N * 4);
+export const lakeFarTex = (() => { const t = new THREE.DataTexture(lakeFarData, LAKE_FAR_N, LAKE_FAR_N, THREE.RGBAFormat); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t; })();
+export const LAKE_AO_GLSL = `uniform sampler2D uLakeFar;
+vec4 lakeAOAt(vec2 L){
+  vec2 uv = (L + 26.) / 52.;
+  vec2 fv = (L - vec2(${LAKE.cu.toFixed(1)}, ${LAKE.cv.toFixed(1)})) / ${LAKE_FAR_S.toFixed(1)} + .5;
+  vec4 f = texture2D(uLakeFar, fv); f.g = (f.g * 64. - 1. + 1.) / 20.;
+  float e = min(min(uv.x, uv.y), min(1. - uv.x, 1. - uv.y));
+  if (e <= 0.) return f;
+  return mix(f, texture2D(uLakeAO, uv), smoothstep(0., .08, e));
+}`;
+export function caveUniforms() { caveU.uLakeAO.value = lakeAOTex; caveU.uLakeFar = { value: lakeFarTex }; const r = canyonTextures(); caveU.uRockTex.value = r.map; caveU.uRockBump.value = r.bump; caveU.uDapple.value = dappleTexture(); caveU.uBark.value = barkTexture(); caveU.uBrush.value = brushTexture(); return caveU; }
 
 // 层状手绘岩壁：笔触岩面、竖向岩缝与苔藓
 export const ROCK_GLSL = /* glsl */`
@@ -475,7 +488,8 @@ vec4 rockShade(vec3 P, vec3 N, vec3 base, float mossK){
 }
 // 泻湖的接触阴影与光影分组
 uniform sampler2D uLakeAO;
-vec4 lakeAO(vec3 P){ vec2 L = caveL(P); vec2 uv = (L + 26.) / 52.; if (uv.x < 0. || uv.y < 0. || uv.x > 1. || uv.y > 1.) return vec4(0.); return texture2D(uLakeAO, uv); }
+${LAKE_AO_GLSL}
+vec4 lakeAO(vec3 P){ return lakeAOAt(caveL(P)); }
 // 泻湖崖壁：三平面岩面贴图叠加多尺度的断裂岩面
 float rockF(vec3 P, vec3 w){
   return rN(P.zy) * w.x + rN(P.xz + 17.) * w.y + rN(P.xy + 31.) * w.z;
@@ -594,7 +608,8 @@ float iH(int a, int b){
 struct LBlock { float joint; float at; float f; float thick; vec3 col; vec3 rnd; };
 LBlock lBlock(vec2 L, float y){
   LBlock b;
-  float s = (atan(L.y, L.x) * 16. + y * .22) / 2.6;
+  vec2 Q = L - vec2(${LAKE.cu.toFixed(1)}, ${LAKE.cv.toFixed(1)});
+  float s = (atan(Q.y, Q.x) * 60. + y * .22) / 2.6;
   float i0 = floor(s), d1 = 1e4, d2 = 1e4, c1 = 0.; int id = 0;
   for (int k = -1; k <= 1; k++) {
     int i = int(i0) + k; float c = float(i) + .15 + .7 * iH(i, 1);
@@ -619,7 +634,8 @@ vec3 lakeLin(vec3 c){
 vec3 paintRock(vec3 P, vec3 N, vec3 sunL, float lit, float mossK){
   vec2 L = caveL(P);
   LBlock b = lBlock(L, P.y);
-  vec2 rad = normalize(L + 1e-4);
+  vec2 Q = L - vec2(${LAKE.cu.toFixed(1)}, ${LAKE.cv.toFixed(1)});
+  vec2 rad = normalize(Q + 1e-4);
   // 世界空间的朝湖方向与切向
   vec2 inward = normalize(mix(-(uCaveR * rad.x + uCaveF * rad.y), N.xz + 1e-4, .5) + 1e-4);
   vec3 wall = vec3(inward.x, 0., inward.y), side = vec3(-wall.z, 0., wall.x);
@@ -629,7 +645,7 @@ vec3 paintRock(vec3 P, vec3 N, vec3 sunL, float lit, float mossK){
   float an = b.rnd.y * 6.28;
   float cut = dot(at, vec2(cos(an), sin(an))) - (b.rnd.z - .5) * .3;
   vec2 k = fract(b.rnd.xz * 17.3 + step(0., cut) * .47);
-  vec2 q = mix(vec2(atan(L.y, L.x) * 16., P.y), L * 1.6, step(.5, lying));
+  vec2 q = mix(vec2(atan(Q.y, Q.x) * 100., P.y), L * 1.6, step(.5, lying));
   // 多尺度的小碎面：大面平静，边缘碎裂（参考 Shadeland stoneMarks）
   vec2 wq = q + vec2(rN(q * .6) - .5, rN(q * .6 + 7.) - .5) * .5;
   vec4 f1 = fracCell(wq * vec2(.9, 1.6) + b.col.xy * 13.);
@@ -781,16 +797,19 @@ export const lakeRockPaint = (k, P = 'vSW', Nn = 'vSN', moss = 0.6) => `
   vec3 lin = lakeLin(pc);
   vec2 lc = caveL(${P});
   float inC = (1. - smoothstep(3., 4.5, abs(lc.x))) * (1. - smoothstep(-17., -15., lc.y));
-  float outerC = smoothstep(22., 26., length(lc * vec2(1.15, 1.)));
+  float outerC = smoothstep(122., 130., length(lc - vec2(${LAKE.cu.toFixed(1)}, ${LAKE.cv.toFixed(1)})));
   float amt = (1. - uCaveDusk * .85) * (1. - inC * .7 * (1. - smoothstep(5.5, 6.5, ${P}.y))) * (1. - outerC) * ${typeof k === 'number' ? k.toFixed(2) : k};
-  float behind = (1. - smoothstep(1.3, 2.8, abs(lc.x - 5.6) + (rN(vec2(lc.x, ${P}.y * .5)) - .5) * .8)) * smoothstep(11.0, 11.8, lc.y) * (1. - smoothstep(13.2, 14.2, lc.y)) * (1. - smoothstep(12.3, 12.8, ${P}.y));
+  vec2 fd0 = lc - vec2(${FALLS.u.toFixed(2)}, ${FALLS.v.toFixed(2)});
+  vec2 fq = vec2(dot(fd0, vec2(${FALLS.tu.toFixed(4)}, ${FALLS.tv.toFixed(4)})), dot(fd0, vec2(${FALLS.nu.toFixed(4)}, ${FALLS.nv.toFixed(4)}))) / ${FALLS.s.toFixed(2)};
+  float behind = (1. - smoothstep(1.3, 2.8, abs(fq.x) + (rN(vec2(fq.x, ${P}.y * .2)) - .5) * .8)) * smoothstep(-1.2, -.4, fq.y) * (1. - smoothstep(1.0, 2.0, fq.y)) * (1. - smoothstep(${(FALLS.y(12.5) - 0.5).toFixed(2)}, ${(FALLS.y(12.5) + 0.5).toFixed(2)}, ${P}.y));
   vec3 wetB = lakeLin(mix(vec3(.26, .28, .3), vec3(.36, .35, .34), rN(vec2(lc.x * 4., ${P}.y * .6))));
   outgoingLight = mix(outgoingLight, mix(lin, wetB, behind * .8), amt);
 }`;
 // 泻湖里随距离加深的淡蓝雾气
 export const LAKE_HAZE = `
 {
-  float hz = smoothstep(22., 60., length(vViewPosition)) * .06;
+  float hd = length(vViewPosition);
+  float hz = smoothstep(22., 60., hd) * .06 + smoothstep(60., 300., hd) * .2;
   outgoingLight = mix(outgoingLight, mix(vec3(.62, .72, .76), vec3(.7, .5, .45), uCaveDusk), hz);
 }`;
 

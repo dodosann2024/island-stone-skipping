@@ -55,7 +55,7 @@ export function installQA(game) {
     const z = island.pierRect.z1 - back;
     boy.place(0, island.getTerrainHeight(0, z), z, 0);
     skip.begin();
-    skip.t = power * 1.4;
+    skip.powerSet = power; skip.t = power * 1.4;
     game.step(0);
     skip.showArc(false);
     hud.setCharge(null);
@@ -116,7 +116,7 @@ export function installQA(game) {
       skip.setSpecial({ tint: 0xfff6e0, trail: 0xffd27a });
       skip.begin();
       // 朝瀑布方向
-      const [tx, tz] = G.w(FALLS.u - 3.5, FALLS.v - 2);
+      const [tx, tz] = G.w(FALLS.u, FALLS.v);
       const want = Math.atan2(tx - boy.position.x, tz - boy.position.z);
       skip.aimYaw = THREE.MathUtils.clamp(Math.atan2(Math.sin(want - skip.baseYaw), Math.cos(want - skip.baseYaw)), -0.8, 0.8);
       boy.yaw = skip.baseYaw + skip.aimYaw;
@@ -421,7 +421,7 @@ export function installQA(game) {
       clear();
       boy.place(-6.5, island.getTerrainHeight(-6.5, 9.6), 9.6, 0);
       const was = skip.forced; skip.forced = true; skip.begin(); skip.forced = was;
-      skip.t = 0.85 * 1.4; game.step(0);
+      skip.powerSet = 0.85; skip.t = 0.85 * 1.4; game.step(0);
       skip.release();
       while (skip.state === 'throw') game.step(1 / 120);
       while (skip.t < 0.1) game.step(1 / 120);
@@ -564,7 +564,8 @@ export function installQA(game) {
       const z = island.pierRect.z1 - 0.6;
       boy.place(0, island.getTerrainHeight(0, z), z, 0);
       skip.begin();
-      while (skip.power < 0.8) game.step(1 / 60);
+      skip.powerSet = 0.8;
+      for (let i = 0; i < 60; i++) game.step(1 / 60);
       cam(V(-2.3, boy.position.y + 1.45, z - 1.6), V(0.1, 0.55, z + 2.6));
       game.step(0);
       game.render();

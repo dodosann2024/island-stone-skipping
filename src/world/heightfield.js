@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 // 把网格三角形光栅化成俯视高度图，查询 O(1)
 export class Heightfield {
-  constructor(object, { cell = 0.1, floor = -2, matrix = null, maxY = Infinity, normals = false } = {}) {
+  constructor(object, { cell = 0.1, floor = -2, matrix = null, maxY = Infinity, normals = false, bounds = null } = {}) {
     this.maxY = maxY;
     object.updateMatrixWorld(true);
     const tris = [];
@@ -29,6 +29,7 @@ export class Heightfield {
     });
     this.cell = cell;
     this.floor = floor;
+    if (bounds) { box.min.x = Math.max(box.min.x, bounds.x0); box.min.z = Math.max(box.min.z, bounds.z0); box.max.x = Math.min(box.max.x, bounds.x1); box.max.z = Math.min(box.max.z, bounds.z1); }
     this.x0 = box.min.x - cell;
     this.z0 = box.min.z - cell;
     this.nx = Math.ceil((box.max.x - this.x0) / cell) + 2;

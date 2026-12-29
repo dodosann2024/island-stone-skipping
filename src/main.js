@@ -3,7 +3,7 @@ import { createIsland } from './world/island.js';
 import { createOcean, TIME_PRESETS } from './world/ocean.js';
 import { createCabinInterior } from './world/cabinInterior.js';
 import { CharacterController, OrbitCamera } from './character/characterController.js';
-import { StoneSkipping } from './gameplay/stoneSkipping.js';
+import { StoneSkipping, launchParams } from './gameplay/stoneSkipping.js';
 import { FurnitureSystem } from './interactions/furnitureSystem.js';
 import { SoundEngine } from './audio/soundEngine.js';
 import { Hud } from './ui/hud.js';
@@ -61,6 +61,7 @@ async function boot() {
     onSkipToggle: () => (game.skip.forced = !game.skip.forced),
     onThrowStart: () => { audio.init(); game.throwStart(); },
     onThrowEnd: () => game.skip.release(),
+    onTune: (k, v) => game.skip.setTune(k === 'power' ? v : null, k === 'angle' ? v : null),
   });
   game.hud = hud;
   game.setTime = (k) => {
@@ -71,6 +72,7 @@ async function boot() {
   hud.setTime(ocean.time);
   const furniture = game.furniture = new FurnitureSystem({ boy, island, cabin, hud });
   const skip = game.skip = new StoneSkipping({ scene, boy, island, hud, audio });
+  skip.cam = camera;
   const life = game.life = createBeachLife(island, dust);
   const explore = game.explore = new Exploration(game);
   const foot = new THREE.Vector3();
@@ -166,7 +168,7 @@ async function boot() {
     if (ex) return ex;
     if (game.space === 'island' && Math.hypot(p.x - island.cabinDoor.x, p.z - island.cabinDoor.z) < 1.1 && Math.abs(p.y - island.cabinDoor.y) < 0.3) return { key: 'E', text: '进入木屋', fn: () => transition('cabin') };
     if (game.space === 'island' && Math.hypot(p.x - gallery.entry.x, p.z - gallery.entry.z) < 1.5) return { key: 'E', text: '登塔观景', fn: () => transition('lighthouse') };
-    if (game.space === 'island' && skip.zone()) return { key: 'F', text: '按住蓄力打水漂', fn: () => { if (skip.begin()) setTimeout(() => skip.release(), 900); } };
+    if (game.space === 'island' && skip.zone()) return { key: 'F', text: '打水漂', fn: () => { if (skip.begin()) setTimeout(() => skip.release(), 700); } };
     return null;
   };
   game.action = () => game.context()?.fn();
@@ -181,6 +183,13 @@ async function boot() {
     keys.add(e.code);
     if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) game.jump(); }
     if (e.code === 'KeyF' && !e.repeat) game.throwStart();
+    if (skip.state === 'charge' || game.canThrow()) {
+      const st = e.shiftKey ? 0.05 : 0.01;
+      if (e.code === 'BracketLeft') skip.setTune(skip.powerSet - st, null);
+      if (e.code === 'BracketRight') skip.setTune(skip.powerSet + st, null);
+      if (e.code === 'Minus') skip.setTune(null, skip.angle - st);
+      if (e.code === 'Equal') skip.setTune(null, skip.angle + st);
+    }
     if (e.code === 'KeyE' && !e.repeat) { const c = game.context(); if (c?.key === 'E') c.fn(); }
   });
   addEventListener('keyup', (e) => { keys.delete(e.code); if (e.code === 'KeyF') skip.release(); });
@@ -194,7 +203,7 @@ async function boot() {
     onAction: () => { const c = game.context(); if (c?.key === 'E') c.fn(); },
     onThrowStart: () => { if (game.canThrow()) skip.begin(); else if (game.space === 'island' && !skip.busy && !furniture.active) hud.toast('走到海边、栈桥尽头或湖边再打水漂吧'); },
     onThrowEnd: () => skip.release(),
-    onThrowAim: (dx, dy) => skip.nudgeAim(-dx * 0.006, -dy * 0.004),
+    onThrowAim: (dx, dy) => skip.nudgeAim(-dx * 0.006, -dy * 0.0025),
     onJump: () => game.jump(),
   });
   // 鼠标左键：打水漂模式下立即蓄力；水边按住不动蓄力，拖动仍可环视
@@ -294,11 +303,12 @@ async function boot() {
         // 镜头跟随石子滑向海面，看清水花与涟漪，结束后再回到男孩身边
         const sp = skip.state === 'fly' ? skip.stone.position : skip.endPos;
         const w = skip.state === 'fly' ? THREE.MathUtils.smoothstep(skip.t, 0.25, 1.1) : 1 - THREE.MathUtils.smoothstep(skip.t, 0.7, 1.8);
-        const chase = sp.clone().addScaledVector(d, -1.0).setY(skip.waterY + 0.2);
-        focus.lerp(chase, w * 0.92);
+        // 远距离投掷时镜头紧跟石子，并略微前探抵消弹簧滞后
+        const chase = sp.clone().addScaledVector(d, skip.state === 'fly' ? 0.6 : -1.0).setY(skip.waterY + 0.2);
+        focus.lerp(chase, w);
         orbit.yaw += dy * Math.min(1, dt * 2);
         orbit.pitch += ((w > 0.3 ? 0.3 : 0.38) - orbit.pitch) * Math.min(1, dt * 2);
-        orbit.dist += ((w > 0.3 ? 5.0 : 4.6) - orbit.dist) * Math.min(1, dt * 2);
+        orbit.dist += ((w > 0.3 ? 5.0 + Math.min(2, (skip.dist || 0) / 40) : 4.6) - orbit.dist) * Math.min(1, dt * 2);
       }
     }
     orbit.follow(focus, dt, false, !furniture.active && !skip.busy ? boy.velocity : null);
@@ -309,6 +319,7 @@ async function boot() {
     hud.setPrompt(shown?.key, shown?.text);
     const canT = skip.state === 'charge' || game.canThrow();
     hud.setThrow(canT, skip.state === 'charge');
+    hud.setTune(canT && skip.state !== 'charge', skip.powerSet, skip.angle, launchParams(skip.powerSet, skip.angle));
     touch.update(c?.key === 'E', canT, c?.key === 'E' ? c.text : '', game.canJump());
     const fd = Math.hypot(boy.position.x - island.campfire.x, boy.position.z - island.campfire.z);
     audio.update(dt, game.space === 'cabin' ? 0.35 : 1, game.space === 'cabin' ? 0 : Math.max(0, 1 - fd / 6) * (1 + island.fire.boost));
