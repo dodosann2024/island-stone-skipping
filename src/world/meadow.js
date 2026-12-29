@@ -13,23 +13,23 @@ const C = (h) => new THREE.Color(h);
 
 function grassTuft(seed = 7) {
   const R = rng(seed), G = new Geo();
-  const root = C(0x3e6a24), mid = C(0x6e9e38), tip = C(0xaec860), dryC = C(0xc8c080);
+  const root = C(0x4a7228), mid = C(0x6e9a3a), tip = C(0x98b458), dryC = C(0xb8b478);
   const c = new THREE.Color();
   for (let b = 0; b < 8; b++) {
     const a = R() * 6.28, r = Math.sqrt(R()) * 0.14;
     const ox = Math.cos(a) * r, oz = Math.sin(a) * r;
-    const h = 0.28 + R() * 0.32, w = 0.008 + R() * 0.006, lean = 0.12 + R() * 0.2;
+    const h = 0.26 + R() * 0.24, w = 0.011 + R() * 0.006, lean = 0.08 + R() * 0.12;
     const dir = R() * 6.28, dx = Math.cos(dir), dz = Math.sin(dir);
-    const dry = R() < 0.1, tone = 0.9 + R() * 0.18;
+    const dry = R() < 0.06, tone = 0.94 + R() * 0.1;
     const base = G.p.length / 3, seg = 3;
     for (let s = 0; s <= seg; s++) {
       const t = s / seg;
       if (t < 0.5) c.copy(root).lerp(mid, t * 2); else c.copy(mid).lerp(dry ? dryC : tip, (t - 0.5) * 2);
       c.multiplyScalar(tone);
       const x = ox + dx * lean * t * t, y = h * t * (1 - 0.28 * t), z = oz + dz * lean * t * t;
-      const ww = w * Math.pow(1 - t, 0.8) + 0.0004;
-      G.v(x - dz * ww, y, z + dx * ww, dx * 0.2, 1, dz * 0.2, c, t);
-      G.v(x + dz * ww, y, z - dx * ww, dx * 0.2, 1, dz * 0.2, c, t);
+      const ww = w * Math.pow(1 - t, 0.6) + 0.0012;
+      G.v(x - dz * ww, y, z + dx * ww, dx * 0.1, 1, dz * 0.1, c, t);
+      G.v(x + dz * ww, y, z - dx * ww, dx * 0.1, 1, dz * 0.1, c, t);
       if (s < seg) { const i = base + s * 2; G.i.push(i, i + 1, i + 2, i + 1, i + 3, i + 2); }
     }
   }
@@ -58,10 +58,10 @@ function grassMaterial(wind) {
       vWave = wave * aSway; vGW = ip.xz;`);
     sh.fragmentShader = 'uniform vec3 uPaintFill; uniform float uWind; varying float vWave; varying vec2 vGW;\n' + CLOUD_GLSL + sh.fragmentShader
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
-      .replace('#include <opaque_fragment>', 'outgoingLight *= mix(vec3(.95, .98, .95), vec3(1.14, 1.12, .98), vWave);\noutgoingLight = mix(outgoingLight, diffuseColor.rgb * 1.05, .18);\noutgoingLight *= mix(vec3(1.04, 1.03, .97), vec3(.8, .86, .9), cloudShadow(vGW, uWind));\n' + PAINT_LIGHT + GOUACHE_GLSL + '\n#include <opaque_fragment>');
+      .replace('#include <opaque_fragment>', 'outgoingLight *= mix(vec3(.95, .98, .95), vec3(1.14, 1.12, .98), vWave);\noutgoingLight = mix(outgoingLight, diffuseColor.rgb * 1.05, .3);\noutgoingLight *= mix(vec3(1.04, 1.03, .97), vec3(.8, .86, .9), cloudShadow(vGW, uWind));\n' + PAINT_LIGHT + GOUACHE_GLSL + '\n#include <opaque_fragment>');
     matteShader(sh);
   };
-  m.customProgramCacheKey = () => 'meadow-grass-v14';
+  m.customProgramCacheKey = () => 'meadow-grass-v24';
   return m;
 }
 
@@ -190,7 +190,7 @@ export function createMeadow(ctx) {
     out.add(instanced(tgs[ci++ % 3], gm, list, ([x, y, z, k], i, m, im) => {
       const s = (0.8 + R() * 0.5) * k;
       q.setFromAxisAngle(Y, R() * 6.28);
-      m.compose(p.set(x, y, z), q, sc.set(s * 1.3, s * (0.65 + fbm2(x * 0.35, z * 0.35, 2) * 0.9), s * 1.3));
+      m.compose(p.set(x, y, z), q, sc.set(s * 1.3, s * (0.6 + fbm2(x * 0.35, z * 0.35, 2) * 0.6), s * 1.3));
       const n = fbm2(x * 0.18 + 4, z * 0.18, 2);
       const n2 = fbm2(x * 0.6 + 9, z * 0.6, 2);
       im.setColorAt(i, col.setRGB(0.86 + n * 0.24 + n2 * 0.06, 0.92 + n * 0.12, 0.84 + (1 - n) * 0.14));
@@ -206,7 +206,7 @@ export function createMeadow(ctx) {
     const n = 10 + Math.floor(R() * 10);
     for (let i = 0; i < n; i++) {
       const a = R() * 6.28, d = Math.sqrt(R()) * 1.3, x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
-      if (meadowWeight(x, z) < 0.7 || !clearTrail(x, z, 0.1) || nearTree(x, z, 0.3)) continue;
+      if (meadowWeight(x, z) < 0.7 || !clearTrail(x, z, 0.35) || nearTree(x, z, 0.3)) continue;
       const y = ground(x, z);
       if (y < 1.5 || terrain.normalY(x, z, 0.2) < 0.8) continue;
       if (hitsCollider(colliders, x, z, 0.3) || bushes.some((b) => Math.hypot(b.x - x, b.z - z) < 0.6 * b.s + 0.1)) continue;
@@ -215,8 +215,8 @@ export function createMeadow(ctx) {
     }
   }
   const fm = leafMaterial(wind, { amp: 0.12, key: 'flower', tintMask: true });
-  const daisyMesh = instanced(flowerCluster('daisy', { seed: 3, h: 0.48, pr: 0.055, n: 2, spread: 0.14 }), fm, daisies, ([x, y, z], i, m, im) => { q.setFromAxisAngle(Y, R() * 6.28); m.compose(p.set(x, y, z), q, sc.setScalar(0.85 + R() * 0.4)); im.setColorAt(i, col.set(0xffffff)); }); out.add(daisyMesh);
-  const wildMesh = instanced(flowerCluster('wild', { seed: 5, h: 0.44, pr: 0.045, n: 2, spread: 0.14 }), fm, wild, ([x, y, z, h], i, m, im) => { q.setFromAxisAngle(Y, R() * 6.28); m.compose(p.set(x, y, z), q, sc.setScalar(1.0 + R() * 0.4)); im.setColorAt(i, col.set(h)); }); out.add(wildMesh);
+  const daisyMesh = instanced(flowerCluster('daisy', { seed: 3, h: 0.4, pr: 0.05, n: 2, spread: 0.14 }), fm, daisies, ([x, y, z], i, m, im) => { q.setFromAxisAngle(Y, R() * 6.28); m.compose(p.set(x, y, z), q, sc.setScalar(0.75 + R() * 0.5)); im.setColorAt(i, col.set(0xffffff)); }); out.add(daisyMesh);
+  const wildMesh = instanced(flowerCluster('wild', { seed: 5, h: 0.38, pr: 0.046, n: 2, spread: 0.14 }), fm, wild, ([x, y, z, h], i, m, im) => { q.setFromAxisAngle(Y, R() * 6.28); m.compose(p.set(x, y, z), q, sc.setScalar(0.85 + R() * 0.5)); im.setColorAt(i, col.set(h)); }); out.add(wildMesh);
 
   const cull = () => {
     const m = new THREE.Matrix4();

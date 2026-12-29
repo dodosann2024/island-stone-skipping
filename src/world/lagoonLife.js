@@ -5,7 +5,7 @@ import { fishGeometry, koiMaterial, makeKingfisher } from './creatures.js';
 export function createLagoonLife({ frame, wind, hAt, pads = [] }) {
   // 锦鲤：贴近水面游动，叠在水面之上并带一点水色
   const kois = [];
-  const kinds = [['#f3ece0', '#d0603a', null], ['#e8b060', '#f2dcb0', null], ['#f4efe6', '#c8503a', '#2a2624'], ['#e6b45a', '#d8783a', null], ['#f2e8da', '#d87848', null], ['#efe6d6', '#e08048', '#3a3230']];
+  const kinds = [['#f3ece0', '#d0603a', null], ['#e8b060', '#f2dcb0', null], ['#f4efe6', '#c8503a', null], ['#e6b45a', '#d8783a', null], ['#f2e8da', '#d87848', null], ['#efe6d6', '#e08048', null]];
   const homes = [[-1.6, -8.6, 1.3], [0.6, -11.6, 1.4], [2.6, -10.2, 1.2], [-1.4, -4.6, 1.0], [4.0, -7.0, 1.3], [-0.4, -7.0, 1.5]];
   const at = (K, t) => {
     const a = t * K.sp + K.i * 1.9;
@@ -36,7 +36,7 @@ export function createLagoonLife({ frame, wind, hAt, pads = [] }) {
     }
     const ph = { value: i * 1.7 };
     const mat = koiMaterial(i + 3, ...kinds[i], wind, ph);
-    const m = new THREE.Mesh(fishGeometry({ fin: i % 2 ? 0xf0d8b8 : 0xf4ece2 }), mat);
+    const m = new THREE.Mesh(fishGeometry({ fin: i % 2 ? 0xd8b898 : 0xd8c8b8 }), mat);
     m.name = 'koi';
     m.scale.setScalar(1.15 + (i % 3) * 0.15);
     m.renderOrder = 2; frame.add(m);

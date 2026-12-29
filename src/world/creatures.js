@@ -118,6 +118,14 @@ export function creatureMaterial({ map = null, key = 'c', side = THREE.DoubleSid
   return m;
 }
 
+let _blobTex;
+export function blobTex() {
+  return _blobTex ||= canvasTex(64, 64, (g, w, h) => {
+    const gr = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+    gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.45, 'rgba(255,255,255,.8)'); gr.addColorStop(0.75, 'rgba(255,255,255,.3)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, w, h);
+  });
+}
 let _shadowTex;
 export function contactShadow(w, l, opacity = 0.32) {
   _shadowTex ||= softTexture();
@@ -155,7 +163,7 @@ export function makeCrab(variant) {
   const hP = profile([[0, 0.007], [0.15, 0.016], [0.5, 0.021], [0.85, 0.016], [1, 0.008]]);
   for (let i = 0; i <= N; i++) {
     const t = i / N, z = lerp(-0.04, 0.038, t);
-    rings.push({ c: V(0, 0.03 + Math.sin(t * Math.PI) * 0.003, z), x: V(1, 0, 0), y: V(0, 1, 0), rx: wP(t), ry: hP(t),
+    rings.push({ c: V(0, 0.019 + Math.sin(t * Math.PI) * 0.002, z), x: V(1, 0, 0), y: V(0, 1, 0), rx: wP(t), ry: hP(t),
       shape: (cx, cy) => {
         const e = Math.sign(cx) * Math.pow(Math.abs(cx), 0.8);
         let yy = cy > 0 ? Math.pow(cy, 0.8) : -Math.pow(-cy, 1.3) * 0.75;
@@ -172,7 +180,7 @@ export function makeCrab(variant) {
     c.lerp(belly, ss(Math.abs(cx), 0.93, 1) * 0.35);
   }, { u1: 2, v1: 1.5 });
   for (const s of [-1, 1]) {
-    S.limb([[s * 0.014, 0.036, 0.032], [s * 0.016, 0.044, 0.036], [s * 0.017, 0.051, 0.037]], (t) => 0.0026 + ss(t, 0.6, 0.85) * 0.0012 - ss(t, 0.92, 1) * 0.002,
+    S.limb([[s * 0.014, 0.025, 0.032], [s * 0.016, 0.033, 0.036], [s * 0.017, 0.04, 0.037]], (t) => 0.0026 + ss(t, 0.6, 0.85) * 0.0012 - ss(t, 0.92, 1) * 0.002,
       (c, t) => c.copy(top).lerp(C(0x1c1612), ss(t, 0.55, 0.7)), { seg: 6, rad: 6, up: V(0, 0, 1) });
   }
   body.add(new THREE.Mesh(S.build(), mat));
@@ -185,7 +193,7 @@ export function makeCrab(variant) {
       (c, t, a, p, cx, cy) => { c.copy(top).lerp(dark, fbm2(p.x * 90, p.z * 90, 2) * 0.4); c.lerp(belly, ss(-cy, 0.1, 0.8) * 0.7); c.lerp(tipC, ss(t, 0.86, 1)); },
       { seg: 16, rad: 10, flat: (t) => (t > 0.4 ? 1.25 : 0.9) });
     const m = new THREE.Mesh(K.build(), mat);
-    m.position.set(s * 0.036, 0.027, 0.024);
+    m.position.set(s * 0.036, 0.016, 0.024);
     const F = new Skin();
     F.limb([[0, 0, 0], [-s * 0.01, 0.002, 0.002], [-s * 0.018, -0.002, 0.0]], (t) => 0.004 * (1 - t) + 0.0008, (c, t) => c.copy(top).lerp(tipC, ss(t, 0.5, 1)), { seg: 6, rad: 6 });
     const finger = new THREE.Mesh(F.build(), mat); finger.position.set(-s * 0.012, 0.009, 0.037); m.add(finger);
@@ -197,19 +205,19 @@ export function makeCrab(variant) {
   const legs = [];
   for (const s of [-1, 1]) for (let i = 0; i < 4; i++) {
     const K = new Skin();
-    const L = [0.05, 0.056, 0.054, 0.046][i];
-    const pts = [[0, 0, 0], [s * L * 0.3, 0.008, 0], [s * L * 0.55, 0.012, 0], [s * L * 0.8, 0.0, 0], [s * L, -0.024, 0]];
+    const L = [0.058, 0.064, 0.062, 0.052][i];
+    const pts = [[0, 0, 0], [s * L * 0.3, 0.006, 0], [s * L * 0.55, 0.009, 0], [s * L * 0.8, 0.001, 0], [s * L * 1.08, -0.014, 0]];
     K.limb(pts, (t) => (0.0052 * (1 - t * 0.78) + 0.0005) * (1 - 0.25 * Math.exp(-Math.pow((t - 0.45) / 0.04, 2)) - 0.2 * Math.exp(-Math.pow((t - 0.72) / 0.04, 2))),
       (c, t, a, p, cx, cy) => { c.copy(top).lerp(dark, 0.25 + 0.3 * Math.max(0, Math.sin(t * 14))); c.lerp(belly, ss(-cy, 0.3, 0.9) * 0.3); c.lerp(tipC, ss(t, 0.85, 1)); },
       { seg: 12, rad: 6, flat: 0.8, up: V(0, 0, 1) });
     const m = new THREE.Mesh(K.build(), mat);
-    m.position.set(s * (0.04 - Math.max(0, i - 1) * 0.004), 0.024, 0.016 - i * 0.013);
-    m.rotation.y = -s * (0.45 - i * 0.3);
+    m.position.set(s * (0.042 - Math.max(0, i - 1) * 0.004), 0.014, 0.016 - i * 0.013);
+    m.rotation.y = -s * (0.75 - i * 0.5);
     root.add(m);
     legs.push({ m, s, i, base: m.rotation.y });
   }
   root.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-  const shadow = contactShadow(0.24, 0.17, 0.35); shadow.position.y = 0.003; root.add(shadow);
+  const shadow = contactShadow(0.26, 0.19, 0.8); shadow.material.map = blobTex(); shadow.material.color.set(0x1a100a); shadow.position.y = 0.004; root.add(shadow);
   return { root, body, claws, legs, shadow };
 }
 
@@ -229,16 +237,18 @@ export function seaStarGeometry(seed = 1, base = 0xb86a48, light = 0xe0b08a) {
   };
   const near = (a) => { let b = arms[0], bd = 9; for (const A of arms) { const d = Math.abs(Math.atan2(Math.sin(a - A.a), Math.cos(a - A.a))); if (d < bd) { bd = d; b = A; } } return [b, bd]; };
   const nu = 120, nv = 14;
+  const bendAt = (a) => { let s = 0, w = 0; for (const A of arms) { const d = Math.atan2(Math.sin(a - A.a), Math.cos(a - A.a)), k = Math.exp(-d * d / 0.2); s += A.bend * k; w += k; } return s / w; };
   S.sheet(nu, nv, (u, v) => {
-    const a = u * Math.PI * 2, r = v * radius(a), [A] = near(a);
-    const aa = a + A.bend * r * r;
-    const h = 0.24 * Math.pow(Math.max(0, 1 - v * v), 0.55) * (1 - 0.4 * ss(r, 0.2, 1));
-    return V(Math.cos(aa) * r, h - 0.01, Math.sin(aa) * r);
+    const a = u * Math.PI * 2, r = v * radius(a);
+    const aa = a + bendAt(a) * r * r * 0.6;
+    const h = 0.12 * Math.pow(Math.max(0, 1 - v * v), 0.7) * (1 - 0.45 * ss(r, 0.2, 1));
+    return V(Math.cos(aa) * r, h - 0.025, Math.sin(aa) * r);
   }, (c, u, v, q) => {
     const a = u * Math.PI * 2, [, d] = near(a);
     const n = fbm2(q.x * 5 + seed, q.z * 5, 3), sp = noise2(q.x * 28 + seed, q.z * 28);
     c.copy(B).lerp(D, ss(n, 0.5, 0.75) * 0.6 + ss(v, 0.85, 1) * 0.4);
-    c.lerp(L, (1 - ss(d, 0, 0.08)) * 0.35 + ss(sp, 0.7, 0.85) * 0.5);
+    c.lerp(L, (1 - ss(d, 0, 0.08)) * 0.25 + ss(sp, 0.7, 0.85) * 0.4);
+    c.multiplyScalar(1 - 0.35 * ss(v, 0.7, 1));
   });
   const g = S.build();
   if (g.attributes.normal.getY(nu + 5) < 0) { const I = g.index.array; for (let i = 0; i < I.length; i += 3) [I[i + 1], I[i + 2]] = [I[i + 2], I[i + 1]]; g.computeVertexNormals(); }
@@ -246,7 +256,7 @@ export function seaStarGeometry(seed = 1, base = 0xb86a48, light = 0xe0b08a) {
 }
 
 // ---------------- 锦鲤 ----------------
-function koiTexture(seed, base, patch, ink) {
+function koiTexture(seed, base, patch) {
   return canvasTex(512, 256, (g, w, h) => {
     const R = rng(seed);
     g.fillStyle = base; g.fillRect(0, 0, w, h);
@@ -256,7 +266,6 @@ function koiTexture(seed, base, patch, ink) {
       g.fill();
     };
     for (let i = 0; i < 7; i++) blob(w * (0.17 + R() * 0.16), h * (0.12 + i * 0.12 + R() * 0.05), 30 + R() * 28, patch);
-    if (ink) for (let i = 0; i < 5; i++) blob(w * (0.12 + R() * 0.28), h * (0.2 + R() * 0.6), 8 + R() * 12, ink);
     g.lineWidth = 1.2;
     for (let y = 0; y < h; y += 9) for (let x = (y / 9) % 2 ? 6 : 0; x < w; x += 12) {
       g.strokeStyle = 'rgba(60,40,30,.16)'; g.beginPath(); g.arc(x, y, 6, 0.1, Math.PI - 0.1); g.stroke();
@@ -281,20 +290,22 @@ export function fishGeometry({ len = 0.48, wid = 0.068, hgt = 0.062, fin = 0xf2d
   S.loft(rings, rad, (c, t, a, p, cx, cy) => {
     c.copy(B);
     const e = Math.hypot((t - 0.1) * len, (cy - 0.25) * hgt * 0.8);
-    if (Math.abs(cx) > 0.6 && e < len * 0.02) c.setRGB(0.08, 0.07, 0.06);
+    if (Math.abs(cx) > 0.7 && e < len * 0.02) c.setRGB(0.12, 0.1, 0.09);
     if (t > 0.17 && t < 0.2 && Math.abs(cx) > 0.5) c.multiplyScalar(0.8);
   });
-  const finCol = (c, u) => { c.copy(F).multiplyScalar(0.85 + 0.15 * Math.sin(u * 40)); };
-  const fo = { u0: 0.74, u1: 0.76, v0: 0.5, v1: 0.52, w: 1 };
+  const finCol = (c, u, v) => { c.copy(F).multiplyScalar(0.8 + 0.1 * Math.sin(u * 30) - v * 0.15); };
+  const fo = { u0: 0.74, u1: 0.76, v0: 0.5, v1: 0.52, w: (v) => 0.6 + v * 0.4 };
+  const finStart = S.i.length, finV = S.p.length / 3;
   const zt = z0 - len;
   S.sheet(10, 6, (u, v) => {
     const s = u * 2 - 1, L = len * 0.32 * finK * (0.65 + 0.35 * Math.abs(s));
     const sp = s * lerp(len * 0.025, len * 0.16 * finK, v);
     return V(sp * 0.55 * v + Math.sin(v * 3) * 0.004, sp * (1 - 0.25 * v), zt + 0.01 - v * L);
   }, finCol, fo);
-  S.sheet(8, 3, (u, v) => {
+  S.sheet(16, 4, (u, v) => {
     const t = lerp(0.32, 0.7, u), y0 = hgt * hP(t) * 0.95;
-    return V(0, y0 + v * len * 0.07 * Math.sin(Math.PI * Math.min(1, u * 1.4 + 0.1)) * finK, z0 - t * len - v * len * 0.04);
+    const f = Math.sin(Math.PI * Math.pow(u, 0.7));
+    return V(v * len * 0.02 * f, y0 - len * 0.004 + v * len * 0.09 * f * finK, z0 - t * len - v * len * 0.05);
   }, finCol, fo);
   for (const sg of [-1, 1]) for (const [t, k] of [[0.24, 1], [0.52, 0.6]]) {
     const x0 = wid * wP(t) * 0.8, zz = z0 - t * len, L = len * 0.2 * k * finK;
@@ -303,12 +314,16 @@ export function fishGeometry({ len = 0.48, wid = 0.068, hgt = 0.062, fin = 0xf2d
       return V(sg * (x0 + Math.cos(ang) * L * v), -hgt * 0.35 - v * len * 0.025, zz - Math.sin(ang) * L * v);
     }, finCol, fo);
   }
+  // 鳍补上背面，身体只画正面，避免透明叠加出碎片
+  const finEnd = S.i.length, off = S.p.length / 3 - finV;
+  S.p.push(...S.p.slice(finV * 3)); S.c.push(...S.c.slice(finV * 3)); S.uv.push(...S.uv.slice(finV * 2)); S.w.push(...S.w.slice(finV));
+  for (let i = finStart; i < finEnd; i += 3) S.i.push(S.i[i] + off, S.i[i + 2] + off, S.i[i + 1] + off);
   return S.build();
 }
 
 export function koiMaterial(seed, base, patch, ink, wind, phase) {
   const map = koiTexture(seed, base, patch, ink);
-  const m = new THREE.MeshBasicMaterial({ map, vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide });
+  const m = new THREE.MeshBasicMaterial({ map, vertexColors: true, transparent: true, opacity: 0.88, depthWrite: true, side: THREE.FrontSide });
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uT = wind; sh.uniforms.uP = phase;
     sh.vertexShader = 'uniform float uT, uP; attribute float aW; varying vec3 vKN; varying float vFin;\n' + sh.vertexShader.replace('#include <begin_vertex>', `
@@ -317,11 +332,11 @@ export function koiMaterial(seed, base, patch, ink, wind, phase) {
       transformed.x += sin(uT * 5.5 + uP + position.z * 11.) * .04 * k * k + sin(uT * 1.3 + uP) * .012 * k;
       vKN = normal; vFin = aW;`);
     sh.fragmentShader = 'varying vec3 vKN; varying float vFin;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
-      diffuseColor.rgb *= .55 + .42 * clamp(vKN.y * .8 + .3, 0., 1.);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.1, .42, .36), .18 + vFin * .15);
-      diffuseColor.a *= 1. - vFin * .45;`);
+      diffuseColor.rgb *= vFin > .1 ? .8 : .55 + .42 * clamp(vKN.y * .8 + .3, 0., 1.);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.12, .46, .42), .3 + vFin * .15);
+      diffuseColor.a *= 1. - vFin * .5;`);
   };
-  m.customProgramCacheKey = () => 'koi-v24';
+  m.customProgramCacheKey = () => 'koi-v24b';
   return m;
 }
 

@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { Craft } from './craft.js';
 import { paintMaterial } from './painterly.js';
 import { conchGeometry, scallopGeometry, sandDollarGeometry, clamGeometry } from './shells.js';
-import { makeCrab, seaStarGeometry } from './creatures.js';
+import { makeCrab, seaStarGeometry, creatureMaterial, blobTex } from './creatures.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Spots, groundNormal, hitsCollider } from './clearance.js';
 
 let seed = 977;
@@ -127,7 +128,24 @@ export function createBeachLife(island, dust) {
   const mat = shellMaterial();
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), s = new THREE.Vector3();
   const meshes = [];
+  const starParts = [], shade = [], seaStars = [];
   for (const [name, K] of Object.entries(kinds)) {
+    if (name.startsWith('star')) {
+      // 海星逐顶点贴合沙面并微微陷入
+      for (const [x, , z, k, r, rad] of K.list) {
+        const g = K.geo.clone(), P = g.attributes.position, cs = Math.cos(r), sn = Math.sin(r);
+        for (let i = 0; i < P.count; i++) {
+          const lx = P.getX(i) * k, lz = P.getZ(i) * k, wx = x + lx * cs + lz * sn, wz = z - lx * sn + lz * cs;
+          P.setXYZ(i, wx, terrain.at(wx, wz) + P.getY(i) * k - 0.001, wz);
+        }
+        g.computeVertexNormals();
+        const Nn = g.attributes.normal;
+        for (let i = 0; i < Nn.count; i++) { p.set(Nn.getX(i) * 0.5, Math.abs(Nn.getY(i)) + 0.6, Nn.getZ(i) * 0.5).normalize(); Nn.setXYZ(i, p.x, p.y, p.z); }
+        starParts.push(g); shade.push([x, z, rad * 1.15]); seaStars.push([x, z, rad]);
+      }
+      continue;
+    }
+    for (const [x, , z, , , rad] of K.list) shade.push([x, z, rad * 1.3]);
     const im = new THREE.InstancedMesh(K.geo, mat, Math.max(1, K.list.length));
     im.count = K.list.length;
     const nrm = new THREE.Vector3(), tilt = new THREE.Quaternion();
@@ -146,6 +164,14 @@ export function createBeachLife(island, dust) {
     group.add(im); meshes.push(im);
   }
 
+  const starMesh = new THREE.Mesh(mergeGeometries(starParts), creatureMaterial({ key: 'star', rim: 0.06 }));
+  starMesh.name = 'seaStars'; starMesh.receiveShadow = true; group.add(starMesh);
+  const shadeMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: blobTex(), color: 0x1a100a, transparent: true, opacity: 0.45, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), Math.max(1, shade.length));
+  shadeMesh.count = shade.length;
+  const sn0 = new THREE.Vector3();
+  shade.forEach(([x, z, r], i) => { groundNormal(terrain, x, z, r, sn0); m4.compose(p.set(x, terrain.at(x, z) + 0.003, z), q.setFromUnitVectors(up, sn0), s.set(r, 1, r)); shadeMesh.setMatrixAt(i, m4); });
+  shadeMesh.renderOrder = 1; shadeMesh.computeBoundingSphere(); group.add(shadeMesh);
+
   // 螃蟹
   const crabs = homes.map(([hx, hz], i) => {
     let x = hx, z = hz;
@@ -162,7 +188,7 @@ export function createBeachLife(island, dust) {
   });
 
   const ok = (x, z) => sandy(x, z, 0.05) && -shore.at(x, z) > 0.3;
-  const crabR = (c) => 0.1 * c.k;
+  const crabR = (c) => 0.11 * c.k;
   const freeFor = (c, x, z) => {
     if (!ok(x, z) || spots.hit(x, z, crabR(c))) return false;
     for (const o of crabs) if (o !== c && o.hide < 0.5 && Math.hypot(o.pos.x - x, o.pos.z - z) < crabR(c) + crabR(o)) return false;
@@ -242,7 +268,7 @@ export function createBeachLife(island, dust) {
       for (const l of c.legs) {
         const ph = c.phase + l.i * 1.6 + (l.s > 0 ? 0 : Math.PI);
         const idle = Math.max(0, Math.sin(t * 0.7 + c.i * 3 + l.i * 2.1 + l.s) - 0.93) * 4;
-        l.m.rotation.z = moving ? l.s * Math.max(0, Math.sin(ph)) * 0.3 : l.s * idle * 0.25;
+        l.m.rotation.z = moving ? l.s * Math.max(0, Math.sin(ph)) * 0.14 : l.s * idle * 0.15;
         l.m.rotation.y = l.base + (moving ? Math.cos(ph) * 0.22 : idle * 0.1);
       }
       c.claws.forEach((m, j) => {
@@ -258,5 +284,5 @@ export function createBeachLife(island, dust) {
     for (const c of crabs) { c.pos.copy(c.home); c.state = 'idle'; c.t = 0.5; c.hide = 0; c.frozen = false; }
   }
   update(0, 0, null);
-  return { group, crabs, meshes, clusters, showcase, update, reset, count: placed.length, sandy, spots, freeFor };
+  return { group, crabs, meshes, seaStars, clusters, showcase, update, reset, count: placed.length, sandy, spots, freeFor };
 }

@@ -221,6 +221,15 @@ export function createFoliage(island) {
   ring(island.lounger.x + 0.6, island.lounger.z - 1.3, 0.05, 0.5, 12, 0.8);
   ring(island.bench.x + 0.9, island.bench.z - 0.6, 0.05, 0.4, 8, 0.75);
   ring(island.log.x, island.log.z, 0.8, 1.0, 6, 0.7);
+  // 抹平后的草坡上补一层草
+  for (const [cx, cz, rx, rz, n] of [[1.6, -3.2, 1.3, 1.6, 220], [4.1, 4.5, 1.3, 0.7, 110]]) {
+    for (let t = 0, i = 0; t < n * 6 && i < n; t++) {
+      const a = rnd() * 6.28, d = Math.sqrt(rnd()), x = cx + Math.cos(a) * rx * d, z = cz + Math.sin(a) * rz * d;
+      colorAt(x, z, c);
+      if (!isGrass(c[0], c[1], c[2]) || blockedSpot(x, z) || hitsCollider(island.colliders, x, z, 0.06) || island.layerAt(x, z) || terrain.normalY(x, z, 0.15) < 0.6) continue;
+      roots.push([x, terrain.at(x, z), z, 0.9]); i++;
+    }
+  }
 
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), colr = new THREE.Color();
   const grass = new THREE.InstancedMesh(tuftGeometry(), windMaterial(island.wind, { vertexColors: true }, 0.06), Math.max(1, tufts.length + roots.length));

@@ -36,6 +36,31 @@ export function despikeBase(base, field, colorAt) {
   const soft = blur(mask, 2);
   // 目标地面：开运算后再平滑
   const ground = blur(open, 2);
+  // 木屋前方与石阶右侧两处鼓包草坡：额外压掉细碎尖刺并抹平
+  const zone = new Float32Array(N * N);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const x = -R + i * cell, z = -R + j * cell, k = j * N + i;
+    if (onPath(x, z)) continue;
+    const bank = Math.hypot((x - 1.7) / 1.5, (z + 3.2) / 1.7);
+    const front = Math.hypot((x - 4.1) / 1.4, (z - 4.4) / 0.8);
+    let w = Math.max(1 - THREE.MathUtils.smoothstep(bank, 0.7, 1.15), 1 - THREE.MathUtils.smoothstep(front, 0.7, 1.15));
+    if (z < 0) w *= THREE.MathUtils.smoothstep(x, 0.35, 0.7);
+    else {
+      // 不动木屋地基
+      const dx = x - 6.0, dz = z - 0.9, co = Math.cos(-0.5), si = Math.sin(-0.5);
+      const lx = dx * co - dz * si, lz = dx * si + dz * co;
+      const e = Math.max(Math.abs(lx) - 2.1, Math.abs(lz) - 2.7);
+      w *= THREE.MathUtils.smoothstep(e, 0.3, 0.7) * THREE.MathUtils.smoothstep(Math.hypot(lx - 0.19, lz - 3.36), 0.35, 0.75);
+    }
+    zone[k] = G[k] ? w : 0;
+  }
+  const zs = blur(zone, 2);
+  // 只在草地上做平滑，避免把坡顶拉向悬崖下
+  const open1 = filt(filt(H, 1, Math.min), 1, Math.max);
+  const gw = new Float32Array(N * N), gh = new Float32Array(N * N);
+  for (let k = 0; k < N * N; k++) { gw[k] = G[k]; gh[k] = G[k] ? open1[k] : 0; }
+  const bw = blur(gw, 3), bh = blur(gh, 3), smooth = new Float32Array(N * N);
+  for (let k = 0; k < N * N; k++) smooth[k] = bw[k] > 0.05 ? Math.min(bh[k] / bw[k], open1[k]) : H[k];
   const sample = (A, x, z) => {
     const fx = (x + R) / cell, fz = (z + R) / cell;
     if (fx < 0 || fz < 0 || fx >= N - 1 || fz >= N - 1) return 0;
@@ -46,14 +71,25 @@ export function despikeBase(base, field, colorAt) {
   base.traverse((o) => {
     if (!o.isMesh) return;
     const P = o.geometry.attributes.position, inv = o.matrixWorld.clone().invert(), v = new THREE.Vector3();
-    const touched = new Uint8Array(P.count);
+    const touched = new Uint8Array(P.count), zn = new Float32Array(P.count * 3), nm = new THREE.Matrix3().getNormalMatrix(inv);
     for (let i = 0; i < P.count; i++) {
       v.fromBufferAttribute(P, i).applyMatrix4(o.matrixWorld);
-      const m = sample(soft, v.x, v.z);
-      if (m < 0.01) continue;
-      const g = sample(ground, v.x, v.z) - 0.02;
-      if (v.y <= g) continue;
-      const ny = g + (v.y - g) * (1 - Math.min(1, m * 1.6) * 0.98);
+      const m = sample(soft, v.x, v.z), w = sample(zs, v.x, v.z);
+      let ny = v.y;
+      if (m >= 0.01) {
+        const g = sample(ground, v.x, v.z) - 0.02;
+        if (v.y > g) ny = g + (v.y - g) * (1 - Math.min(1, m * 1.6) * 0.98);
+      }
+      if (w >= 0.01) {
+        const g = sample(smooth, v.x, v.z) - 0.03, k = Math.min(1, w * 1.5);
+        if (ny > g) ny = g + (ny - g) * (1 - k * 0.98);
+        if (k > 0.3) {
+          zn[i * 3] = sample(smooth, v.x - 0.2, v.z) - sample(smooth, v.x + 0.2, v.z);
+          zn[i * 3 + 1] = 0.4;
+          zn[i * 3 + 2] = sample(smooth, v.x, v.z - 0.2) - sample(smooth, v.x, v.z + 0.2);
+        }
+      }
+      if (ny === v.y) continue;
       v.y = ny; v.applyMatrix4(inv);
       P.setXYZ(i, v.x, v.y, v.z); touched[i] = 1;
     }
@@ -61,7 +97,10 @@ export function despikeBase(base, field, colorAt) {
     const old = o.geometry.attributes.normal.clone();
     o.geometry.computeVertexNormals();
     const Nn = o.geometry.attributes.normal;
-    for (let i = 0; i < P.count; i++) if (!touched[i]) Nn.setXYZ(i, old.getX(i), old.getY(i), old.getZ(i));
+    for (let i = 0; i < P.count; i++) {
+      if (zn[i * 3 + 1]) { v.fromArray(zn, i * 3).applyMatrix3(nm).normalize(); Nn.setXYZ(i, v.x, v.y, v.z); }
+      else if (!touched[i]) Nn.setXYZ(i, old.getX(i), old.getY(i), old.getZ(i));
+    }
     Nn.needsUpdate = true;
   });
   // 团块中心

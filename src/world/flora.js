@@ -3,7 +3,7 @@ import { onPath } from './navgrid.js';
 import { K } from './cabinLayout.js';
 import { paintU, PAINT_LIGHT, matteShader } from './painterly.js';
 import { leafMaterial } from './natureKit.js';
-import { shrubGeo, fernGeo, flowerCluster } from './plants.js';
+import { shrubGeo, fernGeo, flowerCluster, floweringShrubGeo } from './plants.js';
 import { makeButterfly } from './creatures.js';
 import { hitsCollider, Spots } from './clearance.js';
 
@@ -155,7 +155,21 @@ export function createFlora(island, { tufts, free }) {
   const out = new THREE.Group(); out.name = 'flora'; group.add(out);
   const stats = { moved: 0, removed: 0 };
   // 植物占地检查：碰撞体、台阶门廊、石径、陡坎
+  // 通道：木屋台阶前的上坡路、石径、灯塔入口
+  const cabP = island.props.wooden_cabin, cco = Math.cos(cabP.yaw), csi = Math.sin(cabP.yaw);
+  const onWay = (x, z, r = 0.15) => {
+    const dx = x - cabP.x, dz = z - cabP.z, lx = (dx * cco - dz * csi) / K, lz = (dx * csi + dz * cco) / K, rr = r / K;
+    if (lz > 2.0 - rr && lz < 4.6 + rr) {
+      const half = 0.55 + Math.max(0, lz - 2.7) * 0.12;
+      if (Math.abs(lx - 0.16) < half + rr) return true;
+    }
+    if (onPath(x, z) || onPath(x + r, z) || onPath(x - r, z) || onPath(x, z + r) || onPath(x, z - r)) return true;
+    const ge = island.gallery.entry;
+    if (Math.hypot(x - ge.x, z - ge.z) < 1.1 + r) return true;
+    return false;
+  };
   const fits = (x, z, r, rise = 0.5) => {
+    if (onWay(x, z, r * 0.8)) return false;
     if (hitsCollider(island.colliders, x, z, r * 0.7)) return false;
     const y = terrain.at(x, z);
     for (let i = 0; i < 8; i++) {
@@ -314,6 +328,26 @@ export function createFlora(island, { tufts, free }) {
   }
   shrubs.unshift(...repl.filter((_, i) => i % 3 !== 2));
   ferns.unshift(...repl.filter((_, i) => i % 3 === 2));
+  // 木屋门前台阶旁的开花灌木
+  const bloom = [];
+  {
+    const k = 1.2, r = 0.26 * k;
+    let best = null;
+    for (let lz = 2.5; lz <= 3.4; lz += 0.1) for (let lx = 1.0; lx <= 1.6; lx += 0.05) {
+      const w = cabAt(lx, lz), y = terrain.at(w.x, w.z);
+      if (y < 1.3 || onPath(w.x, w.z) || terrain.normalY(w.x, w.z, 0.12) < 0.75 || !clearOf(w.x, w.z, 0.2)) continue;
+      if (hitsCollider(island.colliders, w.x, w.z, r) || !fits(w.x, w.z, r, 0.9) || big.hit(w.x, w.z, r)) continue;
+      let lo = y;
+      for (let i = 0; i < 8; i++) lo = Math.min(lo, terrain.at(w.x + Math.cos(i * 0.785) * r * 0.6, w.z + Math.sin(i * 0.785) * r * 0.6));
+      if (y - lo > 0.2) continue;
+      const score = Math.hypot(lx - 1.2, lz - 2.7) + (y - lo) * 2;
+      if (!best || score < best.score) best = { score, it: [w.x, y - Math.min(0.08, (y - lo) * 0.5), w.z, k] };
+    }
+    if (best) { bloom.push(best.it); big.add(best.it[0], best.it[2], r * 1.3); }
+  }
+  // 抹平的草坡上换成叶簇灌木
+  shrubs.unshift(...[[1.4, -2.4], [1.4, -3.1], [1.2, -3.8], [2.0, -2.8]].map(([x, z]) => [x, terrain.at(x, z), z, 1.15]));
+  ferns.unshift(...[[1.15, -2.25], [1.0, -2.8], [0.95, -3.4], [0.9, -4.1]].map(([x, z]) => [x, terrain.at(x, z), z, 1.1]));
   settle(shrubs, 0.26, 0.8, big);
   settle(ferns, 0.26, 0.65, big);
   const fernMat = leafMaterial(island.wind, { amp: 0.05, key: 'fern24', cards: true, glow: 0.18 });
@@ -326,9 +360,10 @@ export function createFlora(island, { tufts, free }) {
     place(x, y - 0.03, z, k, (ky ?? k) * (0.85 + rnd() * 0.3)); im.setColorAt(i, col.setRGB(0.88 + rnd() * 0.18, 0.94 + rnd() * 0.1, 0.86 + rnd() * 0.14));
   }, true);
   const fernMesh = fernMeshes[0], shrubMesh = shrubMeshes[0];
+  shrubMeshes.push(inst(floweringShrubGeo(), shrubMat, bloom, ([x, y, z, k], i, im) => { place(x, y - 0.02, z, k, k * 1.35); im.setColorAt(i, col.setRGB(1, 1, 1)); }, true));
 
   // 多品种野花
-  const kinds = { daisy: [0xf8f4ea, 0xf4ecdc], butter: [0xf0c848, 0xe8b840], blue: [0x8ea8d8, 0xa0a0d4, 0x98b8dc], pink: [0xe8a8b4, 0xeebcc4, 0xe09aa8] };
+  const kinds = { daisy: [0xf8f4ea, 0xf4ecdc], butter: [0xf0c848, 0xe8b840], blue: [0x8c9cc8, 0x9a98c4, 0x94a8c8], pink: [0xe8a8b4, 0xeebcc4, 0xe09aa8] };
   const names = Object.keys(kinds);
   const beds = Object.fromEntries(names.map((n) => [n, []]));
   const small = new Spots(0.3);
@@ -336,7 +371,7 @@ export function createFlora(island, { tufts, free }) {
     for (let i = 0; i < n * 1.6; i++) {
       const a = rnd() * 6.28, d = r * Math.sqrt(rnd());
       const x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
-      if (!free(x, z) || !clearOf(x, z)) continue;
+      if (!free(x, z) || !clearOf(x, z) || onWay(x, z, 0.2)) continue;
       const y = terrain.at(x, z);
       if (y < 0.4) continue;
       if (!fits(x, z, 0.1, 1.0) || big.hit(x, z, 0.04, 0.8) || small.hit(x, z, 0.05)) { stats.removed++; continue; }
@@ -352,11 +387,12 @@ export function createFlora(island, { tufts, free }) {
     cluster(t[0], t[2], names[centers.length % 4], 7 + Math.floor(rnd() * 6), 0.35 + rnd() * 0.25);
   }
   // 木屋前的花甸
-  const meadow = [[-2.6, 2.6], [-2.2, 3.4], [-1.3, 3.1], [1.6, 3.0], [2.4, 2.2], [2.6, 0.6], [-2.7, 0.8], [-2.6, -0.6], [2.5, -1.2], [-1.0, 3.9], [1.5, 3.8], [0.2, 4.3], [-3.2, 1.8], [3.0, 1.4]];
+  const meadow = [[-2.6, 2.6], [-2.2, 3.4], [-1.3, 3.1], [1.6, 3.0], [2.4, 2.2], [2.6, 0.6], [-2.7, 0.8], [-2.6, -0.6], [2.5, -1.2], [-1.0, 3.9], [1.6, 3.6], [-1.2, 4.3], [-3.2, 1.8], [3.0, 1.4]];
   meadow.forEach(([lx, lz], i) => { const w = cabAt(lx, lz); cluster(w.x, w.z, names[i % 4], 12, 0.45); });
+  for (const [lx, lz, kind] of [[-1.05, 2.9, 'pink'], [-1.25, 3.4, 'daisy'], [-0.95, 3.8, 'butter']]) { const w = cabAt(lx, lz); cluster(w.x, w.z, kind, 10, 0.3); }
   for (const sh of shrubs) if (rnd() < 0.3) cluster(sh[0] + 0.3, sh[2] + 0.2, names[Math.floor(rnd() * 4)], 4, 0.2);
   const flowerMat = leafMaterial(island.wind, { amp: 0.05, key: 'flower24', tintMask: true });
-  const FH = { daisy: 0.2, butter: 0.15, blue: 0.17, pink: 0.14 }, FP = { daisy: 0.032, butter: 0.023, blue: 0.025, pink: 0.027 };
+  const FH = { daisy: 0.18, butter: 0.14, blue: 0.14, pink: 0.13 }, FP = { daisy: 0.03, butter: 0.022, blue: 0.019, pink: 0.024 };
   const flowers = names.map((n, ni) => inst(flowerCluster(n, { seed: 3 + ni * 5, h: FH[n], pr: FP[n], n: n === 'daisy' || n === 'butter' ? 3 : 4 }), flowerMat, beds[n], ([x, y, z], i, im) => {
     const k = 1.35 + rnd() * 0.6;
     place(x, y - 0.01, z, k);
