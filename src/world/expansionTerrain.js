@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { clamp, lerp, ss, noise2, fbm2, HILLTOP, MEADOW, GROTTO, CAVE, lagoonR, FALLS, DOCK, trailInfo, WORLD_BOUNDS, lakeD, LAKE } from './expansionLayout.js';
 import { shoreU, SHORE_GLSL } from './shore.js';
 import { paintU, PAINT_GLSL, PAINT_LIGHT, GOUACHE_GLSL, matte, matteShader } from './painterly.js';
-import { ROCK_GLSL, ROCK_BUMP, caveUniforms, LAKE_HAZE } from './natureKit.js';
+import { ROCK_GLSL, ROCK_BUMP, caveUniforms, LAKE_HAZE, lakeLight, LAKE_FILL } from './natureKit.js';
 
 // 缓缓飘过丘陵的云影
 export const CLOUD_GLSL = /* glsl */`
@@ -321,9 +321,9 @@ export function terrainMaterial() {
           float ll = length(lp);
           float lrr = length(vec2(lp.x / (${LAKE.ru.toFixed(2)} * lk), lp.y / (lrv * lk)));
           float ld = ll - ll / max(lrr, 1e-3);
-          float open = .5 + .32 * sin(la * 4. + .8) + .18 * sin(la * 9. + 2.1);
+          float open = clamp(.45 + .45 * sin(la * 3. + .8) + .25 * sin(la * 7. + 2.1) + .12 * sin(la * 13. + .3), 0., 1.);
           float en = sNoise(sp * 1.3) * .55 + sNoise(sp * 4.1 + 7.) * .3 + sNoise(sp * 11.) * .15;
-          float edge = .3 + open * 1.1 + (en - .5) * 1.3;
+          float edge = .15 + open * 1.4 + (en - .5) * 1.6;
           float flatK = 1. - smoothstep(uLagY + .5, uLagY + .9, vTW.y);
           float patchN = sNoise(sp * 2.6 + 11.) * .6 + sNoise(sp * 7. + 2.) * .4;
           float bank = (1. - smoothstep(edge - .1, edge + .15, ld)) * flatK;
@@ -337,7 +337,7 @@ export function terrainMaterial() {
           vec3 grav = mix(vec3(.42, .36, .28), vec3(.7, .6, .44), gc.z);
           vec3 bC = mix(soil, grav, gravel * (.3 + .4 * open));
           bC = mix(bC, mix(vec3(.46, .4, .32), vec3(.66, .57, .43), fract(gc2.z * 7.)), stone * .7);
-          bC = mix(bC, vec3(.24, .27, .1) * (.8 + .4 * en), (1. - smoothstep(.25, .55, open)) * .55);
+          bC = mix(bC, vec3(.24, .26, .1) * (.8 + .4 * en), (1. - smoothstep(.2, .55, open)) * .5);
           float wetB = 1. - smoothstep(uLagY + .0, uLagY + .18, vTW.y + (en - .5) * .12);
           bC *= mix(vec3(1.), vec3(.62, .56, .5), wetB);
           outC = mix(outC, bC, bank);
@@ -382,10 +382,10 @@ export function terrainMaterial() {
         }
         ${PAINT_LIGHT}
         ${GOUACHE_GLSL}
-        if (vT.w > .5) { ${LAKE_HAZE} }
+        if (vT.w > .5) { if (vT.x > .3) { ${LAKE_FILL} } ${lakeLight('vTW')} ${LAKE_HAZE} }
         #include <opaque_fragment>`);
     matteShader(sh);
   };
-  m.customProgramCacheKey = () => 'exp-terrain-v25';
+  m.customProgramCacheKey = () => 'exp-terrain-v26';
   return m;
 }

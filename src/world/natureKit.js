@@ -323,7 +323,8 @@ export function leafMaterial(wind, { amp = 0.06, key = 'leaf', height = 0, side 
         vec2 tdx = dFdx(vMapUv * vec2(2048., 512.)), tdy = dFdy(vMapUv * vec2(2048., 512.));
         float lod = max(0., .5 * log2(max(max(dot(tdx, tdx), dot(tdy, tdy)), 1e-6)));
         diffuseColor.rgb *= mix(vec3(1.), lc.rgb * 1.2, .7);
-        diffuseColor.a *= min(1., lc.a * (1. + lod * .22));`)
+        diffuseColor.a *= min(1., lc.a * (1. + lod * .22));
+        ${lake ? `if (vMapUv.x < .01) { vec2 cu = vec2(vLW.x + vLW.z * .7, vLW.y + vLW.z * .4) * 1.6; vec4 cc = texture2D(map, vec2(.02 + fract(cu.x) * .22, .01 + fract(cu.y) * .98)); diffuseColor.rgb *= .8 + .35 * cc.a; diffuseColor.a = mix(1., cc.a, .5); }` : ''}`)
       .replace('#include <opaque_fragment>', `
         {
           vec3 L = vec3(0., 1., 0.); vec3 LC = vec3(2.3);
@@ -345,11 +346,14 @@ export function leafMaterial(wind, { amp = 0.06, key = 'leaf', height = 0, side 
           cel *= mix(vec3(.88, 1.02, 1.1), vec3(1.12, 1.04, .82), smoothstep(.38, .62, hue));
           float rim = pow(1. - abs(dot(normal, geometryViewDir)), 2.);
           cel += diffuseColor.rgb * lcN * rim * .12 * li * hi;
-          outgoingLight = mix(outgoingLight, cel, .75);
+          outgoingLight = mix(outgoingLight, cel, ${lake ? '.65' : '.75'});
           ${glow ? 'float back = pow(max(dot(-geometryViewDir, L), 0.), 2.);\n          outgoingLight += diffuseColor.rgb * lcN * (' + glow.toFixed(2) + ' * (.6 + back)) * li;' : ''}
         }
         #include <opaque_fragment>`);
-    if (lake) { sh.uniforms.uCaveDusk = caveU.uCaveDusk; sh.fragmentShader = 'uniform float uCaveDusk;\n' + sh.fragmentShader.replace('#include <opaque_fragment>', LAKE_HAZE + '\n#include <opaque_fragment>'); }
+    if (lake) {
+      Object.assign(sh.uniforms, { uCaveDusk: caveU.uCaveDusk, uCaveC: caveU.uCaveC, uCaveR: caveU.uCaveR, uCaveF: caveU.uCaveF, uLakeAO: { value: lakeAOTex } });
+      sh.fragmentShader = 'uniform float uCaveDusk; uniform vec2 uCaveC, uCaveR, uCaveF; uniform sampler2D uLakeAO;\nvec2 caveL(vec3 P){ vec2 d = P.xz - uCaveC; return vec2(dot(d, uCaveR), dot(d, uCaveF)); }\nvec4 lakeAO(vec3 P){ vec2 L = caveL(P); vec2 uv = (L + 26.) / 52.; if (uv.x < 0. || uv.y < 0. || uv.x > 1. || uv.y > 1.) return vec4(0.); return texture2D(uLakeAO, uv); }\n' + sh.fragmentShader.replace('#include <opaque_fragment>', lakeLight('vLW', 0.6, 0.25) + LAKE_HAZE + '\n#include <opaque_fragment>');
+    }
   };
   m.customProgramCacheKey = () => 'leaf-v14-' + key + (cards ? '-c' : '') + (lake ? '-l' : '');
   return m;
@@ -390,9 +394,12 @@ export function dappleTexture() {
 export const caveU = {
   uCaveC: { value: new THREE.Vector2() }, uCaveR: { value: new THREE.Vector2(1, 0) }, uCaveF: { value: new THREE.Vector2(0, 1) },
   uCaveT: { value: 0 }, uCaveDusk: { value: 0 }, uCaveSun: { value: new THREE.Color(1, 0.9, 0.7) },
-  uRockTex: { value: null }, uRockBump: { value: null }, uDapple: { value: null }, uBark: { value: null }, uBrush: { value: null },
+  uLakeAO: { value: null }, uRockTex: { value: null }, uRockBump: { value: null }, uDapple: { value: null }, uBark: { value: null }, uBrush: { value: null },
 };
-export function caveUniforms() { const r = canyonTextures(); caveU.uRockTex.value = r.map; caveU.uRockBump.value = r.bump; caveU.uDapple.value = dappleTexture(); caveU.uBark.value = barkTexture(); caveU.uBrush.value = brushTexture(); return caveU; }
+export const LAKE_AO_N = 256;
+export const lakeAOData = new Uint8Array(LAKE_AO_N * LAKE_AO_N * 4);
+export const lakeAOTex = (() => { const t = new THREE.DataTexture(lakeAOData, LAKE_AO_N, LAKE_AO_N, THREE.RGBAFormat); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t; })();
+export function caveUniforms() { caveU.uLakeAO.value = lakeAOTex; const r = canyonTextures(); caveU.uRockTex.value = r.map; caveU.uRockBump.value = r.bump; caveU.uDapple.value = dappleTexture(); caveU.uBark.value = barkTexture(); caveU.uBrush.value = brushTexture(); return caveU; }
 
 // 层状手绘岩壁：笔触岩面、竖向岩缝与苔藓
 export const ROCK_GLSL = /* glsl */`
@@ -435,66 +442,104 @@ vec4 rockShade(vec3 P, vec3 N, vec3 base, float mossK){
   c = mix(c, vec3(.16, .27, .06) * (.75 + .5 * mn + (h - .5) * .4), m * .8);
   return vec4(c, h);
 }
-// 泻湖崖壁：打破重复的竖纹，叠加横向岩层、苔藓与近水湿痕
+// 泻湖的接触阴影与光影分组
+uniform sampler2D uLakeAO;
+vec4 lakeAO(vec3 P){ vec2 L = caveL(P); vec2 uv = (L + 26.) / 52.; if (uv.x < 0. || uv.y < 0. || uv.x > 1. || uv.y > 1.) return vec4(0.); return texture2D(uLakeAO, uv); }
+// 泻湖崖壁：三平面岩面贴图叠加多尺度的断裂岩面
+float rockF(vec3 P, vec3 w){
+  return rN(P.zy) * w.x + rN(P.xz + 17.) * w.y + rN(P.xy + 31.) * w.z;
+}
+// 断裂面：x 为到裂缝的距离，y 为岩面编号，zw 为岩面倾斜
+vec4 fracCell(vec2 p){
+  vec2 i = floor(p), f = fract(p); float d1 = 8., d2 = 8.; vec2 id = vec2(0.);
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 o = vec2(float(x), float(y)); vec2 h = vec2(rH(i + o), rH(i + o + 19.1));
+    vec2 r = o + .1 + h * .8 - f;
+    float d = dot(r, r);
+    if (d < d1) { d2 = d1; d1 = d; id = i + o; } else if (d < d2) d2 = d;
+  }
+  return vec4(sqrt(d2) - sqrt(d1), rH(id + 7.7), rH(id + 3.3) - .5, rH(id + 11.9) - .5);
+}
+vec4 triFrac(vec3 P, vec3 N, float s){
+  vec3 a = abs(N);
+  vec2 q = a.y > max(a.x, a.z) ? P.xz : (a.x > a.z ? P.zy : P.xy);
+  q = mat2(.94, .34, -.34, .94) * q;
+  return fracCell(q * vec2(.8, 1.15) * s);
+}
 vec4 lakeRock(vec3 P, vec3 N, vec3 base, float mossK){
   vec3 w = triW(N);
-  float warp = rN(P.xz * .18 + P.y * .12);
-  vec3 Q = P + vec3(warp * 1.7, warp * .6, -warp * 1.3);
+  float warp = rockF(P * .2, w);
+  vec3 Q = P + vec3(warp * 1.6, warp * .7, -warp * 1.2);
   vec3 t1 = triS(uRockTex, Q, w, .16);
   vec3 t2 = triS(uRockTex, vec3(Q.z, Q.x * .8 + Q.y * .6, Q.y) + 3.1, w, .11);
-  float blend = smoothstep(.35, .65, rN(vec2(P.x + P.z, P.y) * .35 + 2.));
+  float blend = smoothstep(.35, .65, rockF(P * .3 + 2., w));
   vec3 tex = mix(t1, t2, .25 + blend * .45);
   float h = triS(uRockBump, Q, w, .16).r;
+  // 裂缝只在部分岩面上出现
+  float ck = smoothstep(.5, .75, rockF(P * .45 + 13., w));
+  vec3 soft = triS(uRockTex, Q + 1.3, w, .09);
+  float tl0 = dot(tex, vec3(.333)), sl0 = dot(soft, vec3(.333));
+  float dark = clamp((sl0 - tl0) * 8., 0., 1.);
+  tex = mix(tex, max(tex, soft), dark * (1. - ck * .55));
+  h = mix(max(h, .5), h, ck);
   float l = dot(base, vec3(.299, .587, .114));
-  vec3 c = tex * (l / .27) * vec3(1.0, .97, .92);
+  vec3 c = tex * (l / .27) * vec3(1.1, 1.04, .94);
   c = mix(c, c * (base / max(l, .02)) * .9, .2);
-  vec2 q = vec2(P.x + P.z * .7, P.y);
-  // 起伏的横向岩层
-  float sy = P.y * .9 + (rN(P.xz * .25) - .5) * 3.2 + (rN(q * .9) - .5) * .7;
-  float band = floor(sy), fb = fract(sy);
-  float bid = rH(vec2(band, 4.2));
-  vec3 tint = mix(vec3(.86, .86, .95), vec3(1.12, 1.04, .9), bid);
-  c *= mix(vec3(1.), tint, .5);
-  float seam = (1. - smoothstep(0., .06, fb)) * smoothstep(.5, .75, rN(vec2(q.x * .8, band * 3.)));
-  c *= 1. - seam * .2;
-  c *= 1. + smoothstep(.8, .95, fb) * .08;
+  float f2 = rockF(Q * 1.3 + 3., w), f3 = rockF(Q * 4. + 7., w);
+  vec3 F = P + (f2 - .5) * .35;
+  vec4 cA = triFrac(F, N, .4);
+  vec4 cB = triFrac(F + 5.3, N, 1.7);
+  // 每块断裂面有自己的明暗与色调
+  float faceA = cA.y * .6 + (cA.z + cA.w) * .5;
+  c *= mix(vec3(.86, .84, .88), vec3(1.14, 1.08, .98), clamp(faceA, 0., 1.));
+  c *= .96 + .08 * cB.y;
+  float crackA = (1. - smoothstep(.0, .02, cA.x)) * smoothstep(.6, .78, f2) * ck;
+  float crackB = (1. - smoothstep(.0, .04, cB.x)) * smoothstep(.62, .8, f3);
+  float lipA = smoothstep(.03, .06, cA.x) * (1. - smoothstep(.06, .12, cA.x));
+  c = mix(c, c * vec3(.7, .66, .68), crackA * .35);
+  c *= 1. - crackB * .06;
+  c *= 1. + lipA * .08 * smoothstep(.3, .55, f2 + .1);
   float crev = 1. - smoothstep(.25, .5, h);
-  c = mix(c, c * vec3(.6, .58, .74), crev * .45);
-  c *= mix(.72, 1.05, smoothstep(-.6, .4, N.y));
-  float big = rN(vec2(P.x * .3 + P.z * .25, P.y * .4));
-  c *= .88 + .24 * big;
-  // 苔藓：岩台、崖脚与斑驳的垂挂
-  float mn = rN(q * .9 + 5.) * .6 + rN(q * 3.3 + P.z) * .4;
-  float ledgeM = smoothstep(.35, .75, N.y + (mn - .5) * .5);
-  float hang = smoothstep(.55, .75, rN(vec2(q.x * .7, q.y * .28) + 9.) * .7 + mn * .3);
-  float foot = 1. - smoothstep(1.3, 2.6, P.y + (mn - .5) * 1.2);
-  float m = clamp(ledgeM * smoothstep(.35, .55, mn) + hang * .55 + foot * smoothstep(.45, .65, mn) * .7, 0., 1.) * (.3 + mossK);
-  vec3 mossC = mix(vec3(.1, .2, .05), vec3(.24, .36, .08), smoothstep(.3, .8, rN(q * 6. + 1.)));
+  c = mix(c, c * vec3(.7, .64, .66), crev * .3);
+  c *= mix(.76, 1.1, smoothstep(-.6, .4, N.y));
+  c *= .9 + .22 * warp;
+  float mn = f2 * .6 + f3 * .4;
+  float ledgeM = smoothstep(.35, .7, N.y + (mn - .5) * .5);
+  float hang = smoothstep(.58, .72, rockF(P * vec3(.6, .3, .6) + 9., w) * .7 + mn * .3);
+  float foot = 1. - smoothstep(1.3, 2.8, P.y + (mn - .5) * 1.2);
+  float m = clamp(ledgeM * smoothstep(.3, .48, mn) + hang * .6 + foot * smoothstep(.4, .6, mn) * .8, 0., 1.) * (.35 + mossK);
+  vec3 mossC = mix(vec3(.1, .2, .05), vec3(.25, .37, .08), smoothstep(.3, .8, f3));
   c = mix(c, mossC * (.8 + .4 * h), clamp(m, 0., 1.) * .85);
-  // 近水湿痕
   float wet = 1. - smoothstep(1.0, 1.45, P.y + (mn - .5) * .25);
-  c *= mix(vec3(1.), vec3(.5, .52, .5), wet);
-  return vec4(c, h * .7);
+  c *= mix(vec3(1.), vec3(.52, .52, .5), wet);
+  return vec4(c, h * .7 + cA.y * .25 - crackA * .3);
 }
-// 湖岸石：以石色为主，苔藓只长在顶面，水线处湿暗
+// 湖岸石：断裂的石面，苔藓只在顶面
 vec4 shoreRockShade(vec3 P, vec3 N, vec3 base){
   vec3 w = triW(N);
   vec3 tex = mix(triS(uRockTex, P + 1.7, w, .3), triS(uRockTex, P.zyx + 4.1, w, .22), .5);
   float h = triS(uRockBump, P + 1.7, w, .3).r;
+  vec3 soft = triS(uRockTex, P + 3.3, w, .15);
+  tex = mix(tex, max(tex, soft * .95), clamp((dot(soft, vec3(.333)) - dot(tex, vec3(.333))) * 8., 0., 1.) * .6);
   float l = dot(base, vec3(.299, .587, .114));
-  vec3 c = tex * (l / .27) * vec3(1.04, .98, .9);
-  c = mix(c, c * (base / max(l, .02)) * .9, .25);
-  vec2 q = vec2(P.x + P.z * .7, P.y);
-  float speck = rN(q * 14. + P.z * 3.);
-  c *= .9 + .2 * speck;
-  c = mix(c, c * vec3(.7, .68, .76), (1. - smoothstep(.25, .5, h)) * .15);
+  vec3 c = tex * (l / .27) * vec3(1.08, 1.02, .92);
+  c = mix(c, c * (base / max(l, .02)) * .9, .35);
+  float speck = rockF(P * 12., w);
+  float n2 = rockF(P * 3. + 2., w);
+  vec4 fc = triFrac(P + (n2 - .5) * .12, N, 2.6);
+  c *= .9 + .2 * fc.y;
+  float cr = (1. - smoothstep(.0, .03, fc.x)) * smoothstep(.55, .7, n2);
+  c = mix(c, c * vec3(.68, .64, .64), cr * .25);
+  c *= .92 + .16 * speck;
+  c = mix(c, c * vec3(.72, .68, .7), (1. - smoothstep(.25, .5, h)) * .2);
+  c *= mix(.85, 1.1, smoothstep(-.3, .6, N.y));
   float mn = rN(P.xz * 2.2 + 3.) * .65 + rN(P.xz * 8.) * .35;
-  float m = smoothstep(.62, .78, N.y + (mn - .5) * .35) * smoothstep(.42, .55, mn);
+  float m = smoothstep(.62, .78, N.y + (mn - .5) * .35) * smoothstep(.45, .58, mn);
   vec3 mossC = mix(vec3(.13, .24, .06), vec3(.27, .38, .1), smoothstep(.3, .8, speck));
   c = mix(c, mossC, m * .85);
-  float wet = 1. - smoothstep(1.0, 1.22, P.y + (mn - .5) * .12);
-  c *= mix(vec3(1.), vec3(.55, .55, .53), wet);
-  return vec4(c, h * .3);
+  float wet = 1. - smoothstep(1.0, 1.2, P.y + (mn - .5) * .12);
+  c *= mix(vec3(1.), vec3(.58, .57, .54), wet);
+  return vec4(c, h * .35 + fc.y * .2);
 }
 // 洞壁上水面反射来的焦散光
 float caveCaustic(vec3 P){
@@ -539,6 +584,24 @@ export const ROCK_BUMP = `
   if (dot(bn, bn) > 0.) normal = normalize(bn);
 }`;
 
+// 泻湖统一的光影：接触阴影、树冠投影与冷暖分组
+export const lakeLight = (P, k = 1, s = 1) => `
+{
+  vec4 ao = lakeAO(${P});
+  float gy = ao.g * 20. - 1.;
+  float nearG = 1. - smoothstep(0., 1.2, ${P}.y - gy);
+  float occ = ao.r * nearG * ${k.toFixed(2)};
+  float shade = ao.b * (1. - smoothstep(gy + 2., gy + 5., ${P}.y));
+  outgoingLight *= mix(vec3(1.), vec3(.68, .65, .66), clamp(occ, 0., 1.));
+  outgoingLight *= mix(vec3(1.), mix(vec3(1.08, 1.03, .94), vec3(.84, .85, .88), shade), ${s.toFixed(2)});
+}`;
+// 泻湖岩石暗部的暖色补光
+export const LAKE_FILL = `
+{
+  float fl = dot(outgoingLight, vec3(.299, .587, .114)) / max(dot(diffuseColor.rgb, vec3(.299, .587, .114)), .02);
+  float fk = 1. - smoothstep(.3, .9, fl);
+  outgoingLight += diffuseColor.rgb * vec3(.2, .17, .13) * fk * (1. - uCaveDusk * .6);
+}`;
 // 泻湖里随距离加深的淡蓝雾气
 export const LAKE_HAZE = `
 {
@@ -604,7 +667,7 @@ export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, ba
       .replace('#include <opaque_fragment>', PAINT_LIGHT + GOUACHE_GLSL
         + (cave ? '\noutgoingLight += (diffuseColor.rgb * .8 + .1) * mix(uCaveSun, vec3(.7, 1., .9), .35) * caveCaustic(vSW) * .45 * (1. - uCaveDusk * .6);' : '')
         + (dapple ? '\noutgoingLight = caveFloorLight(vSW, diffuseColor.rgb, outgoingLight);' : '')
-        + (lake ? LAKE_HAZE : '')
+        + (lake === 1 || lake === 2 ? LAKE_FILL : '') + (lake ? lakeLight('vSW', lake === 2 ? 0.5 : 0.55, 0.6) + LAKE_HAZE : '')
         + '\n#include <opaque_fragment>');
     matteShader(sh);
   };

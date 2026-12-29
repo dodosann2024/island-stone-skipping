@@ -53,6 +53,7 @@ export function shoreRockGeo(seed = 1, detail = 2) {
   const p = g.attributes.position, v = V();
   for (let i = 0; i < p.count; i++) {
     v.fromBufferAttribute(p, i);
+    v.set(Math.sign(v.x) * Math.pow(Math.abs(v.x), 0.8), Math.sign(v.y) * Math.pow(Math.abs(v.y), 0.85), Math.sign(v.z) * Math.pow(Math.abs(v.z), 0.8));
     v.multiplyScalar(1.08 + n3(v.x, v.y, v.z, seed) * 0.25);
     for (const [n, d] of cuts) { const e = v.dot(n) - d; if (e > 0) v.addScaledVector(n, -e * 0.95); }
     if (v.y < -0.4) v.y = -0.4 + (v.y + 0.4) * 0.6;
@@ -66,7 +67,7 @@ export function shoreRockGeo(seed = 1, detail = 2) {
   for (let i = 0; i < P.count; i += 3) {
     a.fromBufferAttribute(P, i); b.fromBufferAttribute(P, i + 1); c.fromBufferAttribute(P, i + 2);
     fn.subVectors(b, a).cross(c.sub(a)).normalize();
-    for (let k = 0; k < 3; k++) { sn.fromBufferAttribute(N, i + k).lerp(fn, 0.55).normalize(); N.setXYZ(i + k, sn.x, sn.y, sn.z); }
+    for (let k = 0; k < 3; k++) { sn.fromBufferAttribute(N, i + k).lerp(fn, 0.85).normalize(); N.setXYZ(i + k, sn.x, sn.y, sn.z); }
   }
   return f;
 }
@@ -212,16 +213,20 @@ export function reedClumpGeo(seed = 3) {
 export function cattailGeo(seed = 5) {
   const R = rng(seed), G = new Geo(), o = V();
   const c0 = C(0x3a6a2c), c1 = C(0x8cb04a);
-  for (let i = 0; i < 16; i++) {
-    const a = R() * 6.28, r = R() * 0.15;
+  const dry = C(0xb4a85c);
+  for (let i = 0; i < 14; i++) {
+    const a = R() * 6.28, r = R() * 0.2;
     o.set(Math.cos(a) * r, -0.2, Math.sin(a) * r);
-    blade(G, o, a, 0.8 + R() * 0.5, 0.018, 0.1 + R() * 0.25, R() * 0.3, c0, c1);
+    blade(G, o, a + (R() - 0.5) * 0.8, 0.55 + R() * 0.7, 0.014 + R() * 0.01, 0.15 + R() * 0.4, R() * 0.4, c0, R() < 0.15 ? dry : c1);
   }
-  for (let i = 0; i < 5; i++) {
-    const a = R() * 6.28, r = R() * 0.14, h = 0.95 + R() * 0.4;
-    const b = V(Math.cos(a) * r, -0.2, Math.sin(a) * r), t = V(b.x + Math.cos(a) * 0.08, h, b.z + Math.sin(a) * 0.08);
+  const ns = 2 + (seed % 3);
+  for (let i = 0; i < ns; i++) {
+    const a = R() * 6.28, r = 0.05 + R() * 0.18, h = 0.75 + R() * 0.6, lean = 0.08 + R() * 0.22;
+    const b = V(Math.cos(a) * r, -0.2, Math.sin(a) * r), t = V(b.x + Math.cos(a) * lean, h, b.z + Math.sin(a) * lean);
     stalk(G, b, t, 0.007, C(0x5a7a34));
-    tube(G, V(t.x, h - 0.24, t.z), V(t.x, h - 0.08, t.z), 0.022, C(0x6a4630));
+    const len = 0.1 + R() * 0.1;
+    const p0 = b.clone().lerp(t, 1 - (len + 0.07) / (h + 0.2)), p1 = b.clone().lerp(t, 1 - 0.07 / (h + 0.2));
+    tube(G, p0, p1, 0.016 + R() * 0.008, C(R() < 0.5 ? 0x6a4630 : 0x7a5438));
   }
   return G.build();
 }
@@ -272,24 +277,25 @@ export function sedgeGeo(seed = 11) {
   return G.build();
 }
 
-// 睡莲叶：起伏的叶面、柔和的叶脉与微卷的叶缘
+// 睡莲叶：轮廓、缺口、卷边各不相同
 export function lilyPadGeo(seed = 1) {
-  const G = new Geo(), n = 40, c = new THREE.Color();
-  const mid = C(0x6aa844), edge = C(0x3a7a32), vein = C(0x9cc45c), rim = C(0x8a7c40), deep = C(0x2e6a30);
-  const rings = [0, 0.25, 0.5, 0.75, 0.92, 1];
-  const gap = 0.14 + (seed % 3) * 0.06;
+  const R = rng(seed * 31), G = new Geo(), n = 32, c = new THREE.Color();
+  const mid = C(0x5e9a3e), edge = C(0x356e30), vein = C(0x92bc58), rim = C(0x8a7a40), deep = C(0x2a5e2c);
+  const rings = [0, 0.35, 0.7, 0.9, 1];
+  const gap = [0.04, 0.12, 0.22, 0.08, 0.3][seed % 5];
+  const ecc = 0.85 + R() * 0.15, curl = 0.005 + R() * 0.03, ph = R() * 6.28, lobes = 2 + Math.floor(R() * 3);
   for (let i = 0; i <= n; i++) {
     const a = gap + i / n * (Math.PI * 2 - gap * 2);
-    const rr = 0.3 * (1 + 0.04 * Math.sin(a * 3 + seed) + 0.02 * Math.sin(a * 9 + seed * 2));
+    const rr = 0.3 * (1 + 0.07 * Math.sin(a * lobes + ph) + 0.025 * Math.sin(a * 11 + seed));
     rings.forEach((t, j) => {
-      const wv = Math.sin(a * 5 + seed);
-      const wave = wv * 0.008 * t + (t > 0.9 ? 0.014 : 0);
-      const vn = Math.pow(Math.abs(Math.sin(a * 6)), 8) * (1 - t * 0.7);
+      const wv = Math.sin(a * 4 + ph);
+      const wave = wv * 0.01 * t + curl * Math.pow(t, 3) * (0.6 + 0.4 * Math.sin(a * 2 + ph));
+      const vn = Math.pow(Math.abs(Math.sin(a * 6 + ph)), 8) * (1 - t * 0.7);
       const mott = noise2(Math.cos(a) * t * 2.5 + seed * 3, Math.sin(a) * t * 2.5);
-      c.copy(mid).lerp(edge, t * 0.9).lerp(deep, (1 - mott) * 0.4).lerp(vein, vn * 0.35 + (1 - t) * 0.2);
-      if (j === rings.length - 1) c.lerp(rim, 0.4);
-      const nx = Math.cos(a) * (0.1 + t * 0.25) - Math.sin(a) * wv * 0.15, nz = Math.sin(a) * (0.1 + t * 0.25) + Math.cos(a) * wv * 0.15;
-      G.v(Math.cos(a) * rr * t, 0.004 + wave, Math.sin(a) * rr * t, nx, 1, nz, c);
+      c.copy(mid).lerp(edge, t * 0.9).lerp(deep, (1 - mott) * 0.45).lerp(vein, vn * 0.3 + (1 - t) * 0.2);
+      if (j === rings.length - 1) c.lerp(rim, 0.35);
+      const nx = Math.cos(a) * (0.1 + t * 0.3) - Math.sin(a) * wv * 0.2, nz = Math.sin(a) * (0.1 + t * 0.3) + Math.cos(a) * wv * 0.2;
+      G.v(Math.cos(a) * rr * t, 0.004 + wave, Math.sin(a) * rr * t * ecc, nx, 1, nz, c);
       if (i < n && j < rings.length - 1) { const q = i * rings.length + j, q2 = q + rings.length; G.i.push(q, q2, q + 1, q + 1, q2, q2 + 1); }
     });
   }
