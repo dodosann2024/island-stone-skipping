@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp, lerp, ss, noise2, fbm2, HILLTOP, MEADOW, GROTTO, CAVE, lagoonR, FALLS, DOCK, trailInfo, WORLD_BOUNDS, lakeD, LAKE, lakeA } from './expansionLayout.js';
+import { clamp, lerp, ss, noise2, fbm2, HILLTOP, MEADOW, GROTTO, CAVE, lagoonR, FALLS, DOCK, trailInfo, WORLD_BOUNDS, lakeD, LAKE, lakeA, ISLET, isletD, promD } from './expansionLayout.js';
 import { shoreU, SHORE_GLSL } from './shore.js';
 import { paintU, PAINT_GLSL, PAINT_LIGHT, GOUACHE_GLSL, matte, matteShader } from './painterly.js';
 import { ROCK_GLSL, ROCK_BUMP, caveUniforms, LAKE_HAZE, lakeLight, LAKE_FILL, lakeRockPaint } from './natureKit.js';
@@ -37,7 +37,7 @@ export function landMask(x, z) {
   const sm = (p, q, k) => { const h = clamp(0.5 + 0.5 * (q - p) / k, 0, 1); return lerp(q, p, h) - k * h * (1 - h); };
   // 环绕大湖的山体
   const la = lakeA(u, v), ld = lakeD(u, v);
-  const rim = 26 + 6 * Math.sin(la * 3 + 0.4) + 3 * Math.sin(la * 7 + 1.3) - 8 * Math.exp(-(((la + 0.6) / 0.5) ** 2)) + 10 * Math.exp(-(((la - FALLS.a) / 0.25) ** 2));
+  const rim = 26 + 6 * Math.sin(la * 3 + 0.4) + 3 * Math.sin(la * 7 + 1.3) - 8 * Math.exp(-(((la + 0.6) / 0.5) ** 2)) + 14 * Math.exp(-(((la - FALLS.a) / 0.35) ** 2));
   const f = 1 + (ld - rim) / 40;
   const m = sm(sm(sm(sm(sm(a, b, 0.25), c, 0.25), d, 0.25), e, 0.25), f, 0.2);
   return m + n;
@@ -60,18 +60,38 @@ function meadowH(x, z) {
 export const FALL_TIERS = [[0.0, 12.5]];
 // 崖壁规模：洞口附近保持原有尺度，远处随大湖抬升
 export const cliffScale = (u, v) => 1 + 1.6 * ss(Math.hypot(u + 2, v + 14), 14, 70) * lerp(0.55, 1, ss(v, -20, 20));
+const angD = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+const sector = (a, c, w, e = 0.18) => 1 - ss(Math.abs(angD(a, c)), w, w + e);
+// 岸段类型：1 为高崖，0 为低缓的林坡与沙滩
+export function rimCliff(a) {
+  let k = 0.15;
+  k = Math.max(k, sector(a, -1.33, 0.32, 0.2));
+  k = Math.max(k, sector(a, FALLS.a + 0.05, 0.38, 0.22));
+  k = Math.max(k, sector(a, 1.75, 0.34, 0.28));
+  k = Math.max(k, sector(a, 2.95, 0.26, 0.28) * 0.9);
+  return k;
+}
+// 沙滩岸段
+export function rimBeach(a) {
+  return Math.max(sector(a, -0.75, 0.12, 0.15), sector(a, 1.05, 0.14, 0.15), sector(a, -2.55, 0.14, 0.15));
+}
 export function cliffTopAt(u, v, x, z) {
   const a = lakeA(u, v);
   const wob = (fbm2(x * 0.22, z * 0.22, 3) - 0.5);
   const big = (fbm2(x * 0.025 + 4, z * 0.025 - 3, 3) - 0.5);
   const far = ss(v, -10, 40);
   const S = cliffScale(u, v);
-  // 远处左侧留出一道较低的豁口，露出天空
-  const gap = Math.exp(-(((a - 2.3) / 0.16) ** 2));
-  const nearF = Math.exp(-(((a - FALLS.a) / 0.22) ** 2));
+  const home = 1 - ss(Math.hypot(u + 2, v + 14), 18, 40);
+  const nearF = 1 - ss(promD(u, v), 0, 30);
   let top = (6.0 + 8.0 * far + 2.0 * Math.sin(a * 2.3 + 0.7) + 1.0 * Math.sin(a * 5.1)) * S + wob * 3.0 * S + big * 14 * (S - 1);
-  top -= gap * 12;
-  top = lerp(top, Math.max(top, FALLS.y(FALL_TIERS[0][1]) + 3), nearF);
+  // 远处的崖壁高低起伏
+  const ca = Math.cos(a), sa = Math.sin(a);
+  const roll = fbm2(ca * 2.2 + 7.3, sa * 2.2 - 1.9, 2);
+  const roll2 = noise2(ca * 5.5 + 3.1, sa * 5.5 + 8.4);
+  const peak = 0.62 + 0.55 * ss(roll, 0.3, 0.7) + 0.12 * (roll2 - 0.5);
+  const farTop = (6.0 + 8.0 * far) * S * peak + big * 8 * (S - 1) + wob * 1.2 * S;
+  top = lerp(farTop, top, home);
+  top = lerp(top, FALLS.y(FALL_TIERS[0][1]) + 1.5 + wob * 3, nearF);
   return top;
 }
 export function grottoH(u, v, x, z) {
@@ -80,8 +100,15 @@ export function grottoH(u, v, x, z) {
   const d = lakeD(u, v);
   const a = lakeA(u, v);
   const S = cliffScale(u, v);
-  const shelf = 5.5 + 2.5 * (S - 1);
+  const home = 1 - ss(Math.hypot(u + 2, v + 14), 18, 40);
+  const nearF = 1 - ss(promD(u, v), 4, 24);
+  const cliffK = Math.max(rimCliff(a), home, nearF);
+  const beachK = rimBeach(a) * (1 - home) * (1 - nearF);
+  const shelf = 5.5 + 2.5 * (S - 1) + 6 * beachK;
   let bed = lerp(0.12, G.water - 0.02, ss(d, -shelf, 0));
+  // 栈道两侧清浅的沙底
+  const dockSh = 1 - ss(Math.hypot((u + 5) / 1.4, v + 8), 2, 8.5);
+  if (dockSh > 0) bed = lerp(bed, Math.max(bed, G.water - 0.36 - 0.1 * noise2(u * 0.4, v * 0.4)), dockSh * 0.8);
   const [fu, fv] = FALLS.q(u, v);
   // 瀑布脚下的深潭
   const pool = 1 - ss(Math.hypot(fu * 0.8, (fv + 1.6) * 0.9), 1.5, 5.5);
@@ -101,19 +128,34 @@ export function grottoH(u, v, x, z) {
   const rise1 = ss(cd, ledge, ledge + 0.8 * K), rise2 = ss(cd, ledge + 1.8 * K, ledge + 2.6 * K), rise3 = ss(cd, ledge + 3.6 * K, ledge + 4.6 * K);
   const rise = rise1 * 0.45 + rise2 * 0.35 + rise3 * 0.2;
   let cliff = lerp(shoreH, cliffTop, rise);
-  const fallM = (1 - ss(Math.abs(fu), 2.6, 5.0)) * ss(fv, -4, -1.7) * (1 - ss(fv, 9, 12));
+  // 低缓林坡
+  if (cliffK < 1) {
+    const hill = 6 + 7 * fbm2(x * 0.03 + 2, z * 0.03 - 5, 3) + 2 * Math.sin(a * 9);
+    const start = 1.5 + 5 * beachK;
+    const slopeH = lerp(G.water + 0.02, hill, ss(d + wob * 4, start, start + 18)) + 0.25 * ss(d, 0, 1.5);
+    cliff = lerp(slopeH, cliff, cliffK);
+  }
+  const fallM = (1 - ss(Math.abs(fu), 3.0, 5.4)) * ss(fv, -4, -1.7) * (1 - ss(fv, 9, 12));
   if (fallM > 0) {
     let s = 0.08;
     for (const [tv, ty] of FALL_TIERS) s = lerp(s, FALLS.y(ty), ss(fv, tv, tv + 0.4));
-    s = lerp(s, FALLS.y(14.5), ss(fv, 3.0, 4.5));
+    s = lerp(s, FALLS.y(13.2), ss(fv, 3.0, 4.5));
     cliff = lerp(cliff, s, fallM);
   }
   let h = d < 0 ? bed : cliff;
   if (fallM > 0 && d < 0) h = lerp(h, Math.max(h, cliff), fallM * ss(fv, -0.2, 0.2));
+  // 湖心小岛
+  const iu = u - ISLET.u, iv = v - ISLET.v;
+  if (iu * iu + iv * iv < 1600) {
+    const id = isletD(u, v);
+    const mound = G.water + 0.02 + 0.4 * ss(-id, 0, 1.5) + 2.6 * ss(-id, 1.0, 7) + wob * 0.8 * ss(-id, 1, 4);
+    const ib = lerp(0.12, G.water - 0.02, ss(-id, -7, 0));
+    h = id < 0 ? mound : Math.max(h, ib);
+  }
   const cut = inCave * (1 - ss(v, CAVE.v1 + 1.0, CAVE.v1 + 2.0));
   h = lerp(h, d < 0 ? h : CAVE.floor, cut);
   const outer = ss(d, ledge + 5.5 * K + (S - 1) * 3, ledge + 11 * K + (S - 1) * 6);
-  return { h, r, d, outer, ledge, rise };
+  return { h, r, d, outer: lerp(ss(d, 16, 28), outer, cliffK), ledge, rise };
 }
 
 export function createExpansionTerrain(orig) {
@@ -284,11 +326,17 @@ function terrainMesh(F, E, orig, colorAt, mat, hole) {
     const ld = lakeD(u, v);
     lds[k] = clamp(ld, -20, 40);
     const S = cliffScale(u, v);
-    const inG = 1 - ss(ld, 6 * S + 4 * (S - 1), 10 * S + 6 * (S - 1));
-    const inner = 1 - ss(ld, 5.5 * S, 8 * S);
+    const la = lakeA(u, v), home = 1 - ss(Math.hypot(u + 2, v + 14), 18, 40), nearF = 1 - ss(promD(u, v), 4, 24);
+    const ck = Math.max(rimCliff(la), home, nearF);
+    const isl = 1 - ss(isletD(u, v), 0, 3);
+    const inG = Math.max(1 - ss(ld, 6 * S + 4 * (S - 1), 10 * S + 6 * (S - 1)), (1 - ck) * (1 - ss(ld, 22, 30)));
+    const inner = (1 - ss(ld, 5.5 * S, 8 * S)) * ck * (1 - isl);
     let rockK = ss(slope + (n - 0.5) * 0.3, lerp(0.85, 0.5, inner), lerp(1.4, 0.9, inner));
     rockK = Math.max(rockK, inner * ss(ld, 1.2, 3.0) * (0.3 + 0.4 * ss(noise2(x * 0.8, z * 0.8), 0.4, 0.7)) * lerp(0.15, 1, ss(y, GROTTO.shore + 0.05, GROTTO.shore + 0.6)));
-    const sandK = (1 - ss(y, 0.35, 0.9)) * (1 - inG);
+    const beachK = Math.max(rimBeach(la) * (1 - home) * (1 - nearF), isl * 0.6);
+    const lakeSand = beachK * (1 - ss(ld + (n - 0.5) * 3, 2.5, 6)) * (1 - ss(y, GROTTO.water + 0.5, GROTTO.water + 1.1)) * ss(ld, -0.5, 0.2);
+    rockK *= 1 - lakeSand;
+    const sandK = Math.max((1 - ss(y, 0.35, 0.9)) * (1 - inG), lakeSand);
     trailInfo(x, z, ti);
     const wobble = (fbm2(x * 0.9, z * 0.9, 2) - 0.5) * 1.1;
     const dirtK = (1 - ss(ti.d + wobble, ti.w * 0.05, ti.w * 0.95)) * 0.5;
@@ -376,7 +424,7 @@ export function terrainMaterial() {
         gC *= 1. + (blades - .5) * .14 * sNear;
         gC = mix(gC, gC * vec3(1.08, 1.05, .85), smoothstep(.55, .8, dapple) * .4);
         gC = mix(gC, gC * vec3(.9, .98, .92), smoothstep(.45, .2, dapple) * .4);
-        float outerG = smoothstep(1.12, 1.2, lr);
+        float outerG = smoothstep(18., 28., vLD);
         vec3 rBase = paintGrade(c, vec3(.55, .48, .4), .3, .05, .9);
         vec3 rC = rBase;
         float rockH = 0.;
@@ -399,7 +447,7 @@ export function terrainMaterial() {
         outC = mix(outC, sC, vT.y);
         outC = mix(outC, rC, vT.x * (1. - vT.y));
         // 湖岸：不规则的卵石滩、湿泥与苔草
-        if (vT.w > .5 && lr < 1.5) {
+        if (vT.w > .5 && vLD < 20.) {
           vec2 lq = lp - vec2(${LAKE.cu.toFixed(2)}, ${LAKE.cv.toFixed(2)});
           float la = atan(lq.y, lq.x);
           float ld = vLD;

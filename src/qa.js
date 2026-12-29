@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { idlePose } from './character/gait.js';
 import { GROTTO as G, CAVE, FALLS, DOCK, lakePt, lakeD } from './world/expansionLayout.js';
+import { chargeTime } from './gameplay/stoneSkipping.js';
 
 // 验收钩子：全部走与真实游玩相同的姿态与锚点函数
 export function installQA(game) {
@@ -8,7 +9,7 @@ export function installQA(game) {
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
   function clear(space = 'island') {
-    skip.cancel(); skip.fx.clear(); skip.setSpecial(null);
+    skip.cancel(); skip.fx.clear(); skip.setSpecial(null); game.onDockCam = false; game.camTween = null;
     game.prints.clear(); game.dust.clear(); boy.speed = 0; boy.gaitAmt = 0; boy.jog = 0; boy.resetGait();
     furniture.reset();
     orbit.fixed = null;
@@ -55,7 +56,7 @@ export function installQA(game) {
     const z = island.pierRect.z1 - back;
     boy.place(0, island.getTerrainHeight(0, z), z, 0);
     skip.begin();
-    skip.powerSet = power; skip.t = power * 1.4;
+    skip.t = chargeTime(power);
     game.step(0);
     skip.showArc(false);
     hud.setCharge(null);
@@ -421,7 +422,7 @@ export function installQA(game) {
       clear();
       boy.place(-6.5, island.getTerrainHeight(-6.5, 9.6), 9.6, 0);
       const was = skip.forced; skip.forced = true; skip.begin(); skip.forced = was;
-      skip.powerSet = 0.85; skip.t = 0.85 * 1.4; game.step(0);
+      skip.t = chargeTime(0.85); game.step(0);
       skip.release();
       while (skip.state === 'throw') game.step(1 / 120);
       while (skip.t < 0.1) game.step(1 / 120);
@@ -564,8 +565,7 @@ export function installQA(game) {
       const z = island.pierRect.z1 - 0.6;
       boy.place(0, island.getTerrainHeight(0, z), z, 0);
       skip.begin();
-      skip.powerSet = 0.8;
-      for (let i = 0; i < 60; i++) game.step(1 / 60);
+      while (skip.power < 0.8) game.step(1 / 60);
       cam(V(-2.3, boy.position.y + 1.45, z - 1.6), V(0.1, 0.55, z + 2.6));
       game.step(0);
       game.render();

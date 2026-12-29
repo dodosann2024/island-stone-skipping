@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { rng, fbm2, noise2, ss, clamp, lerp, GROTTO as G, CAVE, FALLS, DOCK, lakePt, LAKE, lakeA } from './expansionLayout.js';
-import { cliffScale } from './expansionTerrain.js';
+import { rng, fbm2, noise2, ss, clamp, lerp, GROTTO as G, CAVE, FALLS, DOCK, lakePt, LAKE, lakeA, promD } from './expansionLayout.js';
+import { cliffScale, rimCliff } from './expansionTerrain.js';
 
 // 崖壁的岩柱与倾斜岩层：几何与着色共用同一套划分
 export const COLW = 2.6;
@@ -74,7 +74,10 @@ export function cliffWall(rocks, hAt, cliffFoot, ledges) {
       const du = Math.max(r.u0 - fu, 0, fu - r.u1), dv = Math.max(r.v0 - fv, 0, fv - r.v1);
       dockK = Math.max(dockK, 1 - ss(Math.hypot(du, dv), 0.6, 2.0));
     }
-    const mask = 1 - Math.max(caveK, fallK, dockK);
+    const home = 1 - ss(Math.hypot(fu + 2, fv + 14), 18, 40);
+    const rimK = ss(Math.max(rimCliff(a), home), 0.55, 0.9);
+    const promK = 1 - ss(promD(fu, fv), 2, 12);
+    const mask = (1 - Math.max(caveK, fallK, dockK, promK)) * rimK;
     const top = ts[i], d0 = c.d0, dt = Math.max(dts[i], d0 + 2);
     const y0 = G.shore - 0.35;
     const prof = [];

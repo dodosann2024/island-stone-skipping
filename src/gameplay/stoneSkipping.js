@@ -4,7 +4,7 @@ import { glowTexture } from '../world/island.js';
 import { THROW_TIMELINE, sampleThrowClip, applyThrowRightHand, stoneGripTransform, STONE_THICKNESS } from '../character/throwPose.js';
 import { createPebble } from './pebble.js';
 import { WaterFX } from './waterFX.js';
-import { GROTTO, CAVE, lakeD, onDock, lagoonWaterY, LAKE } from '../world/expansionLayout.js';
+import { GROTTO, CAVE, lakeD, onDock, lagoonWaterY, LAKE, LANE } from '../world/expansionLayout.js';
 
 const G = 9.8;
 
@@ -22,8 +22,17 @@ export function launchParams(power, angle) {
 export const SWEET = [0.85, 1.0];
 export const ANGLE_SWEET = [0.25, 0.45];
 export const inSweet = (power, angle = 0.35) => power >= SWEET[0] && angle >= ANGLE_SWEET[0] && angle <= ANGLE_SWEET[1];
-export const DEFAULT_ANGLE = 0.35;
-export const DEFAULT_POWER = 0.9;
+export const DEFAULT_ANGLE = 0.5;
+// 按住蓄力：比原来更慢，高力度段再放缓，便于把握
+export const CHARGE_TIME = 2.6;
+export function chargeAt(t) {
+  const c = (t / CHARGE_TIME) % 2, x = c < 1 ? c : 2 - c;
+  return x < 0.6 ? x * 1.15 : 0.69 + (x - 0.6) / 0.4 * 0.31;
+}
+export function chargeTime(p) {
+  const x = p < 0.69 ? p / 1.15 : 0.6 + (p - 0.69) / 0.31 * 0.4;
+  return x * CHARGE_TIME;
+}
 
 // 首段“反向抛物线”：出手即向下，随后逐渐放平，贴上水面。全程不高于出手点。
 function concave(h, dist, bend) {
@@ -167,7 +176,6 @@ export class StoneSkipping {
     this.state = 'idle';
     this.power = 0;
     this.angle = DEFAULT_ANGLE;
-    this.powerSet = DEFAULT_POWER;
     this.aimYaw = 0;
     this.best = Number(localStorage.getItem('island.best') || 0);
     this.bestDist = Number(localStorage.getItem('island.bestDist') || 0);
@@ -243,11 +251,18 @@ export class StoneSkipping {
       for (let d = s0; d < s0 + 220; d += d < s0 + 8 ? 0.5 : 3) { if (!this.lakeWater(x + dx * d, z + dz * d)) break; run = d - s0; }
       if (run < 6) continue;
       // 偏向湖心，保证开阔的投掷通道
-      const [cx, cz] = GROTTO.w(LAKE.cu, LAKE.cv);
+      const [cx, cz] = dock ? GROTTO.w(LANE.u0 + LANE.du * 100, LANE.v0 + LANE.dv * 100) : GROTTO.w(LAKE.cu, LAKE.cv);
       const cl = Math.hypot(cx - x, cz - z) || 1;
       const toward = ((cx - x) * dx + (cz - z) * dz) / cl;
-      const sc = run - s0 * 2 + toward * 25;
+      const sc = Math.min(run, 190) - s0 * 2 + toward * (dock ? 80 : 25);
       if (sc > score) { score = sc; best = new THREE.Vector3(dx, 0, dz); }
+    }
+    if (dock && best) {
+      const [lx, lz] = GROTTO.w(LANE.u0 + LANE.du * 100, LANE.v0 + LANE.dv * 100);
+      const l = Math.hypot(lx - x, lz - z), dx = (lx - x) / l, dz = (lz - z) / l;
+      let ok = true;
+      for (let d = 6; d < 170; d += 3) if (!this.lakeWater(x + dx * d, z + dz * d)) { ok = false; break; }
+      if (ok) best = new THREE.Vector3(dx, 0, dz);
     }
     this._ld = best;
     return best && best.clone();
@@ -288,7 +303,7 @@ export class StoneSkipping {
     this.releaseFromT = 0;
     this.releaseFromFingers = null;
     this.lastFingers = null;
-    this.power = this.powerSet;
+    this.power = 0;
     this.boy.yaw = this.baseYaw;
     this.boy.speed = 0;
     this.boy.override = (pose, dt) => this.poseFor(pose, dt);
@@ -380,6 +395,7 @@ export class StoneSkipping {
     const hand = this.boy.rig.bones.HandR;
     if (this.stone.parent !== hand) { this.stone.rotation.order = 'XYZ'; hand.add(this.stone); }
     this.stone.scale.set(1, STONE_THICKNESS, 1);
+    if (!this.special) this.stone.material.emissive.set(0x000000);
     const grip = stoneGripTransform();
     if (grip) {
       this.stone.position.copy(grip.position);
@@ -437,9 +453,8 @@ export class StoneSkipping {
   }
 
   setTune(power, angle) {
-    if (power != null) this.powerSet = THREE.MathUtils.clamp(power, 0.1, 1);
     if (angle != null) this.angle = THREE.MathUtils.clamp(angle, 0, 1);
-    if (this.state === 'charge' && power != null) this.power = this.powerSet;
+    if (power != null && this.state === 'charge') { this.t = chargeTime(THREE.MathUtils.clamp(power, 0, 1)); this.power = chargeAt(this.t); }
   }
 
   release() {
@@ -491,15 +506,17 @@ export class StoneSkipping {
     this.hud.setSkips(0);
     this.buoyHit = false;
     this.lastI = 0;
-    const col = this.special ? this.special.trail : 0xffffff;
+    const col = this.special ? this.special.trail : 0xe6d6b8;
     this.trail.material.color.set(col);
     this.glint.material.color.set(col);
-    this.glintBase = (this.special ? 0.16 : 0.11) * (this.lake ? 2.2 : 1);
+    this.glintBase = this.special ? 0.16 : 0.14;
+    this.glint.material.opacity = this.special ? 0.5 : 0.38;
     this.glint.scale.setScalar(this.glintBase);
     this.tilt = launchParams(this.power, this.angle).tilt;
     this.dist = 0;
     this.lastSplash = -1;
-    this.trail.material.opacity = this.lake ? 0.8 : 0.55;
+    this.trail.material.opacity = this.special ? 0.4 : 0.22;
+    if (!this.special) { this.stone.material.emissive.set(0x8a7458); this.stone.material.emissiveIntensity = 0.7; }
   }
 
   setSpecial(s) {
@@ -514,20 +531,19 @@ export class StoneSkipping {
     if (this.state === 'idle') return;
     this.t += dt;
     if (this.state === 'charge') {
-      // 力度升到预设值后保持，便于精确控制
-      this.power = this.powerSet;
+      this.power = chargeAt(this.t);
       // 蓄力期平滑推进阶段一(0.00-0.30s)→阶段二(0.30-0.60s)→阶段三(0.60-1.05s)，按力度自然调节蓄力深度且稳定保持不重播投掷
       const prepT = Math.min(0.30, this.t);
       const coilTarget = this.t < 0.30 ? prepT : 0.30 + this.power * (THROW_TIMELINE.stages.coil[1] - 0.30);
       this.animT = (this.animT || 0) + (coilTarget - (this.animT || 0)) * (1 - Math.exp(-dt * 12));
       const lim = this.pier ? 0.45 : 0.8;
       this.aimYaw = THREE.MathUtils.clamp(this.aimYaw + aimInput * dt * 1.2, -lim, lim);
-      this.angle = THREE.MathUtils.clamp(this.angle + angleInput * dt * 0.3, 0, 1);
+      this.angle = THREE.MathUtils.clamp(this.angle + angleInput * dt * 0.22, 0, 1);
       this.boy.yaw = this.baseYaw + this.aimYaw;
       this.holdStone();
       this.preview();
       this.stone.visible = this.t > 0.08;
-      this.hud.setCharge(this.power, this.angle, inSweet(this.powerSet, this.angle), launchParams(this.powerSet, this.angle), this.powerSet);
+      this.hud.setCharge(this.power, this.angle, inSweet(this.power, this.angle), launchParams(this.power, this.angle));
     } else if (this.state === 'throw') {
       // 阶段四+五真实播放至阶段六(1.40s)精确释放事件；释放前石片严格绑定右手
       if (this.earlyBlendDur > 0 && this.earlyBlendT < this.earlyBlendDur) {
@@ -562,6 +578,9 @@ export class StoneSkipping {
       this.stone.rotateY(this.t * 40);
       const far = this.cam ? Math.max(1, this.cam.position.distanceTo(this.stone.position) / 8) : 1;
       this.glint.scale.setScalar(this.glintBase * far);
+      // 飞行中略放大石子，远处仍能看出是一颗石子
+      const sk = THREE.MathUtils.lerp(1, 4.0 * far, THREE.MathUtils.smoothstep(this.t, 0, 0.25));
+      this.stone.scale.set(sk, STONE_THICKNESS * sk, sk);
       const o0 = this.sim.path[0];
       this.dist = Math.hypot(this.stone.position.x - o0.x, this.stone.position.z - o0.z);
       if (this.count) this.hud.setDist(this.dist);
@@ -573,11 +592,11 @@ export class StoneSkipping {
       }
       this.glint.position.copy(this.stone.position);
       for (let k = 0; k < this.trailN; k++) {
-        const st = this.lake ? 3 : 1;
+        const st = this.special ? 2 : 1.5;
         atF(Math.max(0, fIdx - k * st), _q0); atF(Math.max(0, fIdx - (k + 1) * st), _q1);
         _dir.subVectors(_q1, _q0);
         const len = _dir.length();
-        const w = len > 1e-5 ? (this.special ? 0.013 : 0.007) * (this.lake ? 3 : 1) * (1 - k / this.trailN) * far : 0;
+        const w = len > 1e-5 ? (this.special ? 0.014 : 0.012) * (1 - k / this.trailN) * far : 0;
         _qt.setFromUnitVectors(_Y, len > 1e-5 ? _dir.divideScalar(len) : _Y);
         _M.compose(_q0, _qt, _sc.set(w, len, w));
         this.trail.setMatrixAt(k, _M);
@@ -611,8 +630,8 @@ export class StoneSkipping {
         if (e.type === 'skip') {
           this.count++;
           // 末段密集的小跳降低水花，避免特效池被挤占
-          if (e.t - this.lastSplash > 0.09) { this.fx.splash(e.p, THREE.MathUtils.clamp(e.s / 14, 0.25, 1.2), this.flyDir); this.lastSplash = e.t; }
-          else this.fx.addRipple(e.p, this.flyDir.x, this.flyDir.z, 0.6, 0, this.count % 64);
+          if (e.t - this.lastSplash > 0.09) { this.fx.splash(e.p, THREE.MathUtils.clamp(e.s / 12, 0.4, 1.3), this.flyDir); this.lastSplash = e.t; }
+          else this.fx.addRipple(e.p, this.flyDir.x, this.flyDir.z, 0.9, 0, this.count % 64);
           if (this.special) this.fx.ring(e.p, 0.9, 0.05, 1.4, 0.8, this.trail.material.color);
           this.audio.skip(this.count);
           this.hud.setSkips(this.count, skipPraise(this.count), [6, 15, 25].includes(this.count), this.dist);

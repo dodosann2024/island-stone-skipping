@@ -662,7 +662,9 @@ vec3 paintRock(vec3 P, vec3 N, vec3 sunL, float lit, float mossK){
   float d1 = rN(q * .7), d2 = rN(q * .5 + 11.), m1 = rN(q * .12 + 4.), m2 = rN(q * .1 + 9.);
   vec2 dq = mat2(.8, .6, -.6, .8) * q;
   float dab1 = rN(dq * vec2(1.2, 1.8) + b.col.xy * 9.) * .7 + rN(dq * 5.) * .3, dab2 = rN(dq * vec2(1.7, 2.3) + b.col.yz * 7.) * .7 + rN(dq * 6. + 3.) * .3;
-  float key = dot(n, sunL) * lit;
+  vec2 wq0 = (L - vec2(${FALLS.u.toFixed(2)}, ${FALLS.v.toFixed(2)})) / ${FALLS.s.toFixed(2)};
+  float nearFall = 1. - smoothstep(12., 30., length(wq0));
+  float key = dot(n, sunL) * lit + nearFall * .12;
   float fill = dot(n, normalize(vec3(-sunL.x * .3 + .5, .55, -sunL.z * .3 + .4)));
   float t = max(key + .1, fill * .7 * upright) + (d1 - .5) * .1 + (dab2 - .5) * .06;
   float hue = (d2 - .5) * .5 + (dab1 - .5) * .16 + b.col.x * .22 + (m2 - .5) * 1.4 + .4;
@@ -797,13 +799,16 @@ export const lakeRockPaint = (k, P = 'vSW', Nn = 'vSN', moss = 0.6) => `
   vec3 lin = lakeLin(pc);
   vec2 lc = caveL(${P});
   float inC = (1. - smoothstep(3., 4.5, abs(lc.x))) * (1. - smoothstep(-17., -15., lc.y));
-  float outerC = smoothstep(122., 130., length(lc - vec2(${LAKE.cu.toFixed(1)}, ${LAKE.cv.toFixed(1)})));
+  float outerC = smoothstep(140., 150., length(lc - vec2(${LAKE.cu.toFixed(1)}, ${LAKE.cv.toFixed(1)})));
   float amt = (1. - uCaveDusk * .85) * (1. - inC * .7 * (1. - smoothstep(5.5, 6.5, ${P}.y))) * (1. - outerC) * ${typeof k === 'number' ? k.toFixed(2) : k};
   vec2 fd0 = lc - vec2(${FALLS.u.toFixed(2)}, ${FALLS.v.toFixed(2)});
   vec2 fq = vec2(dot(fd0, vec2(${FALLS.tu.toFixed(4)}, ${FALLS.tv.toFixed(4)})), dot(fd0, vec2(${FALLS.nu.toFixed(4)}, ${FALLS.nv.toFixed(4)}))) / ${FALLS.s.toFixed(2)};
-  float behind = (1. - smoothstep(1.3, 2.8, abs(fq.x) + (rN(vec2(fq.x, ${P}.y * .2)) - .5) * .8)) * smoothstep(-1.2, -.4, fq.y) * (1. - smoothstep(1.0, 2.0, fq.y)) * (1. - smoothstep(${(FALLS.y(12.5) - 0.5).toFixed(2)}, ${(FALLS.y(12.5) + 0.5).toFixed(2)}, ${P}.y));
+  float behind = (1. - smoothstep(1.8, 3.2, abs(fq.x) + (rN(vec2(fq.x, ${P}.y * .2)) - .5) * .8)) * smoothstep(-1.2, -.4, fq.y) * (1. - smoothstep(1.0, 2.0, fq.y)) * (1. - smoothstep(${(FALLS.y(12.5) - 0.5).toFixed(2)}, ${(FALLS.y(12.5) + 0.5).toFixed(2)}, ${P}.y));
   vec3 wetB = lakeLin(mix(vec3(.26, .28, .3), vec3(.36, .35, .34), rN(vec2(lc.x * 4., ${P}.y * .6))));
-  outgoingLight = mix(outgoingLight, mix(lin, wetB, behind * .8), amt);
+  // 瀑布周围的崖面偏暖，贴近原来的色调
+  float warmF = 1. - smoothstep(10., 30., length(fq - vec2(0., 6.)));
+  vec3 warmL = lakeLin(mix(pc, vec3(.86, .7, .52), .18) * vec3(1.06, 1.02, .95));
+  outgoingLight = mix(outgoingLight, mix(mix(lin, warmL, warmF), wetB, behind * .8), amt);
 }`;
 // 泻湖里随距离加深的淡蓝雾气
 export const LAKE_HAZE = `

@@ -450,17 +450,18 @@ export class WaterFX {
     const r = this.rng(p);
     let fx = dir.x, fz = dir.z; const fl = Math.hypot(fx, fz) || 1; fx /= fl; fz /= fl;
     const sx = -fz, sz = fx;
-    const k = 0.75 + power * 0.7;
     const y0 = this.baseY;
+    const lk = y0 > 0.01 ? 1.35 : 1.1;
+    const k = (0.75 + power * 0.7) * lk;
     this.U.uLake.value = y0 > 0.01 ? 1 : 0;
-    this.addRipple(p, fx, fz, 0.75 + power * 0.45, 0, Math.floor(r() * 64));
+    this.addRipple(p, fx, fz, (1.15 + power * 0.6) * lk, 0, Math.floor(r() * 64));
     this.secondary = 3;
 
     const fans = [[0.95, 0.55, 0, 0], [0.72, 0.35, 0.5 + r() * 0.12, 0.015], [0.7, 0.35, -0.5 - r() * 0.12, 0.02]];
     for (const [sc, spread, yaw, delay] of fans) {
       const S = sc * k;
       const seed = Math.floor(r() * 32);
-      this.addSheet(p, fx, fz, S, 0, 0.4, seed, spread, yaw, delay);
+      this.addSheet(p, fx, fz, S, 0, y0 > 0.01 ? 0.5 : 0.4, seed, spread, yaw, delay);
       // 从扇面外缘甩出的水丝与水滴，成簇分布
       const n = Math.round(110 * sc + power * 60);
       let cx = 0, cj = 1, left = 0;
@@ -486,7 +487,7 @@ export class WaterFX {
         const lig = r() < 0.15 ? 0.4 + r() * 0.4 : 0;
         this.addDrop(p.x + dx * rh + fx * fw, y0 + rv, p.z + dz * rh + fz * fw,
           dx * h0 * 1.35 * j + fx * 0.5 + sx * side, Math.max(0.2, v0 * 1.15 * j * jv - 5 * te), dz * h0 * 1.35 * j + fz * 0.5 + sz * side,
-          size * (0.85 + 0.25 * k), r, delay + te, lig, r() < 0.2 ? 0.5 : 0.05);
+          size * (0.85 + 0.25 * k) * lk, r, delay + te, lig, r() < 0.2 ? 0.5 : 0.05);
       }
     }
     // 落点核心翻起的充气水沫
@@ -504,7 +505,7 @@ export class WaterFX {
     }
     for (let i = 0; i < 4; i++) {
       const d = r() * 0.35 * k, side = (r() - 0.5) * 0.25, v = (0.8 + r()) * k;
-      this.addMist(p.x + fx * d + sx * side, y0 + 0.06, p.z + fz * d + sz * side, fx * v, 0.15, fz * v, (0.12 + r() * 0.1) * k, 0.4 + r() * 0.25, 0.08, r(), 0.03);
+      this.addMist(p.x + fx * d + sx * side, y0 + 0.06, p.z + fz * d + sz * side, fx * v, 0.15, fz * v, (0.14 + r() * 0.12) * k, 0.45 + r() * 0.3, 0.1, r(), 0.03);
     }
     this.flush();
   }
@@ -517,7 +518,7 @@ export class WaterFX {
     const e = THREE.MathUtils.clamp(speed / 4.5, 0.8, 1.3);
     const y0 = this.baseY;
     this.U.uLake.value = y0 > 0.01 ? 1 : 0;
-    this.addRipple(p, fx, fz, 1.05 * e, 1, Math.floor(r() * 64));
+    this.addRipple(p, fx, fz, 1.3 * e, 1, Math.floor(r() * 64));
     this.secondary = 5;
     const S = 1.15 * e, seed = Math.floor(r() * 32);
     this.addSheet(p, fx, fz, S, 1, 0.42, seed);

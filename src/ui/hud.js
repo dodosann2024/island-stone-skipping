@@ -22,9 +22,9 @@ export class Hud {
     tools.append(this.skipBtn, this.muteBtn);
     const bottom = el('div', 'bottom');
     this.charge = el('div', 'charge panel hidden', '<div class="charge-top"><span></span><b></b></div><div class="bar"><em class="sweet"></em><i></i></div><div class="charge-hint"></div>');
-    // 力度与角度的精细预设
+    // 角度的精细调节
     const row = (k, name, lo, hi, band) => `<div class="tune-row"><label>${name}<b data-v="${k}"></b></label><div class="tune-ctl"><button data-k="${k}" data-d="-0.01" aria-label="减小${name}">−</button><div class="tune-track"><input type="range" style="--a:${band[0] * 100}%;--b:${band[1] * 100}%" data-k="${k}" min="${lo}" max="${hi}" step="0.01" aria-label="${name}"></div><button data-k="${k}" data-d="0.01" aria-label="增大${name}">+</button></div></div>`;
-    this.tune = el('div', 'tune panel hidden', row('power', '力度', 0.1, 1, [0.75 / 0.9, 1]) + row('angle', '角度', 0, 1, [0.25, 0.45]) + '<div class="tune-hint"></div>');
+    this.tune = el('div', 'tune panel hidden', row('angle', '角度', 0, 1, [0.25, 0.45]) + '<div class="tune-hint"></div>');
     this.tuneIn = {};
     for (const i of this.tune.querySelectorAll('input')) {
       this.tuneIn[i.dataset.k] = i;
@@ -59,17 +59,16 @@ export class Hud {
   setTime(k) { for (const [n, b] of Object.entries(this.timeBtns)) b.classList.toggle('on', n === k); }
   setThrow(on, down) { this.throwBtn.classList.toggle('hidden', !on); this.throwBtn.classList.toggle('down', !!down); if (!on) this.tune.classList.add('hidden'); }
   setBest(n, dist = 0) { this.best.textContent = dist ? `最高纪录 ${n} 次 · 最远 ${dist} 米` : `最高纪录 ${n} 次`; }
-  setTune(on, power, angle, lp) {
+  setTune(on, angle, lp) {
     this.tune.classList.toggle('hidden', !on);
     if (!on) return;
-    const key = power.toFixed(2) + angle.toFixed(2);
+    const key = angle.toFixed(2);
     if (key === this._tune) return;
     this._tune = key;
-    this.tuneIn.power.value = power; this.tuneIn.angle.value = angle;
-    this.tune.querySelector('[data-v=power]').textContent = `${Math.round(power * 100)}% · ${lp.speed.toFixed(1)} m/s`;
+    this.tuneIn.angle.value = angle;
     this.tune.querySelector('[data-v=angle]').textContent = `入水 ${lp.entryDeg.toFixed(0)}° · 石片 ${lp.tiltDeg.toFixed(0)}°`;
     const touch = document.body.classList.contains('touch');
-    this.tune.querySelector('.tune-hint').textContent = angle > 0.62 ? '太陡，石子容易直接沉下去' : touch ? '调好后按投掷键出手' : '[ ] 调力度 · - = 调角度 · 按 F 投出';
+    this.tune.querySelector('.tune-hint').textContent = angle > 0.62 ? '太陡，石子容易直接沉下去' : touch ? '按住投掷键蓄力' : '- = 调角度 · 按住 F 蓄力';
   }
   setPrompt(key, text) {
     const s = text ? `<kbd>${key}</kbd>${text}` : '';
@@ -81,7 +80,7 @@ export class Hud {
   setCharge(p, a = 0, sweet = false, lp = null) {
     this.charge.classList.toggle('hidden', p == null);
     if (p == null) return;
-    this.charge.querySelector('span').textContent = lp ? `力度 ${Math.round(p * 100)}% · 入水 ${lp.entryDeg.toFixed(0)}°` : `力度 ${Math.round(p * 100)}% · 角度 ${Math.round(a * 100)}%`;
+    this.charge.querySelector('span').textContent = lp ? `力度 ${Math.round(p * 100)}% · ${lp.speed.toFixed(1)} m/s · 入水 ${lp.entryDeg.toFixed(0)}°` : `力度 ${Math.round(p * 100)}% · 角度 ${Math.round(a * 100)}%`;
     this.charge.querySelector('b').textContent = sweet ? '最佳！' : '';
     this.charge.classList.toggle('in-sweet', sweet);
     this.charge.querySelector('i').style.width = `${p * 100}%`;

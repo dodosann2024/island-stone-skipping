@@ -29,7 +29,7 @@ float ripFoam(vec2 p, float t, float d){
 vec4 ripplesK(vec2 p, float dist, float fine){
   vec4 acc = vec4(0.);
   if (uRipN + uDropN == 0 || p.x < uRipBox.x || p.y < uRipBox.y || p.x > uRipBox.z || p.y > uRipBox.w) return acc;
-  float lod = 1. - smoothstep(12., 30., dist);
+  float lod = 1. - smoothstep(16., 40., dist);
   float farK = smoothstep(4., 14., dist);
   for (int i = 0; i < ${RIPPLE_MAX}; i++) {
     if (i >= uRipN) break;
@@ -54,7 +54,7 @@ vec4 ripplesK(vec2 p, float dist, float fine){
     float wob = (sNoise(ed * 1.2 + seed + t * .12) - .5) * .12 + (sNoise(p * 1.8 + seed) - .5) * .03;
     float rr = max(r + wob * smoothstep(0., 1.2, t) * smoothstep(.1, .6, r), 0.);
     float dirK = mix(mix(.6, 1.15, smoothstep(-1., 1., ed.x)), 1., sink);
-    float life = exp(-t * .55) * (1. - smoothstep(3., 4.5, t)) * smoothstep(0., .04, t);
+    float life = exp(-t * .45) * (1. - smoothstep(3., 4.5, t)) * smoothstep(0., .04, t);
     float h = 0., dh = 0.;
     // 色散波列：长波领先，短波跟随，波列随时间拉长
     for (int j = 0; j < 7; j++) {
