@@ -10,7 +10,7 @@ import { TIME_PRESETS } from './ocean.js';
 import { Craft } from './craft.js';
 import { woodify } from './woodMat.js';
 import { matte, matteShader, paintU, PAINT_LIGHT, GOUACHE_GLSL } from './painterly.js';
-import { butterflyGeometry } from './flora.js';
+import { makeButterfly, fishGeometry } from './creatures.js';
 
 const C = (h) => new THREE.Color(h);
 const Y = new THREE.Vector3(0, 1, 0);
@@ -845,34 +845,32 @@ export function createGrotto(ctx) {
   motes.frustumCulled = false; motes.renderOrder = 6; frame.add(motes);
 
   // ---------- 蓝蝴蝶 ----------
-  const bGeo = butterflyGeometry();
   const flies = [];
   const homes = [[-1.3, 2.6, CAVE.v1 + 0.6], [1.5, 2.2, CAVE.v1 + 1.2], [-7.5, 1.0, -10.3], [-4.2, 1.1, -7.0], [-10.5, 1.2, -11.5], [0.2, 2.8, CAVE.v0 + 1.5], [-5.5, 0.9, -9.0]];
   homes.forEach(([u, y, v], i) => {
-    const mat = new THREE.MeshBasicMaterial({ vertexColors: true, color: i % 2 ? 0x4aa8ff : 0x6ac8ff, side: THREE.DoubleSide });
-    const ph = { value: i * 1.3 };
-    mat.onBeforeCompile = (sh) => {
-      sh.uniforms.uT = wind; sh.uniforms.uP = ph;
-      sh.vertexShader = 'uniform float uT, uP;\n' + sh.vertexShader.replace('#include <begin_vertex>', `
-        #include <begin_vertex>
-        float fl = .25 + .8 * (.5 + .5 * sin(uT * 14. + uP));
-        float ax = abs(position.x);
-        transformed.x = sign(position.x) * ax * cos(fl);
-        transformed.y = ax * sin(fl);`);
+    const { m, U } = makeButterfly(i % 3 === 2 ? 'blue' : 'morpho', wind, i * 1.3); m.scale.setScalar(1.3); frame.add(m);
+    let fu = u, fv = v, fy = G.shore + y;
+    const ok = () => {
+      for (let t = 0; t < 30; t += 0.3) {
+        const a = t * 0.4 + i * 2.1, pu = fu - (Math.sin(a) * 0.6 + Math.sin(a * 2.3) * 0.15), pv = fv + Math.cos(a * 0.8) * 0.5;
+        const [x, z] = G.w(pu, pv);
+        if (onDock(x, z, 0.3) && fy < DOCK.y + 1.1) return false;
+        if (hAt(pu, pv) > fy - 0.5) return false;
+        if (Math.abs(pu) < CAVE.half + 0.5 && pv < CAVE.v1 + 0.3 && (Math.abs(pu) > CAVE.half - 0.6 || fy > CAVE.floor + CAVE.height - 0.8)) return false;
+      }
+      return true;
     };
-    mat.customProgramCacheKey = () => 'butterfly-v9';
-    const m = new THREE.Mesh(bGeo, mat); m.scale.setScalar(1.7); frame.add(m);
-    flies.push({ m, u, y: G.shore + y, v, i });
+    for (let s = 1; s < 60 && !ok(); s++) { fu = u + Math.cos(s * 2.4) * s * 0.06; fv = v + Math.sin(s * 2.4) * s * 0.06; }
+    flies.push({ m, U, u: fu, y: fy, v: fv, i });
   });
 
   // ---------- 跃水小鱼 ----------
-  const fishG = new Geo();
-  fishG.add(new THREE.SphereGeometry(1, 10, 6), M4(0, 0, 0, 0.025, 0.04, 0.1), (v, n, c) => c.setRGB(0.75 + n.y * 0.2, 0.82 + n.y * 0.15, 0.9));
-  fishG.add(new THREE.ConeGeometry(0.035, 0.06, 4), M4(0, 0, -0.12, 0.3, 1, 1, 0, Math.PI / 2), (v, n, c) => c.setRGB(0.7, 0.78, 0.86));
   const fishMat = matte(new THREE.MeshStandardMaterial({ vertexColors: true, emissive: 0x303840 }));
   fishMat.onBeforeCompile = (sh) => { Object.assign(sh.uniforms, paintU); sh.fragmentShader = 'uniform vec3 uPaintFill;\n' + sh.fragmentShader.replace('#include <opaque_fragment>', PAINT_LIGHT + GOUACHE_GLSL + '\n#include <opaque_fragment>'); matteShader(sh); };
   fishMat.customProgramCacheKey = () => 'fish-v14';
-  const fishGeo = fishG.build();
+  const fishGeo = fishGeometry({ len: 0.2, wid: 0.022, hgt: 0.036, body: 0xc4ccd2, fin: 0x9aa6ae, finK: 0.8, seg: 14, rad: 10 });
+  { const cA = fishGeo.attributes.color, pA = fishGeo.attributes.position; for (let i = 0; i < cA.count; i++) if (pA.getY(i) > 0.012) cA.setXYZ(i, cA.getX(i) * 0.55, cA.getY(i) * 0.65, cA.getZ(i) * 0.72); }
+  fishMat.side = THREE.DoubleSide;
   const fishes = [];
   const ringMat = () => new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
   const ringG = new THREE.RingGeometry(0.8, 1, 24).rotateX(-Math.PI / 2);
@@ -885,7 +883,7 @@ export function createGrotto(ctx) {
     fishes.push({ f, rings, drops, u, v, i, period: 5 + i * 1.3, off: i * 1.7, dir: R() * 6.28 });
   });
 
-  const life = createLagoonLife({ frame, wind, hAt });
+  const life = createLagoonLife({ frame, wind, hAt, pads });
 
   // 湖心远处漂浮的莲灯靶
   const target = new THREE.Group();
@@ -934,6 +932,7 @@ export function createGrotto(ctx) {
       const x = -b.u + Math.sin(a) * 0.6 + Math.sin(a * 2.3) * 0.15, z = b.v + Math.cos(a * 0.8) * 0.5;
       const y = b.y + Math.sin(t * 1.3 + b.i) * 0.18 + Math.sin(t * 5 + b.i) * 0.02;
       const nx = -b.u + Math.sin(a + 0.05) * 0.6 + Math.sin((a + 0.05) * 2.3) * 0.15, nz = b.v + Math.cos((a + 0.05) * 0.8) * 0.5;
+      b.U.uFlap.value = 1 - ss(Math.sin(t * 0.7 + b.i * 1.7), 0.6, 0.9);
       b.m.position.set(x, y, z);
       b.m.rotation.set(-0.25, Math.atan2(nx - x, nz - z), 0, 'YXZ');
     }
@@ -977,5 +976,5 @@ export function createGrotto(ctx) {
     return inside > 1;
   }
 
-  return { group: out, frame, rockMesh, seat, target, hitTarget, lagoon, dock, falls, update, setTime, occludes, counts: { pads: pads.length, lotuses: lotuses.length, trees: ctrees.length, bushes: bushes.length } };
+  return { group: out, frame, life, flies, rockMesh, seat, target, hitTarget, lagoon, dock, falls, update, setTime, occludes, counts: { pads: pads.length, lotuses: lotuses.length, trees: ctrees.length, bushes: bushes.length } };
 }

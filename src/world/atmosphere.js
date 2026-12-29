@@ -2,42 +2,7 @@ import { K } from './cabinLayout.js';
 import * as THREE from 'three';
 import { glowTexture } from './island.js';
 import { createHorizon } from './horizon.js';
-
-function makeGull() {
-  const g = new THREE.Group();
-  const white = new THREE.MeshStandardMaterial({ color: 0xfbf8f2, roughness: 0.8, side: THREE.DoubleSide, emissive: 0x3a3a3a });
-  const grey = new THREE.MeshStandardMaterial({ color: 0x8d98a3, roughness: 0.8, side: THREE.DoubleSide, emissive: 0x222222 });
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), white);
-  body.scale.set(0.8, 0.7, 2.6);
-  g.add(body);
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 6), white);
-  head.position.set(0, 0.04, 0.24); g.add(head);
-  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.08, 6).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xe8a040 }));
-  beak.position.set(0, 0.03, 0.33); g.add(beak);
-  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.18, 4).rotateX(-Math.PI / 2), white);
-  tail.scale.y = 0.3; tail.position.z = -0.3; g.add(tail);
-  const wingShape = (len, w0, w1) => {
-    const s = new THREE.Shape();
-    s.moveTo(0, w0 * 0.5); s.lineTo(len, w1 * 0.4); s.lineTo(len, -w1 * 0.6); s.lineTo(0, -w0 * 0.5);
-    return new THREE.ShapeGeometry(s).rotateX(Math.PI / 2);
-  };
-  const wings = [];
-  for (const sd of [-1, 1]) {
-    const mirror = new THREE.Group();
-    mirror.position.set(sd * 0.05, 0.02, 0.03);
-    mirror.scale.x = sd;
-    g.add(mirror);
-    const root = new THREE.Group();
-    const inner = new THREE.Mesh(wingShape(0.32, 0.2, 0.15), white);
-    root.add(inner);
-    const tip = new THREE.Group(); tip.position.x = 0.32; root.add(tip);
-    tip.add(new THREE.Mesh(wingShape(0.3, 0.15, 0.04), grey));
-    mirror.add(root);
-    wings.push({ root, tip });
-  }
-  g.scale.setScalar(1.25);
-  return { g, wings };
-}
+import { makeGull } from './creatures.js';
 
 function beamMaterial() {
   return new THREE.ShaderMaterial({

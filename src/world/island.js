@@ -5,6 +5,7 @@ import { Heightfield, SurfaceStack, CombinedField } from './heightfield.js';
 import { createExpansionTerrain, buildExpansionMesh } from './expansionTerrain.js';
 import { WORLD_BOUNDS, GROTTO, lakeD, onDock, DOCK } from './expansionLayout.js';
 import { bakeColors } from './foliage.js';
+import { despikeBase } from './despike.js';
 import { createExpansion } from './expansion.js';
 import { K, PORCH, CABIN_DOOR_X } from './cabinLayout.js';
 import { createLighthouseGallery } from './lighthouseGallery.js';
@@ -67,6 +68,7 @@ export async function createIsland(scene) {
 
   const base = styleObject(gltfs.island_base.scene);
   group.add(base);
+  const bushSpots = despikeBase(base, new Heightfield(base, { cell: 0.08 }), bakeColors(base));
   const coreTerrain = new Heightfield(base, { cell: 0.08 });
   const ext = createExpansionTerrain(coreTerrain);
   const terrain = new CombinedField(coreTerrain, ext);
@@ -644,5 +646,5 @@ export async function createIsland(scene) {
     nav.climber = false;
   }
   const surfaceAt = (x, z) => (onPier(x, z) || onDock(x, z) || layerAt(x, z) ? getTerrainHeight(x, z) : terrain.at(x, z));
-  return { group, base, terrain, expansion, coreTerrain, ext, colorAt, worldBounds: WORLD_BOUNDS, beach, props, palms, palmHolders, isSand, pier, pierRect, pierPosts, deckY, cabinDoor, cabinLocal, campfire, log, bench, lounger, sideTable, lamp, occludes, getTerrainHeight, baseHeight, surfaceAt, pushOut, intrusion, rockField, canWalk, canAir, onLanded, onGround, slideAround, dry, nav, colliders, surfaces, layerAt, solid, gallery, wind, fire, onPier, seaDirection, update };
+  return { group, base, bushSpots, terrain, expansion, coreTerrain, ext, colorAt, worldBounds: WORLD_BOUNDS, beach, props, palms, palmHolders, isSand, pier, pierRect, pierPosts, deckY, cabinDoor, cabinLocal, campfire, log, bench, lounger, sideTable, lamp, occludes, getTerrainHeight, baseHeight, surfaceAt, pushOut, intrusion, rockField, canWalk, canAir, onLanded, onGround, slideAround, dry, nav, colliders, surfaces, layerAt, solid, gallery, wind, fire, onPier, seaDirection, update };
 }

@@ -7,6 +7,7 @@ export function createExpansion(ctx) {
   const c = { ...ctx, occluders };
   const meadow = createMeadow(c);
   const grotto = createGrotto(c);
+  meadow.cull();
   function occludes(p, from) {
     if (grotto.occludes(p)) return true;
     for (const o of occluders) {

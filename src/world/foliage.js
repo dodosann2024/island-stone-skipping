@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { onPath } from './navgrid.js';
 import { K } from './cabinLayout.js';
-import { paintU, PAINT_LIGHT } from './painterly.js';
+import { paintU, PAINT_LIGHT, matteShader } from './painterly.js';
 import { createFlora } from './flora.js';
+import { hitsCollider, groundNormal } from './clearance.js';
+import { fbm2 } from './expansionLayout.js';
 
 let seed = 2027;
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -64,23 +66,23 @@ export function bakeColors(base, R = 13, cell = 0.1) {
 // 一丛多叶草
 function tuftGeometry() {
   const pos = [], colr = [], nor = [], idx = [];
-  const blades = 9;
+  const blades = 12;
   for (let b = 0; b < blades; b++) {
-    const a = b / blades * Math.PI * 2 + rnd() * 0.8;
-    const r = 0.015 + rnd() * 0.05;
-    const h = 0.08 + rnd() * 0.11, w = 0.01 + rnd() * 0.007, lean = 0.04 + rnd() * 0.07;
+    const a = rnd() * 6.28, r = Math.sqrt(rnd()) * 0.07;
     const ox = Math.cos(a) * r, oz = Math.sin(a) * r;
-    const dx = Math.cos(a), dz = Math.sin(a), px = -dz, pz = dx;
-    const s0 = pos.length / 3;
-    const segs = 3;
+    const dir = a + (rnd() - 0.5) * 1.2, dx = Math.cos(dir), dz = Math.sin(dir), px = -dz, pz = dx;
+    const tall = rnd(), h = 0.07 + tall * 0.13, w = 0.007 + rnd() * 0.005, lean = 0.03 + rnd() * 0.05 + tall * 0.04;
+    const dry = rnd() < 0.12 ? 1 : 0, tone = 0.9 + rnd() * 0.2;
+    const s0 = pos.length / 3, segs = 4;
     for (let s = 0; s <= segs; s++) {
-      const t = s / segs, ww = w * (1 - t * 0.92);
-      const cx = ox + dx * lean * t * t, cz = oz + dz * lean * t * t, cy = h * t;
+      const t = s / segs, ww = w * Math.pow(1 - t, 0.75) + 0.0005;
+      const out = lean * t * t, cy = h * t * (1 - 0.25 * t * t);
+      const cx = ox + dx * out, cz = oz + dz * out;
+      const l = (0.45 + 0.7 * Math.pow(t, 0.8)) * tone;
       for (const sg of [-1, 1]) {
         pos.push(cx + px * ww * sg, cy, cz + pz * ww * sg);
-        nor.push(dx * 0.3, 1, dz * 0.3);
-        const l = 0.62 + t * 0.55;
-        colr.push(l * (0.9 + t * 0.25), l, l * (0.85 - t * 0.2));
+        nor.push(dx * 0.3 + px * sg * 0.15, 1, dz * 0.3 + pz * sg * 0.15);
+        colr.push(l * (0.85 + t * 0.3 + dry * 0.3), l, l * (0.8 - t * 0.2 - dry * 0.15));
       }
       if (s < segs) { const i = s0 + s * 2; idx.push(i, i + 1, i + 2, i + 1, i + 3, i + 2); }
     }
@@ -110,9 +112,19 @@ function windMaterial(wind, opts, amp) {
     `.replace('AMP', amp.toFixed(3)));
     // 双面草叶保持朝上的法线，避免背面发黑
     sh.fragmentShader = 'uniform vec3 uPaintFill;\n' + sh.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
-      .replace('#include <opaque_fragment>', PAINT_LIGHT + '\n#include <opaque_fragment>');
+      .replace('#include <opaque_fragment>', `
+      {
+        vec3 Ls = vec3(0., 1., 0.);
+        #if NUM_DIR_LIGHTS > 0
+          Ls = directionalLights[0].direction;
+        #endif
+        float tr = pow(max(dot(-geometryViewDir, Ls), 0.), 2.);
+        outgoingLight += diffuseColor.rgb * (.07 + tr * .28);
+      }
+    ` + PAINT_LIGHT + '\n#include <opaque_fragment>');
+    matteShader(sh);
   };
-  m.customProgramCacheKey = () => 'foliage-v8' + amp;
+  m.customProgramCacheKey = () => 'foliage-v24' + amp;
   return m;
 }
 
@@ -139,22 +151,24 @@ export function createFoliage(island) {
 
   const tufts = [];
   const isGrass = (r, g, b) => g > r * 0.92 && g > b * 1.6 && g > 45;
-  for (let tries = 0; tries < 90000 && tufts.length < 3600; tries++) {
+  for (let tries = 0; tries < 120000 && tufts.length < 4800; tries++) {
     const x = (rnd() * 2 - 1) * 12, z = -12 + rnd() * 20;
     const y = terrain.at(x, z);
     if (y < 0.45) continue;
     colorAt(x, z, c);
     if (!isGrass(c[0], c[1], c[2])) continue;
     if (terrain.normalY(x, z, 0.15) < 0.82) continue;
-    if (blockedSpot(x, z)) continue;
+    if (blockedSpot(x, z) || hitsCollider(island.colliders, x, z, 0.06) || island.layerAt(x, z)) continue;
     const clump = Math.sin(x * 1.3 + z * 0.7) * Math.sin(z * 1.1 - x * 0.4);
     if (clump < -0.55 && rnd() < 0.6) continue;
+    if (rnd() > 0.35 + fbm2(x * 0.7, z * 0.7, 2) * 1.2) continue;
     tufts.push([x, y, z, c[0], c[1], c[2]]);
   }
 
   // 围绕物体根部生长的草丛
   const shore = island.beach.coreShore;
   const free = (x, z) => {
+    if (hitsCollider(island.colliders, x, z, 0.05) || island.layerAt(x, z)) return false;
     if (onPath(x, z) || island.onPier(x, z) || Math.abs(x) < 1.25 && z > island.pierRect.z0 - 0.1) return false;
     const dx = x - C.x, dz = z - C.z, lx = dx * cc - dz * cs, lz = dx * cs + dz * cc;
     if (Math.abs(lx) < 1.95 * K && lz > -2.55 * K && lz < 1.2 * K) return false;
@@ -187,7 +201,8 @@ export function createFoliage(island) {
   // 小径两侧
   for (let z = -6.5; z < 5.2; z += 0.22) for (const sg of [-1, 1]) {
     const x = -0.42 + sg * (0.78 + rnd() * 0.3);
-    if (free(x, z) && rnd() < 0.8) roots.push([x, terrain.at(x, z), z + rnd() * 0.2, 1.05]);
+    const zz = z + rnd() * 0.2;
+    if (free(x, zz) && rnd() < 0.8) roots.push([x, terrain.at(x, zz), zz, 1.05]);
   }
   // 礁石脚下与沙草交界
   for (let t = 0, n = 0; t < 30000 && n < 1100; t++) {
@@ -212,12 +227,13 @@ export function createFoliage(island) {
   grass.count = tufts.length + roots.length;
   const lush = new THREE.Color(0x739a42);
   tufts.forEach(([x, y, z, r, g, b], i) => {
-    const k = 0.6 + rnd() * 0.75;
+    const patch = fbm2(x * 0.45 + 3, z * 0.45, 2);
+    const k = (0.6 + rnd() * 0.6) * (0.75 + patch * 0.6);
     q.setFromAxisAngle(up, rnd() * Math.PI * 2);
-    m4.compose(p.set(x, y - 0.01, z), q, s.set(k * 1.2, k * (0.7 + rnd() * 0.5), k * 1.2));
+    m4.compose(p.set(x, y - 0.01, z), q, s.set(k * 1.35, k * (0.75 + rnd() * 0.5), k * 1.35));
     grass.setMatrixAt(i, m4);
     colr.setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace);
-    colr.lerp(lush, 0.45).offsetHSL((rnd() - 0.5) * 0.04, 0.02, (rnd() - 0.4) * 0.05);
+    colr.lerp(lush, 0.4).offsetHSL((patch - 0.5) * 0.06 + (rnd() - 0.5) * 0.02, -0.02, (rnd() - 0.45) * 0.04);
     grass.setColorAt(i, colr);
   });
   const dune = new THREE.Color(0x9aa65a);
@@ -265,7 +281,7 @@ export function createFoliage(island) {
   const flora = createFlora(island, { tufts, free, colorAt, isGrass });
 
   // 三叶草与苔藓垫
-  const cloverG = mergeGeometries([0, 1, 2].map((i) => new THREE.CircleGeometry(0.018, 7).rotateX(-Math.PI / 2).translate(Math.cos(i * 2.1) * 0.016, 0.03, Math.sin(i * 2.1) * 0.016)));
+  const cloverG = mergeGeometries([...[0, 1, 2].map((i) => new THREE.CircleGeometry(0.016, 7).rotateX(-Math.PI / 2 + 0.2).rotateY(-i * 2.1 + Math.PI / 2).translate(Math.cos(i * 2.1) * 0.014, 0.03, Math.sin(i * 2.1) * 0.014)), new THREE.CylinderGeometry(0.002, 0.003, 0.035, 3, 1, true).translate(0, 0.015, 0)]);
   const clovers = [];
   for (let i = 0; i < tufts.length && clovers.length < 500; i += 7) {
     const t = tufts[i];
@@ -289,10 +305,11 @@ export function createFoliage(island) {
   mosses.forEach(([x, y, z], i) => {
     const k = 0.05 + rnd() * 0.08;
     q.setFromAxisAngle(up, rnd() * 6.28);
-    m4.compose(p.set(x, y - 0.01, z), q, s.set(k * 1.3, k * 0.4, k)); moss.setMatrixAt(i, m4);
+    q.premultiply(new THREE.Quaternion().setFromUnitVectors(up, groundNormal(terrain, x, z, 0.1)));
+    m4.compose(p.set(x, y - k * 0.08, z), q, s.set(k * 1.3, k * 0.22, k)); moss.setMatrixAt(i, m4);
     moss.setColorAt(i, colr.set(0x6d8c3e).offsetHSL((rnd() - 0.5) * 0.03, 0, (rnd() - 0.5) * 0.05));
   });
-  moss.receiveShadow = true; moss.computeBoundingSphere(); group.add(moss);
+  moss.receiveShadow = true; moss.computeBoundingSphere(); moss.count = 0; group.add(moss);
 
   // 沙滩上的小石子、贝壳与浮木
   const pebbles = [], shells = [], woods = [];
@@ -332,7 +349,7 @@ export function createFoliage(island) {
   const pebble = scatter(new THREE.IcosahedronGeometry(1, 1), pebbles, new THREE.MeshStandardMaterial({ roughness: 1 , envMapIntensity: 0.2 }), ([x, y, z], i, im) => {
     const k = 0.007 + Math.pow(rnd(), 3) * 0.02;
     q.setFromEuler(e.set(0, rnd() * 6.28, 0));
-    m4.compose(p.set(x, y + k * 0.15, z), q, s.set(k * 1.3, k * 0.55, k));
+    m4.compose(p.set(x, y - k * 0.1, z), q, s.set(k * 1.3, k * 0.55, k));
     im.setColorAt(i, colr.setHSL(0.07 + rnd() * 0.04, 0.15 + rnd() * 0.15, 0.35 + rnd() * 0.2));
   });
   const sg = new THREE.SphereGeometry(1, 10, 4, 0, Math.PI, 0, Math.PI / 2);
@@ -349,9 +366,10 @@ export function createFoliage(island) {
   const wood = scatter(new THREE.CylinderGeometry(0.014, 0.022, 1, 8).rotateZ(Math.PI / 2), woods, new THREE.MeshStandardMaterial({ color: 0xb89c7c, roughness: 1 , envMapIntensity: 0.2 }), ([x, y, z]) => {
     const k = 0.18 + rnd() * 0.16;
     q.setFromEuler(e.set(0, rnd() * 6.28, 0));
-    m4.compose(p.set(x, y + 0.008, z), q, s.set(k, 0.8, 1));
+    m4.compose(p.set(x, y + 0.004, z), q, s.set(k, 0.8, 1));
   });
-  wood.castShadow = true;
+  wood.castShadow = true; wood.userData.len = flora.twigMesh.userData.len = true;
+  island.beachScatter = [pebble, wood, flora.flatMesh, flora.twigMesh];
   if (island.coreTerrain) {
     // 被新地形覆盖的原有草花贴到新地面上
     const mm = new THREE.Matrix4(), pp = new THREE.Vector3();
@@ -363,11 +381,11 @@ export function createFoliage(island) {
         for (let i = 0; i < o.count; i++) {
           o.getMatrixAt(i, mm); pp.setFromMatrixPosition(mm);
           const d = island.terrain.at(pp.x, pp.z) - terrain.at(pp.x, pp.z);
-          if (d > 0.01) { mm.elements[13] += d; o.setMatrixAt(i, mm); dirty = true; }
+          if (Math.abs(d) > 0.005) { mm.elements[13] += d; o.setMatrixAt(i, mm); dirty = true; }
         }
         if (dirty) { o.instanceMatrix.needsUpdate = true; o.computeBoundingSphere(); }
       });
     }
   }
-  return { grass, flowers: fh, clover, moss, pebble, shell, wood, counts: { grass: tufts.length + roots.length, clover: clovers.length, moss: mosses.length, flowers: flowers.length, pebbles: pebbles.length, shells: shells.length, woods: woods.length, ...flora.counts }, colorAt, flora };
+  return { grass, flowers: fh, clover, moss, pebble, shell, wood, counts: { grass: tufts.length + roots.length, clover: clovers.length, moss: 0, flowers: flowers.length, pebbles: pebbles.length, shells: shells.length, woods: woods.length, ...flora.counts }, colorAt, flora };
 }

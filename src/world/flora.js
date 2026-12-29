@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 import { onPath } from './navgrid.js';
 import { K } from './cabinLayout.js';
-import { paintU, PAINT_LIGHT } from './painterly.js';
+import { paintU, PAINT_LIGHT, matteShader } from './painterly.js';
+import { leafMaterial } from './natureKit.js';
+import { shrubGeo, fernGeo, flowerCluster } from './plants.js';
+import { makeButterfly } from './creatures.js';
+import { hitsCollider, Spots } from './clearance.js';
 
 let seed = 404;
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -86,80 +90,6 @@ function seaOats() {
   return L.geo();
 }
 
-function fern() {
-  const L = new Leaves();
-  const c0 = C(0x3f6a2a), c1 = C(0x86b04a);
-  for (let f = 0; f < 8; f++) {
-    const a = f / 8 * 6.28 + rnd() * 0.4, len = 0.32 + rnd() * 0.16;
-    const dx = Math.cos(a), dz = Math.sin(a), px = -dz, pz = dx;
-    const n = 9;
-    for (let k = 1; k <= n; k++) {
-      const t = k / n;
-      const r = len * t * 0.85, y = len * (0.75 * Math.sin(t * 2.2) + 0.05);
-      const o = [dx * r, y, dz * r];
-      const ll = 0.075 * Math.sin(Math.PI * (0.15 + t * 0.8));
-      const cc = c0.clone().lerp(c1, t * 0.7);
-      for (const sg of [-1, 1]) {
-        const d = [px * sg * 0.85 + dx * 0.5, -0.15, pz * sg * 0.85 + dz * 0.5];
-        L.leaf(o, d, [dx, 0, dz], ll, 0.016, cc, c1);
-      }
-    }
-    L.blade([0, 0, 0], a, len, 0.006, 0.6, 0.45, c0, c1, 4);
-  }
-  return L.geo();
-}
-
-function shrub() {
-  const L = new Leaves();
-  const c0 = C(0x3c5e2a), c1 = C(0x7fa24a);
-  for (let i = 0; i < 190; i++) {
-    const u = rnd() * 6.28, v = Math.acos(1 - rnd() * 1.05);
-    const R = 0.26 + rnd() * 0.06;
-    const nx = Math.sin(v) * Math.cos(u), ny = Math.cos(v), nz = Math.sin(v) * Math.sin(u);
-    const o = [nx * R * 1.1, ny * R * 0.8 + 0.06, nz * R * 1.1];
-    const b = rnd() * 6.28;
-    const d = [nx * 0.7 + Math.cos(b) * 0.5, ny * 0.6 + 0.2, nz * 0.7 + Math.sin(b) * 0.5];
-    const side = [-Math.sin(b), 0.2, Math.cos(b)];
-    const k = THREE.MathUtils.clamp(ny * 0.8 + 0.2 + (rnd() - 0.5) * 0.3, 0, 1);
-    const cc = c0.clone().lerp(c1, k);
-    L.leaf(o, d, side, 0.1 + rnd() * 0.05, 0.045, cc.clone().multiplyScalar(0.8), cc);
-  }
-  // 内核
-  for (let i = 0; i < 10; i++) {
-    const a = i / 10 * 6.28;
-    L.blade([0, 0, 0], a, 0.34, 0.14, 0.75, 0.45, c0, c0.clone().lerp(c1, 0.4), 3);
-  }
-  return L.geo();
-}
-
-function flower(kind) {
-  const L = new Leaves();
-  const stemC = C(0x5e8236), white = C(0xffffff), eye = C(0xf2b632);
-  const n = kind === 'daisy' ? 3 : kind === 'butter' ? 3 : 4;
-  for (let i = 0; i < n; i++) {
-    const a = i / n * 6.28 + rnd(), r = 0.03 + rnd() * 0.05;
-    const h = (kind === 'daisy' ? 0.2 : kind === 'butter' ? 0.15 : kind === 'blue' ? 0.17 : 0.13) * (0.8 + rnd() * 0.45);
-    const o = [Math.cos(a) * r * 0.5, 0, Math.sin(a) * r * 0.5];
-    const lx = Math.cos(a) * r, lz = Math.sin(a) * r;
-    L.stem(o, h, 0.003, stemC, lx, lz);
-    const top = [o[0] + lx, h, o[2] + lz];
-    const tilt = 0.35 + rnd() * 0.3, rot = rnd() * 6.28;
-    const petals = kind === 'daisy' ? 9 : kind === 'blue' ? 5 : 5;
-    const pr = kind === 'daisy' ? 0.026 : kind === 'butter' ? 0.018 : kind === 'blue' ? 0.02 : 0.022;
-    const ca = Math.cos(rot), sa = Math.sin(rot);
-    for (let k = 0; k < petals; k++) {
-      const b = k / petals * 6.28;
-      const ex = Math.cos(b), ez = Math.sin(b);
-      const d = [ex * ca + ez * sa, ez * tilt + (kind === 'butter' ? 0.35 : 0.1), -ex * sa + ez * ca];
-      const side = [-ez * ca + ex * sa, ex * tilt, ez * sa + ex * ca];
-      L.leaf(top, d, side, pr, pr * (kind === 'daisy' ? 0.22 : 0.5), white, white, 1);
-    }
-    L.disc([top[0], top[1] + 0.003, top[2]], pr * 0.32, kind === 'blue' ? C(0xfff6d0) : eye, tilt, rot, 5);
-    if (i % 2 === 0) L.leaf([o[0], 0.03, o[2]], [Math.cos(a), 0.6, Math.sin(a)], [-Math.sin(a), 0, Math.cos(a)], 0.06, 0.012, stemC, C(0x7fa04a));
-  }
-  return L.geo();
-}
-
 function plantMaterial(wind, amp, hgt, key) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide , envMapIntensity: 0.2 });
   m.onBeforeCompile = (sh) => {
@@ -183,31 +113,20 @@ function plantMaterial(wind, amp, hgt, key) {
         transformed += (transpose(fim) * wv) / max(dot(fim[0], fim[0]), 1e-4);`);
     sh.fragmentShader = 'uniform vec3 uPaintFill;\n' + sh.fragmentShader
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
-      .replace('#include <opaque_fragment>', PAINT_LIGHT + '\n#include <opaque_fragment>');
+      .replace('#include <opaque_fragment>', `
+        {
+          vec3 Ls = vec3(0., 1., 0.);
+          #if NUM_DIR_LIGHTS > 0
+            Ls = directionalLights[0].direction;
+          #endif
+          float tr = pow(max(dot(-geometryViewDir, Ls), 0.), 2.);
+          outgoingLight += diffuseColor.rgb * (.08 + tr * .3);
+        }
+      ` + PAINT_LIGHT + '\n#include <opaque_fragment>');
+    matteShader(sh);
   };
-  m.customProgramCacheKey = () => 'flora-v9-' + key;
+  m.customProgramCacheKey = () => 'flora-v24-' + key;
   return m;
-}
-
-export function butterflyGeometry() {
-  const p = [], c = [], i = [];
-  const wing = (sx, pts, col) => {
-    const s = p.length / 3;
-    p.push(0, 0, 0); c.push(1, 1, 1);
-    for (const [x, z] of pts) { p.push(x * sx, 0, z); c.push(col, col, col); }
-    for (let k = 1; k < pts.length; k++) i.push(s, s + k, s + k + 1);
-  };
-  for (const sx of [-1, 1]) {
-    const oval = (cx, cz, rx, rz, rot) => Array.from({ length: 13 }, (_, k) => { const a = k / 12 * Math.PI * 2; const x = Math.cos(a) * rx, z = Math.sin(a) * rz; return [Math.max(0.004, cx + x * Math.cos(rot) - z * Math.sin(rot)), cz + x * Math.sin(rot) + z * Math.cos(rot)]; });
-    wing(sx, oval(0.035, 0.018, 0.035, 0.024, 0.4), 0.45);
-    wing(sx, oval(0.025, -0.02, 0.024, 0.02, -0.4), 0.4);
-  }
-  { const s = p.length / 3; p.push(-0.004, 0, 0.03, 0.004, 0, 0.03, -0.003, 0, -0.035, 0.003, 0, -0.035); for (let k = 0; k < 4; k++) c.push(0.12, 0.1, 0.08); i.push(s, s + 1, s + 2, s + 1, s + 3, s + 2); }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
-  g.setIndex(i);
-  return g;
 }
 
 function starfish() {
@@ -234,6 +153,39 @@ export function createFlora(island, { tufts, free }) {
   const L = island.props.lighthouse;
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), col = new THREE.Color();
   const out = new THREE.Group(); out.name = 'flora'; group.add(out);
+  const stats = { moved: 0, removed: 0 };
+  // 植物占地检查：碰撞体、台阶门廊、石径、陡坎
+  const fits = (x, z, r, rise = 0.5) => {
+    if (hitsCollider(island.colliders, x, z, r * 0.7)) return false;
+    const y = terrain.at(x, z);
+    for (let i = 0; i < 8; i++) {
+      const a = i * 0.785, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+      if (island.layerAt(px, pz) || island.onPier(px, pz) || onPath(px, pz)) return false;
+      if (terrain.at(px, pz) - y > r * rise + 0.04) return false;
+    }
+    return !island.layerAt(x, z);
+  };
+  const settle = (list, rad, gap, spots) => {
+    const res = [];
+    for (const it of list) {
+      let [x, , z, k] = it;
+      let done = false;
+      for (let s = 0; s < 14 && !done; s++) {
+        const kk = s > 9 ? k * 0.75 : k, r = rad * kk;
+        const a = s * 2.4, dd = s === 0 ? 0 : 0.08 + (s % 10) * 0.05;
+        const nx = x + Math.cos(a) * dd, nz = z + Math.sin(a) * dd;
+        if (s > 0 && (onPath(nx, nz) || !clearOf(nx, nz, 0.1) || terrain.normalY(nx, nz, 0.12) < 0.7)) continue;
+        if (!fits(nx, nz, r, 0.9) || spots.hit(nx, nz, r, gap)) continue;
+        spots.add(nx, nz, r);
+        if (s > 0) stats.moved++;
+        res.push([nx, terrain.at(nx, nz), nz, kk, it[4] ? it[4] * kk / k : undefined]);
+        done = true;
+      }
+      if (!done) stats.removed++;
+    }
+    list.length = 0; list.push(...res);
+  };
+  const big = new Spots(0.8);
   const table = island.sideTable;
   const clearOf = (x, z, r = 0) => {
     if (table && Math.hypot(x - table.x, z - table.z) < 0.45 + r) return false;
@@ -295,6 +247,7 @@ export function createFlora(island, { tufts, free }) {
   }
   // 沙滩椅后方的一小丛
   for (const [dx, dz, k] of [[0.9, -1.5, 0.8], [1.15, -1.35, 0.65], [0.7, -1.7, 0.7], [-1.1, -1.3, 0.6]]) oat(island.lounger.x + dx, island.lounger.z + dz, k);
+  settle(oats, 0.14, 0.6, big);
   const oatMesh = inst(seaOats(), plantMaterial(island.wind, 0.12, 1.0, 'oats'), oats, ([x, y, z, k], i, im) => {
     place(x, y - 0.02, z, k, k * (0.9 + rnd() * 0.2));
     im.setColorAt(i, col.setRGB(1, 0.98 + rnd() * 0.05, 0.9 + rnd() * 0.1));
@@ -318,8 +271,11 @@ export function createFlora(island, { tufts, free }) {
     if (y < 0.1 || terrain.normalY(w.x, w.z, 0.12) < 0.6) return;
     const sh = i % 2 === 0;
     const drop = Math.max(0, island.props.wooden_cabin.holder.position.y - y);
-    const kk = (sh ? 1.35 : 1.45) + rnd() * 0.35 + drop * 2.2;
-    (sh ? shrubs : ferns).push([w.x, y, w.z, Math.min(kk, 1.6), kk]);
+    const kk = (sh ? 1.1 : 1.2) + rnd() * 0.3 + Math.min(drop, 0.15) * 1.5;
+    const cab = island.props.wooden_cabin, dl = Math.hypot(w.x - cab.x, w.z - cab.z) || 1;
+    let px = w.x, pz = w.z;
+    for (let s = 0; s < 12 && !fits(px, pz, 0.24, 0.9); s++) { px += (w.x - cab.x) / dl * 0.06; pz += (w.z - cab.z) / dl * 0.06; }
+    (sh ? shrubs : ferns).push([px, terrain.at(px, pz), pz, Math.min(kk, 1.2), Math.min(kk, 1.3)]);
   });
   // 灯塔基座
   for (let i = 0; i < 26; i++) {
@@ -349,24 +305,42 @@ export function createFlora(island, { tufts, free }) {
     if (terrain.at(px, pz) < 0.5) continue;
     for (let k = 0; k < 2; k++) { const a = rnd() * 6.28; plant(ferns, px + Math.cos(a) * 0.65, pz + Math.sin(a) * 0.65, 0.8); }
   }
-  const fernMesh = inst(fern(), plantMaterial(island.wind, 0.05, 0.4, 'fern'), ferns, ([x, y, z, k, ky], i, im) => {
-    place(x, y - 0.02, z, k, ky ?? k); im.setColorAt(i, col.setRGB(0.92 + rnd() * 0.12, 1, 0.9 + rnd() * 0.1));
+  // 原先烘焙在地形里的尖刺植物位置换成新灌木
+  const repl = [];
+  for (const [x, z] of island.bushSpots || []) {
+    if (island.terrain.isNew?.(x, z) || !clearOf(x, z, 0.2) || onPath(x, z) || terrain.at(x, z) < 0.45) continue;
+    if (Math.hypot(x - island.props.wooden_cabin.x, z - island.props.wooden_cabin.z) < 3.2 && !free(x, z)) continue;
+    repl.push([x, terrain.at(x, z), z, 1.0 + rnd() * 0.4]);
+  }
+  shrubs.unshift(...repl.filter((_, i) => i % 3 !== 2));
+  ferns.unshift(...repl.filter((_, i) => i % 3 === 2));
+  settle(shrubs, 0.26, 0.8, big);
+  settle(ferns, 0.26, 0.65, big);
+  const fernMat = leafMaterial(island.wind, { amp: 0.05, key: 'fern24', cards: true, glow: 0.18 });
+  const shrubMat = leafMaterial(island.wind, { amp: 0.03, key: 'shrub24', cards: true, glow: 0.15 });
+  const variant = (list, n, mk, mat, fn, cast) => Array.from({ length: n }, (_, v) => inst(mk(v), mat, list.filter((_, i) => i % n === v), fn, cast));
+  const fernMeshes = variant(ferns, 3, (v) => fernGeo(9 + v * 7), fernMat, ([x, y, z, k, ky], i, im) => {
+    place(x, y - 0.02, z, k, ky ?? k); im.setColorAt(i, col.setRGB(0.9 + rnd() * 0.15, 0.95 + rnd() * 0.08, 0.88 + rnd() * 0.12));
   });
-  const shrubMesh = inst(shrub(), plantMaterial(island.wind, 0.025, 0.35, 'shrub'), shrubs, ([x, y, z, k, ky], i, im) => {
-    place(x, y - 0.04, z, k, (ky ?? k) * (0.85 + rnd() * 0.3)); im.setColorAt(i, col.setRGB(0.9 + rnd() * 0.15, 0.95 + rnd() * 0.1, 0.88 + rnd() * 0.12));
+  const shrubMeshes = variant(shrubs, 3, (v) => shrubGeo(5 + v * 11), shrubMat, ([x, y, z, k, ky], i, im) => {
+    place(x, y - 0.03, z, k, (ky ?? k) * (0.85 + rnd() * 0.3)); im.setColorAt(i, col.setRGB(0.88 + rnd() * 0.18, 0.94 + rnd() * 0.1, 0.86 + rnd() * 0.14));
   }, true);
+  const fernMesh = fernMeshes[0], shrubMesh = shrubMeshes[0];
 
   // 多品种野花
-  const kinds = { daisy: [0xfffaf0, 0xfff4e4], butter: [0xffd23e, 0xffc23a], blue: [0x8fb4f4, 0xa6a8f0, 0x9cc8f6], pink: [0xf6a8bc, 0xf8bccb, 0xf29aae] };
+  const kinds = { daisy: [0xf8f4ea, 0xf4ecdc], butter: [0xf0c848, 0xe8b840], blue: [0x8ea8d8, 0xa0a0d4, 0x98b8dc], pink: [0xe8a8b4, 0xeebcc4, 0xe09aa8] };
   const names = Object.keys(kinds);
   const beds = Object.fromEntries(names.map((n) => [n, []]));
+  const small = new Spots(0.3);
   const cluster = (cx, cz, kind, n, r) => {
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < n * 1.6; i++) {
       const a = rnd() * 6.28, d = r * Math.sqrt(rnd());
       const x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
       if (!free(x, z) || !clearOf(x, z)) continue;
       const y = terrain.at(x, z);
       if (y < 0.4) continue;
+      if (!fits(x, z, 0.1, 1.0) || big.hit(x, z, 0.04, 0.8) || small.hit(x, z, 0.05)) { stats.removed++; continue; }
+      small.add(x, z, 0.05);
       beds[kind].push([x, y, z]);
     }
   };
@@ -381,35 +355,40 @@ export function createFlora(island, { tufts, free }) {
   const meadow = [[-2.6, 2.6], [-2.2, 3.4], [-1.3, 3.1], [1.6, 3.0], [2.4, 2.2], [2.6, 0.6], [-2.7, 0.8], [-2.6, -0.6], [2.5, -1.2], [-1.0, 3.9], [1.5, 3.8], [0.2, 4.3], [-3.2, 1.8], [3.0, 1.4]];
   meadow.forEach(([lx, lz], i) => { const w = cabAt(lx, lz); cluster(w.x, w.z, names[i % 4], 12, 0.45); });
   for (const sh of shrubs) if (rnd() < 0.3) cluster(sh[0] + 0.3, sh[2] + 0.2, names[Math.floor(rnd() * 4)], 4, 0.2);
-  const flowerMat = plantMaterial(island.wind, 0.05, 0.2, 'flower');
-  const flowers = names.map((n) => inst(flower(n), flowerMat, beds[n], ([x, y, z], i, im) => {
-    const k = 1.35 + rnd() * 0.7;
+  const flowerMat = leafMaterial(island.wind, { amp: 0.05, key: 'flower24', tintMask: true });
+  const FH = { daisy: 0.2, butter: 0.15, blue: 0.17, pink: 0.14 }, FP = { daisy: 0.032, butter: 0.023, blue: 0.025, pink: 0.027 };
+  const flowers = names.map((n, ni) => inst(flowerCluster(n, { seed: 3 + ni * 5, h: FH[n], pr: FP[n], n: n === 'daisy' || n === 'butter' ? 3 : 4 }), flowerMat, beds[n], ([x, y, z], i, im) => {
+    const k = 1.35 + rnd() * 0.6;
     place(x, y - 0.01, z, k);
     const pal = kinds[n];
-    im.setColorAt(i, col.set(pal[Math.floor(rnd() * pal.length)]));
+    im.setColorAt(i, col.set(pal[Math.floor(rnd() * pal.length)]).multiplyScalar(0.94 + rnd() * 0.08));
   }));
 
   // 蝴蝶
-  const bGeo = butterflyGeometry();
-  const bCols = [0xffd45a, 0xff9a50, 0x7fa8ff, 0xff8aa8, 0xfff0c0];
+  const bKinds = ['yellow', 'orange', 'blue', 'pink', 'white'];
   const bHomes = [[-1.8, 3.4], [-2.6, 2.8], [-1.0, 3.8], [-2.4, 3.8], [-1.4, 4.3]].map(([x, z]) => cabAt(x, z));
-  const butterflies = bHomes.map((h, i) => {
-    const mat = new THREE.MeshBasicMaterial({ vertexColors: true, color: bCols[i], side: THREE.DoubleSide });
-    const ph = { value: i * 1.7 };
-    mat.onBeforeCompile = (sh) => {
-      sh.uniforms.uT = island.wind; sh.uniforms.uP = ph;
-      sh.vertexShader = 'uniform float uT, uP;\n' + sh.vertexShader.replace('#include <begin_vertex>', `
-        #include <begin_vertex>
-        float fl = .25 + .8 * (.5 + .5 * sin(uT * 14. + uP));
-        float ax = abs(position.x);
-        transformed.x = sign(position.x) * ax * cos(fl);
-        transformed.y = ax * sin(fl);`);
+  const path = (h, i, t) => {
+    const a = t * (0.3 + i * 0.03) + i * 1.9;
+    return [h.x + Math.sin(a) * 0.5 + Math.sin(a * 2.3) * 0.15, h.z + Math.cos(a * 0.8) * 0.45 + Math.sin(a * 1.7) * 0.08];
+  };
+  const probe = new THREE.Vector3();
+  const butterflies = bHomes.map((h0, i) => {
+    const h = h0.clone();
+    const clear = () => {
+      for (let t = 0; t < 40; t += 0.25) {
+        const [x, z] = path(h, i, t);
+        if (hitsCollider(island.colliders, x, z, 0.15) || island.layerAt(x, z)) return false;
+        probe.set(x, island.terrain.at(x, z) + 0.6, z);
+        if (island.occludes(probe)) return false;
+      }
+      return true;
     };
-    mat.customProgramCacheKey = () => 'butterfly-v9';
-    const m = new THREE.Mesh(bGeo, mat);
-    m.scale.setScalar(1.5);
+    for (let s = 1; s < 40 && !clear(); s++) { h.x = h0.x + Math.cos(s * 2.4) * s * 0.05; h.z = h0.z + Math.sin(s * 2.4) * s * 0.05; }
+    if (h.distanceTo(h0) > 0) stats.moved++;
+    const { m, U } = makeButterfly(bKinds[i], island.wind, i * 1.7);
+    m.scale.setScalar(1.15);
     out.add(m);
-    return { m, h, i };
+    return { m, U, h, i };
   });
 
   // 沙滩小物
@@ -434,7 +413,7 @@ export function createFlora(island, { tufts, free }) {
   });
   const flatMesh = inst(new THREE.SphereGeometry(1, 10, 6), new THREE.MeshStandardMaterial({ roughness: 1 , envMapIntensity: 0.2 }), flats, ([x, y, z], i, im) => {
     const k = 0.012 + rnd() * 0.016;
-    q.setFromAxisAngle(up, rnd() * 6.28); m4.compose(p.set(x, y + k * 0.12, z), q, s.set(k * 1.25, k * 0.32, k));
+    q.setFromAxisAngle(up, rnd() * 6.28); m4.compose(p.set(x, y - k * 0.04, z), q, s.set(k * 1.25, k * 0.32, k));
     im.setColorAt(i, col.set([0xb0a294, 0xc8baa8, 0xa8a49e, 0xd2c2ac][i % 4]));
   });
   const twigG = new THREE.CylinderGeometry(0.008, 0.016, 1, 6, 4).rotateZ(Math.PI / 2);
@@ -442,21 +421,21 @@ export function createFlora(island, { tufts, free }) {
   for (let i = 0; i < tp.count; i++) tp.setZ(i, tp.getZ(i) + Math.sin((tp.getX(i) + 0.5) * 3) * 0.04);
   twigG.computeVertexNormals();
   const twigMesh = inst(twigG, new THREE.MeshStandardMaterial({ color: 0xd8c8b0, roughness: 1 , envMapIntensity: 0.2 }), twigs, ([x, y, z]) => {
-    q.setFromAxisAngle(up, rnd() * 6.28); m4.compose(p.set(x, y + 0.006, z), q, s.set(0.2 + rnd() * 0.2, 1, 1));
+    q.setFromAxisAngle(up, rnd() * 6.28); m4.compose(p.set(x, y + 0.003, z), q, s.set(0.2 + rnd() * 0.2, 1, 1));
   }, true);
 
   function update(t) {
     for (const b of butterflies) {
-      const a = t * 0.35 + b.i * 1.9;
-      const x = b.h.x + Math.sin(a) * 0.5 + Math.sin(a * 2.3) * 0.15;
-      const z = b.h.z + Math.cos(a * 0.8) * 0.45;
-      const y = terrain.at(x, z) + 0.7 + Math.sin(t * 1.3 + b.i) * 0.15 + Math.sin(t * 5 + b.i) * 0.02;
-      const nx = b.h.x + Math.sin(a + 0.05) * 0.5 + Math.sin((a + 0.05) * 2.3) * 0.15, nz = b.h.z + Math.cos((a + 0.05) * 0.8) * 0.45;
+      const [x, z] = path(b.h, b.i, t), [nx, nz] = path(b.h, b.i, t + 0.12);
+      // 扑翅与滑翔交替
+      const glide = THREE.MathUtils.smoothstep(Math.sin(t * 0.8 + b.i * 2.1), 0.6, 0.9);
+      b.U.uFlap.value = 1 - glide;
+      const y = island.terrain.at(x, z) + 0.65 + Math.sin(t * 1.3 + b.i) * 0.15 + Math.sin(t * 16 + b.i * 1.7) * 0.008 * (1 - glide);
       b.m.position.set(x, y, z);
-      b.m.rotation.set(-0.25, Math.atan2(nx - x, nz - z), 0, 'YXZ');
+      b.m.rotation.set(-0.2, Math.atan2(nx - x, nz - z), Math.sin(t * 2 + b.i) * 0.15, 'YXZ');
     }
   }
   update(0);
-  return { group: out, oatMesh, fernMesh, shrubMesh, flowers, butterflies, starMesh, flatMesh, twigMesh, update,
+  return { group: out, oatMesh, fernMesh, shrubMesh, flowers, butterflies, starMesh, flatMesh, twigMesh, update, fernMeshes, shrubMeshes, stats,
     counts: { oats: oats.length, ferns: ferns.length, shrubs: shrubs.length, wildflowers: names.reduce((a, n) => a + beds[n].length, 0), dunes: dunelets.length, stars: stars.length } };
 }

@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { Craft } from './craft.js';
 import { paintMaterial } from './painterly.js';
-import { conchGeometry, scallopGeometry, starfishGeometry, sandDollarGeometry, clamGeometry } from './shells.js';
+import { conchGeometry, scallopGeometry, sandDollarGeometry, clamGeometry } from './shells.js';
+import { makeCrab, seaStarGeometry } from './creatures.js';
+import { Spots, groundNormal, hitsCollider } from './clearance.js';
 
 let seed = 977;
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -11,52 +13,6 @@ export function shellMaterial(rough = 0.7) {
   paintMaterial(m, 'soft');
   m.roughness = rough;
   return m;
-}
-
-// 小沙蟹：圆润甲壳、眼柄、双螯与八条步足
-function makeCrab(hue) {
-  const root = new THREE.Group();
-  const body = new THREE.Group(); root.add(body);
-  const shellC = new THREE.Color(0xf08a5a).offsetHSL(hue, 0, 0);
-  const dark = shellC.clone().offsetHSL(-0.01, 0.05, -0.1);
-  const pale = new THREE.Color(0xfbe0c0);
-  const c = new Craft();
-  c.ball(0.05, shellC, 0, 0.032, 0, 1.35, 0.62, 1.0, 16);
-  c.ball(0.044, pale, 0, 0.022, 0.004, 1.25, 0.45, 0.95, 12);
-  for (const [x, z, r] of [[-0.025, -0.01, 0.008], [0.022, -0.014, 0.007], [0, 0.008, 0.006], [-0.04, 0.01, 0.005], [0.042, 0.008, 0.005]]) c.ball(r, dark, x, 0.06 - Math.abs(x) * 0.3, z, 1, 0.5, 1, 6);
-  for (const s of [-1, 1]) {
-    c.cyl(0.004, 0.005, 0.026, shellC, s * 0.018, 0.064, 0.032, 6, 0.2, 0, -s * 0.15);
-    c.ball(0.011, 0xfffaf0, s * 0.02, 0.08, 0.035, 1, 1, 1, 10);
-    c.ball(0.0065, 0x1e1410, s * 0.021, 0.081, 0.044, 1, 1.1, 0.7, 8);
-    c.ball(0.0022, 0xffffff, s * 0.021 + 0.002, 0.084, 0.049, 1, 1, 1, 4);
-    c.ball(0.007, 0xff9a8a, s * 0.036, 0.036, 0.04, 1, 0.6, 0.5, 6);
-  }
-  c.box(0.012, 0.003, 0.003, 0x6a2a1a, 0, 0.03, 0.05);
-  body.add(c.build('soft'));
-  const claws = [-1, 1].map((s) => {
-    const k = new Craft();
-    k.cyl(0.006, 0.007, 0.03, shellC, 0, 0, 0.012, 6, Math.PI / 2);
-    k.ball(0.016, shellC, s * 0.004, 0.004, 0.034, 1.0, 0.85, 1.25, 10);
-    k.ball(0.007, dark, s * 0.004, 0.011, 0.054, 0.8, 0.7, 1.5, 6);
-    k.ball(0.006, dark, s * 0.004, -0.002, 0.052, 0.8, 0.7, 1.4, 6);
-    const m = k.build('soft');
-    m.position.set(s * 0.045, 0.03, 0.03);
-    m.rotation.y = s * 0.35;
-    body.add(m);
-    return m;
-  });
-  const legs = [];
-  for (const s of [-1, 1]) for (let i = 0; i < 4; i++) {
-    const k = new Craft();
-    k.tube([[0, 0, 0], [s * 0.022, 0.012, 0], [s * 0.04, -0.004, 0], [s * 0.046, -0.026, 0]], 0.0042, i % 2 ? shellC : dark, 6, 4);
-    const m = k.build('soft', { cast: false });
-    m.position.set(s * 0.05, 0.026, 0.022 - i * 0.016);
-    m.rotation.y = s * (0.5 - i * 0.33);
-    body.add(m);
-    legs.push({ m, s, i, base: m.rotation.y });
-  }
-  root.traverse((o) => { if (o.isMesh) o.receiveShadow = true; });
-  return { root, body, claws, legs };
 }
 
 function burrow() {
@@ -90,13 +46,13 @@ export function createBeachLife(island, dust) {
   // 贝壳群落：沿潮线成簇散落
   const kinds = {
     conch: { geo: conchGeometry({ detail: 0.6 }), list: [], size: [0.045, 0.065] },
-    conch2: { geo: conchGeometry({ body: 0xf8e8d8, band: 0xd88a8a, lip: 0xff9aa8, detail: 0.6 }), list: [], size: [0.04, 0.055] },
+    conch2: { geo: conchGeometry({ body: 0xf0e2d0, band: 0xc09080, lip: 0xe0a8a0, detail: 0.6 }), list: [], size: [0.04, 0.055] },
     scallop: { geo: scallopGeometry({ detail: 0.75 }), list: [], size: [0.04, 0.06] },
-    scallop2: { geo: scallopGeometry({ base: 0xf2dcea, band: 0xc89ac8, detail: 0.75 }), list: [], size: [0.035, 0.055] },
-    scallop3: { geo: scallopGeometry({ base: 0xfff0d8, band: 0xf0b080, detail: 0.75 }), list: [], size: [0.035, 0.05] },
-    star: { geo: starfishGeometry({ detail: 0.7 }), list: [], size: [0.06, 0.085] },
-    star2: { geo: starfishGeometry({ base: 0xc8603a, bump: 0xf0b088, detail: 0.7 }), list: [], size: [0.055, 0.075] },
-    star3: { geo: starfishGeometry({ base: 0xf29a5a, bump: 0xffe0b0, detail: 0.7 }), list: [], size: [0.055, 0.08] },
+    scallop2: { geo: scallopGeometry({ base: 0xece0d8, band: 0xb8a0a0, detail: 0.75 }), list: [], size: [0.035, 0.055] },
+    scallop3: { geo: scallopGeometry({ base: 0xf2e6d0, band: 0xd0a080, detail: 0.75 }), list: [], size: [0.035, 0.05] },
+    star: { geo: seaStarGeometry(3, 0xb8684a, 0xe2b48e), list: [], size: [0.06, 0.08] },
+    star2: { geo: seaStarGeometry(8, 0xa85e44, 0xd8a888), list: [], size: [0.055, 0.075] },
+    star3: { geo: seaStarGeometry(14, 0xc4845a, 0xeccaa0), list: [], size: [0.055, 0.075] },
     dollar: { geo: sandDollarGeometry(), list: [], size: [0.03, 0.042] },
     clam: { geo: clamGeometry({ detail: 0.7 }), list: [], size: [0.022, 0.034] },
     clam2: { geo: clamGeometry({ base: 0xf8ece0, band: 0xe0a890, detail: 0.7 }), list: [], size: [0.022, 0.032] },
@@ -141,13 +97,49 @@ export function createBeachLife(island, dust) {
     kinds[k].list.push([x, terrain.at(x, z), z, s, k.startsWith('conch') ? 0.5 + ri * 0.4 : rnd() * 6.28]);
   });
   for (const K of Object.values(kinds)) K.list = K.list.filter((q) => Math.hypot(q[0] - showcase.x, q[2] - showcase.z) > 0.16);
+  // 按实际尺寸排布：互不重叠，避开螃蟹窝，并让小石子让位
+  const homes = [[-2.3, 8.3], [-2.75, 8.05], [3.4, 9.0], [7.6, 7.9], [-7.2, 7.6], [-5.6, 8.1]];
+  const spots = new Spots(0.4);
+  const radiusOf = (K, k) => { const bb = K.geo.boundingBox; return Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) * 0.5 * k; };
+  const all = [];
+  for (const [name, K] of Object.entries(kinds)) for (const q of K.list) all.push([name, K, q, radiusOf(K, q[3])]);
+  all.sort((a, b) => b[3] - a[3]);
+  for (const K of Object.values(kinds)) K.list = [];
+  for (const [, K, q, r] of all) {
+    const [x, , z] = q;
+    if (homes.some(([hx, hz]) => Math.hypot(hx - x, hz - z) < r + 0.16)) continue;
+    if (hitsCollider(island.colliders, x, z, r + 0.03) || island.layerAt(x, z)) continue;
+    if (spots.hit(x, z, r, 1.02)) continue;
+    spots.add(x, z, r); q.push(r); K.list.push(q);
+  }
+  const scatter = island.beachScatter || [];
+  const sm = new THREE.Matrix4(), zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  for (const im of scatter) {
+    for (let i = 0; i < im.count; i++) {
+      im.getMatrixAt(i, sm);
+      const e = sm.elements, r = Math.hypot(e[0], e[1], e[2]) * 1.3;
+      const rr = im.userData.len ? r * 0.5 : r;
+      if (spots.hit(e[12], e[14], rr) || homes.some(([hx, hz]) => Math.hypot(hx - e[12], hz - e[14]) < rr + 0.15)) { im.setMatrixAt(i, zero); continue; }
+      spots.add(e[12], e[14], rr);
+    }
+    im.instanceMatrix.needsUpdate = true;
+  }
   const mat = shellMaterial();
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), s = new THREE.Vector3();
   const meshes = [];
   for (const [name, K] of Object.entries(kinds)) {
     const im = new THREE.InstancedMesh(K.geo, mat, Math.max(1, K.list.length));
     im.count = K.list.length;
-    K.list.forEach(([x, y, z, k, r], i) => { m4.compose(p.set(x, y - k * 0.04, z), q.setFromAxisAngle(up, r), s.setScalar(k)); im.setMatrixAt(i, m4); });
+    const nrm = new THREE.Vector3(), tilt = new THREE.Quaternion();
+    const bb = K.geo.boundingBox, hgt = bb.max.y - bb.min.y;
+    K.list.forEach(([x, y, z, k, r, rad], i) => {
+      groundNormal(terrain, x, z, Math.max(0.04, rad), nrm);
+      tilt.setFromUnitVectors(up, nrm);
+      q.setFromAxisAngle(up, r).premultiply(tilt);
+      // 半埋进沙里，避免悬空
+      const sink = name.startsWith('conch') ? 0.28 : name.startsWith('star') ? 0.2 : 0.3;
+      m4.compose(p.set(x, y - hgt * k * sink - 0.002, z), q, s.setScalar(k)); im.setMatrixAt(i, m4);
+    });
     im.castShadow = name.startsWith('conch') || name.startsWith('star');
     im.receiveShadow = true; im.computeBoundingSphere();
     im.name = 'shell_' + name;
@@ -155,12 +147,11 @@ export function createBeachLife(island, dust) {
   }
 
   // 螃蟹
-  const homes = [[-2.3, 8.3], [-2.75, 8.05], [3.4, 9.0], [7.6, 7.9], [-7.2, 7.6], [-5.6, 8.1]];
   const crabs = homes.map(([hx, hz], i) => {
     let x = hx, z = hz;
     for (let t = 0; t < 200 && !sandy(x, z, 0.15); t++) { x = hx + (rnd() - 0.5) * 1.2; z = hz + (rnd() - 0.5) * 1.2; }
-    const c = makeCrab((i % 3 - 1) * 0.012);
-    const k = 1.25 + (i % 3) * 0.12;
+    const c = makeCrab(i);
+    const k = 1.15 + (i % 3) * 0.1;
     c.root.scale.setScalar(k);
     group.add(c.root);
     const hole = burrow();
@@ -171,12 +162,18 @@ export function createBeachLife(island, dust) {
   });
 
   const ok = (x, z) => sandy(x, z, 0.05) && -shore.at(x, z) > 0.3;
+  const crabR = (c) => 0.1 * c.k;
+  const freeFor = (c, x, z) => {
+    if (!ok(x, z) || spots.hit(x, z, crabR(c))) return false;
+    for (const o of crabs) if (o !== c && o.hide < 0.5 && Math.hypot(o.pos.x - x, o.pos.z - z) < crabR(c) + crabR(o)) return false;
+    return true;
+  };
   function moveTo(c, tx, tz, sp, dt) {
     const dx = tx - c.pos.x, dz = tz - c.pos.z, d = Math.hypot(dx, dz);
     if (d < 0.02) return true;
     const st = Math.min(d, sp * dt);
     const nx = c.pos.x + dx / d * st, nz = c.pos.z + dz / d * st;
-    if (!ok(nx, nz)) return true;
+    if (!freeFor(c, nx, nz)) return true;
     c.pos.x = nx; c.pos.z = nz;
     // 横着走：身体侧面对准移动方向
     let want = Math.atan2(dx, dz) + Math.PI / 2;
@@ -187,6 +184,7 @@ export function createBeachLife(island, dust) {
     return false;
   }
 
+  const cn = new THREE.Vector3(), cq = new THREE.Quaternion();
   function update(dt, t, boy) {
     for (const c of crabs) {
       const bd = boy ? Math.hypot(boy.x - c.pos.x, boy.z - c.pos.z) : 99;
@@ -214,7 +212,7 @@ export function createBeachLife(island, dust) {
         for (const a of [0, 0.6, -0.6, 1.2, -1.2]) {
           const ca = Math.cos(a), sa = Math.sin(a);
           const dx = (ax * ca - az * sa) / al, dz = (ax * sa + az * ca) / al;
-          if (ok(c.pos.x + dx * 0.15, c.pos.z + dz * 0.15)) { moveTo(c, c.pos.x + dx, c.pos.z + dz, 1.5, dt); moved = true; break; }
+          if (freeFor(c, c.pos.x + dx * 0.15, c.pos.z + dz * 0.15)) { moveTo(c, c.pos.x + dx, c.pos.z + dz, 1.5, dt); moved = true; break; }
         }
         c.kick -= dt;
         if (c.kick <= 0) { c.kick = 0.12; dust?.puff(c.pos.x, c.pos.z, -ax / al, -az / al, 1, 0.35); }
@@ -224,6 +222,7 @@ export function createBeachLife(island, dust) {
         if (c.t <= 0) {
           const a = rnd() * 6.28, r = 0.2 + rnd() * 0.6;
           c.target.set(c.home.x + Math.cos(a) * r, 0, c.home.z + Math.sin(a) * r);
+          for (let n = 0; n < 8 && !freeFor(c, c.target.x, c.target.z); n++) { const a2 = rnd() * 6.28; c.target.set(c.home.x + Math.cos(a2) * r, 0, c.home.z + Math.sin(a2) * r); }
           c.state = 'walk'; c.t = 4;
         }
       } else if (c.state === 'walk') {
@@ -233,18 +232,24 @@ export function createBeachLife(island, dust) {
       c.hide += ((c.state === 'hide' ? 1 : 0) - c.hide) * Math.min(1, dt * (c.state === 'hide' ? 9 : 3));
       const y = terrain.at(c.pos.x, c.pos.z);
       c.root.position.set(c.pos.x, y - c.hide * 0.13 * c.k, c.pos.z);
-      c.root.rotation.y = c.yaw;
+      groundNormal(terrain, c.pos.x, c.pos.z, 0.08, cn);
+      c.root.quaternion.setFromAxisAngle(up, c.yaw).premultiply(cq.setFromUnitVectors(up, cn));
       c.root.visible = c.hide < 0.97;
-    c.hole.visible = c.hide > 0.02 || c.state === 'burrow' || c.state === 'emerge';
-      c.body.position.y = moving ? Math.abs(Math.sin(c.phase)) * 0.004 : Math.sin(t * 2 + c.i) * 0.001;
+      c.shadow.visible = c.hide < 0.1;
+      c.hole.visible = c.hide > 0.02 || c.state === 'burrow' || c.state === 'emerge';
+      c.body.position.y = moving ? Math.abs(Math.sin(c.phase)) * 0.003 : Math.sin(t * 2 + c.i) * 0.0008;
+      c.body.rotation.z = moving ? Math.sin(c.phase) * 0.04 : 0;
       for (const l of c.legs) {
         const ph = c.phase + l.i * 1.6 + (l.s > 0 ? 0 : Math.PI);
-        l.m.rotation.z = moving ? l.s * Math.max(0, Math.sin(ph)) * 0.35 : 0;
-        l.m.rotation.y = l.base + (moving ? Math.cos(ph) * 0.25 : 0);
+        const idle = Math.max(0, Math.sin(t * 0.7 + c.i * 3 + l.i * 2.1 + l.s) - 0.93) * 4;
+        l.m.rotation.z = moving ? l.s * Math.max(0, Math.sin(ph)) * 0.3 : l.s * idle * 0.25;
+        l.m.rotation.y = l.base + (moving ? Math.cos(ph) * 0.22 : idle * 0.1);
       }
       c.claws.forEach((m, j) => {
-        const wave = c.state === 'flee' ? 0.5 : Math.max(0, Math.sin(t * 1.3 + c.i * 2 + j)) * 0.35;
+        const wave = c.state === 'flee' ? 0.45 : Math.max(0, Math.sin(t * 1.1 + c.i * 2 + j * 1.7)) * 0.25;
         m.rotation.x = -wave;
+        m.rotation.y = (j ? 1 : -1) * Math.sin(t * 0.8 + c.i + j) * 0.08;
+        m.userData.finger.rotation.z = (j ? -1 : 1) * Math.max(0, Math.sin(t * 2.2 + c.i + j)) * 0.35;
       });
     }
   }
@@ -253,5 +258,5 @@ export function createBeachLife(island, dust) {
     for (const c of crabs) { c.pos.copy(c.home); c.state = 'idle'; c.t = 0.5; c.hide = 0; c.frozen = false; }
   }
   update(0, 0, null);
-  return { group, crabs, meshes, clusters, showcase, update, reset, count: placed.length, sandy };
+  return { group, crabs, meshes, clusters, showcase, update, reset, count: placed.length, sandy, spots, freeFor };
 }

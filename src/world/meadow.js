@@ -6,24 +6,28 @@ import { paintU, PAINT_LIGHT, GOUACHE_GLSL, matte, matteShader } from './painter
 import { CLOUD_GLSL } from './expansionTerrain.js';
 import { Craft } from './craft.js';
 import { woodify } from './woodMat.js';
+import { flowerCluster } from './plants.js';
+import { hitsCollider } from './clearance.js';
 
 const C = (h) => new THREE.Color(h);
 
-function grassTuft() {
-  const R = rng(7), G = new Geo();
-  const root = C(0x5a8a2e), mid = C(0x76a838), tip = C(0xa8cc52);
+function grassTuft(seed = 7) {
+  const R = rng(seed), G = new Geo();
+  const root = C(0x3e6a24), mid = C(0x6e9e38), tip = C(0xaec860), dryC = C(0xc8c080);
   const c = new THREE.Color();
-  for (let b = 0; b < 7; b++) {
-    const a = R() * 6.28, r = R() * 0.13;
+  for (let b = 0; b < 8; b++) {
+    const a = R() * 6.28, r = Math.sqrt(R()) * 0.14;
     const ox = Math.cos(a) * r, oz = Math.sin(a) * r;
-    const h = 0.32 + R() * 0.26, w = 0.008 + R() * 0.005, lean = 0.14 + R() * 0.16;
+    const h = 0.28 + R() * 0.32, w = 0.008 + R() * 0.006, lean = 0.12 + R() * 0.2;
     const dir = R() * 6.28, dx = Math.cos(dir), dz = Math.sin(dir);
+    const dry = R() < 0.1, tone = 0.9 + R() * 0.18;
     const base = G.p.length / 3, seg = 3;
     for (let s = 0; s <= seg; s++) {
       const t = s / seg;
-      if (t < 0.5) c.copy(root).lerp(mid, t * 2); else c.copy(mid).lerp(tip, (t - 0.5) * 2);
-      const x = ox + dx * lean * t * t, y = h * t * (1 - 0.22 * t), z = oz + dz * lean * t * t;
-      const ww = w * (1 - t * 0.97);
+      if (t < 0.5) c.copy(root).lerp(mid, t * 2); else c.copy(mid).lerp(dry ? dryC : tip, (t - 0.5) * 2);
+      c.multiplyScalar(tone);
+      const x = ox + dx * lean * t * t, y = h * t * (1 - 0.28 * t), z = oz + dz * lean * t * t;
+      const ww = w * Math.pow(1 - t, 0.8) + 0.0004;
       G.v(x - dz * ww, y, z + dx * ww, dx * 0.2, 1, dz * 0.2, c, t);
       G.v(x + dz * ww, y, z - dx * ww, dx * 0.2, 1, dz * 0.2, c, t);
       if (s < seg) { const i = base + s * 2; G.i.push(i, i + 1, i + 2, i + 1, i + 3, i + 2); }
@@ -59,39 +63,6 @@ function grassMaterial(wind) {
   };
   m.customProgramCacheKey = () => 'meadow-grass-v14';
   return m;
-}
-
-function flowerGeo(kind) {
-  const R = rng(kind === 'daisy' ? 3 : 5), G = new Geo();
-  const stem = C(0x6a9a34), white = C(0xffffff), eye = C(0xf6c030);
-  const o = new THREE.Vector3(), d = new THREE.Vector3(), s = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-  const n = 2;
-  for (let i = 0; i < n; i++) {
-    const a = R() * 6.28, r = 0.05 + R() * 0.12;
-    const h = (kind === 'daisy' ? 0.5 : 0.46) * (0.9 + R() * 0.3);
-    const bx = Math.cos(a) * r * 0.4, bz = Math.sin(a) * r * 0.4, tx = Math.cos(a) * r, tz = Math.sin(a) * r;
-    for (const [px, pz] of [[0.006, 0], [0, 0.006]]) {
-      const i0 = G.v(bx - px, 0, bz - pz, 0, 1, 0, stem, 0), i1 = G.v(bx + px, 0, bz + pz, 0, 1, 0, stem, 0);
-      const i2 = G.v(tx + px, h, tz + pz, 0, 1, 0, stem, 1), i3 = G.v(tx - px, h, tz - pz, 0, 1, 0, stem, 1);
-      G.quad(i0, i1, i2, i3);
-    }
-    const petals = kind === 'daisy' ? 6 : 5, pr = kind === 'daisy' ? 0.055 : 0.042;
-    const tilt = 0.5 + R() * 0.4, rot = R() * 6.28;
-    o.set(tx, h, tz);
-    for (let k = 0; k < petals; k++) {
-      const b = k / petals * 6.28 + rot;
-      d.set(Math.cos(b), Math.sin(b) * tilt + (kind === 'daisy' ? 0.05 : 0.3), Math.sin(b)).normalize();
-      s.set(-Math.sin(b), 0, Math.cos(b));
-      G.leaf(o, d, s, pr, pr * (kind === 'daisy' ? 0.38 : 0.5), white, white, up, 1);
-    }
-    const c0 = G.v(tx, h + 0.008, tz, 0, 1, 0, eye, 1);
-    const ring = [];
-    for (let k = 0; k < 6; k++) { const b = k / 6 * 6.28; ring.push(G.v(tx + Math.cos(b) * pr * 0.3, h + 0.006, tz + Math.sin(b) * pr * 0.3, 0, 1, 0, eye, 1)); }
-    for (let k = 0; k < 6; k++) G.tri(c0, ring[k], ring[(k + 1) % 6]);
-    o.set(bx, 0.05, bz); d.set(Math.cos(a), 0.8, Math.sin(a)).normalize(); s.set(-Math.sin(a), 0, Math.cos(a));
-    G.leaf(o, d, s, 0.14, 0.02, stem, C(0x7fa04a), up, 0.3);
-  }
-  return G.build();
 }
 
 export function meadowWeight(x, z) {
@@ -180,7 +151,8 @@ export function createMeadow(ctx) {
   for (let tries = 0; tries < 1500 && bushes.length < 34; tries++) {
     const x = MEADOW.x + (R() * 2 - 1) * (MEADOW.rx + 1), z = MEADOW.z + (R() * 2 - 1) * (MEADOW.rz + 1);
     if (meadowWeight(x, z) < 0.6 || !clearTrail(x, z, 1.0) || nearTree(x, z, 0.8) || ground(x, z) < 2) continue;
-    if (rocks.some((r) => Math.hypot(r.x - x, r.z - z) < r.s + 0.6)) continue;
+    if (rocks.some((r) => Math.hypot(r.x - x, r.z - z) < r.s * 1.2 + 0.8)) continue;
+    if (bushes.some((b) => Math.hypot(b.x - x, b.z - z) < 1.4) || hitsCollider(colliders, x, z, 0.8)) continue;
     bushes.push({ x, y: ground(x, z) - 0.08, z, s: 0.7 + R() * 0.7, ry: R() * 6.28 });
   }
   out.add(instanced(bushGeo(), leafMaterial(wind, { amp: 0.04, key: 'bush', cards: true }), bushes, (b, i, m) => { q.setFromAxisAngle(Y, b.ry); m.compose(p.set(b.x, b.y, b.z), q, sc.setScalar(b.s)); }, { cast: true }));
@@ -206,41 +178,57 @@ export function createMeadow(ctx) {
     if (R() > w) continue;
     const bd = Math.hypot(px - benchX, pz - benchZ);
     if (bd < 0.35) continue;
+    if (rocks.some((r) => Math.hypot(r.x - px, r.z - pz) < r.s * 0.95)) continue;
     const key = Math.floor(px / 8) + ',' + Math.floor(pz / 8);
     if (!chunks.has(key)) chunks.set(key, []);
     chunks.get(key).push([px, y - 0.03, pz, (0.55 + 0.45 * w) * (0.3 + 0.7 * ss(edge, -0.55, 0.8)) * (0.35 + 0.65 * ss(bd, 0.6, 1.6))]);
   }
-  const tg = grassTuft(), gm = grassMaterial(wind);
-  let grassCount = 0;
+  const tgs = [grassTuft(7), grassTuft(19), grassTuft(31)], gm = grassMaterial(wind);
+  let grassCount = 0, ci = 0;
   for (const list of chunks.values()) {
     grassCount += list.length;
-    out.add(instanced(tg, gm, list, ([x, y, z, k], i, m, im) => {
+    out.add(instanced(tgs[ci++ % 3], gm, list, ([x, y, z, k], i, m, im) => {
       const s = (0.8 + R() * 0.5) * k;
       q.setFromAxisAngle(Y, R() * 6.28);
-      m.compose(p.set(x, y, z), q, sc.set(s * 1.3, s * (0.8 + fbm2(x * 0.3, z * 0.3, 2) * 0.6), s * 1.3));
+      m.compose(p.set(x, y, z), q, sc.set(s * 1.3, s * (0.65 + fbm2(x * 0.35, z * 0.35, 2) * 0.9), s * 1.3));
       const n = fbm2(x * 0.18 + 4, z * 0.18, 2);
-      im.setColorAt(i, col.setRGB(0.95 + n * 0.1, 0.97 + n * 0.06, 0.92 + (1 - n) * 0.08));
+      const n2 = fbm2(x * 0.6 + 9, z * 0.6, 2);
+      im.setColorAt(i, col.setRGB(0.86 + n * 0.24 + n2 * 0.06, 0.92 + n * 0.12, 0.84 + (1 - n) * 0.14));
     }));
   }
 
   // 雏菊与野花
   const daisies = [], wild = [];
-  for (let c = 0; c < 140; c++) {
+  for (let c = 0; c < 190; c++) {
     const cx = MEADOW.x + (R() * 2 - 1) * MEADOW.rx, cz = MEADOW.z + (R() * 2 - 1) * MEADOW.rz;
     const isD = c % 3 !== 2 && c % 5 !== 4;
-    const hue = [0xffd84a, 0xff8a68, 0xffe27a, 0xffd84a][c % 4];
-    const n = 6 + Math.floor(R() * 8);
+    const hue = [0xf0cc50, 0xe8907a, 0xf2dc84, 0xa8a8d8][c % 4];
+    const n = 10 + Math.floor(R() * 10);
     for (let i = 0; i < n; i++) {
       const a = R() * 6.28, d = Math.sqrt(R()) * 1.3, x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
       if (meadowWeight(x, z) < 0.7 || !clearTrail(x, z, 0.1) || nearTree(x, z, 0.3)) continue;
       const y = ground(x, z);
       if (y < 1.5 || terrain.normalY(x, z, 0.2) < 0.8) continue;
+      if (hitsCollider(colliders, x, z, 0.3) || bushes.some((b) => Math.hypot(b.x - x, b.z - z) < 0.6 * b.s + 0.1)) continue;
+      if ((isD ? daisies : wild).some((o) => Math.abs(o[0] - x) < 0.18 && Math.hypot(o[0] - x, o[2] - z) < 0.18)) continue;
       (isD ? daisies : wild).push([x, y - 0.02, z, hue]);
     }
   }
   const fm = leafMaterial(wind, { amp: 0.12, key: 'flower', tintMask: true });
-  out.add(instanced(flowerGeo('daisy'), fm, daisies, ([x, y, z], i, m, im) => { q.setFromAxisAngle(Y, R() * 6.28); m.compose(p.set(x, y, z), q, sc.setScalar(0.85 + R() * 0.4)); im.setColorAt(i, col.set(0xffffff)); }));
-  out.add(instanced(flowerGeo('wild'), fm, wild, ([x, y, z, h], i, m, im) => { q.setFromAxisAngle(Y, R() * 6.28); m.compose(p.set(x, y, z), q, sc.setScalar(1.0 + R() * 0.4)); im.setColorAt(i, col.set(h)); }));
+  const daisyMesh = instanced(flowerCluster('daisy', { seed: 3, h: 0.48, pr: 0.055, n: 2, spread: 0.14 }), fm, daisies, ([x, y, z], i, m, im) => { q.setFromAxisAngle(Y, R() * 6.28); m.compose(p.set(x, y, z), q, sc.setScalar(0.85 + R() * 0.4)); im.setColorAt(i, col.set(0xffffff)); }); out.add(daisyMesh);
+  const wildMesh = instanced(flowerCluster('wild', { seed: 5, h: 0.44, pr: 0.045, n: 2, spread: 0.14 }), fm, wild, ([x, y, z, h], i, m, im) => { q.setFromAxisAngle(Y, R() * 6.28); m.compose(p.set(x, y, z), q, sc.setScalar(1.0 + R() * 0.4)); im.setColorAt(i, col.set(h)); }); out.add(wildMesh);
 
-  return { group: out, trees, hero, bench, rocks, counts: { grass: grassCount, daisies: daisies.length, wild: wild.length, trees: placed.length } };
+  const cull = () => {
+    const m = new THREE.Matrix4();
+    for (const im of [daisyMesh, wildMesh]) {
+      let n = 0;
+      for (let i = 0; i < im.count; i++) {
+        im.getMatrixAt(i, m);
+        if (hitsCollider(colliders, m.elements[12], m.elements[14], 0.3)) continue;
+        im.setMatrixAt(n, m); im.getColorAt(i, col); im.setColorAt(n, col); n++;
+      }
+      im.count = n; im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true;
+    }
+  };
+  return { group: out, trees, hero, bench, rocks, cull, counts: { grass: grassCount, daisies: daisies.length, wild: wild.length, trees: placed.length } };
 }
