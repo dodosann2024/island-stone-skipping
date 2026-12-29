@@ -362,17 +362,18 @@ export function terrainMaterial() {
         float bedK = smoothstep(uLagY, uLagY - .08, vTW.y) * vT.w;
         if (bedK > 0.) {
           vec3 pc = rCell(sp * 5.);
-          float peb2 = (1. - smoothstep(.25, .45, pc.x)) * step(.45, pc.z);
-          vec3 bed2 = mix(vec3(.55, .47, .3), vec3(.36, .32, .24), peb2) * (.85 + .3 * sNoise(sp * 2.));
+          float peb2 = (1. - smoothstep(.2, .35, pc.x)) * step(.5, pc.z) * smoothstep(.3, .55, sNoise(sp * .8 + 3.));
+          vec3 bed2 = mix(vec3(.55, .45, .29), vec3(.4, .34, .24), peb2) * (.88 + .24 * sNoise(sp * 2.));
           // 水下成片的石块
           vec3 bc = rCell(sp * 1.1 + (sNoise(sp * 2.) - .5) * .4);
-          float clump = smoothstep(.45, .6, sNoise(sp * .4 + 7.));
+          float clump = smoothstep(.35, .5, sNoise(sp * .4 + 7.));
           float stoneB = (1. - smoothstep(.28, .36, bc.x)) * step(.5, bc.z) * clump;
           float stoneS = (1. - smoothstep(.3, .46, bc.x)) * step(.5, bc.z) * clump;
-          bed2 *= mix(vec3(1.), vec3(.7, .72, .8), stoneS * .6);
-          vec3 stC = mix(vec3(.3, .3, .24), vec3(.46, .38, .26), fract(bc.z * 7.)) * (1.15 - bc.x);
+          bed2 *= mix(vec3(1.), vec3(.82, .84, .88), stoneS * .4 * (1. - smoothstep(uLagY - .25, uLagY - .6, vTW.y)));
+          vec3 stC = mix(vec3(.4, .38, .3), vec3(.52, .44, .32), fract(bc.z * 7.)) * (1.1 - bc.x * .6);
+          stoneB *= 1. - smoothstep(uLagY - .25, uLagY - .6, vTW.y);
           bed2 = mix(bed2, stC, stoneB);
-          outC = mix(outC, bed2, bedK * .8);
+          outC = mix(outC, bed2, bedK);
         }
         outC *= .92 + .16 * texture2D(uBrush, sp * .35).r;
         diffuseColor.rgb = outC;
@@ -391,7 +392,21 @@ export function terrainMaterial() {
         }
         ${PAINT_LIGHT}
         ${GOUACHE_GLSL}
-        if (vT.w > .5) { if (vT.x > .3) { ${LAKE_FILL} ${lakeRockPaint('vT.x', 'vTW')} } ${lakeLight('vTW')} ${LAKE_HAZE} }
+        if (vT.w > .5) {
+          if (vT.x > .3) { ${lakeRockPaint('smoothstep(.3, .7, vT.x)', 'vTW', 'vTN')} }
+          // 清透浅滩下的沙石与焦散
+          float bk = smoothstep(uLagY, uLagY - .1, vTW.y) * (1. - uCaveDusk * .85);
+          if (bk > 0.) {
+            float dep = uLagY - vTW.y;
+            vec3 bedC = pow(diffuseColor.rgb, vec3(.4545));
+            bedC = mix(bedC * vec3(.86, .92, .84), bedC * vec3(.5, .8, .82), smoothstep(.05, .6, dep));
+            float ca = caustic(sp * .6, uShoreT * .8);
+            float net = smoothstep(.15, .55, ca) * .65 + smoothstep(.5, .9, ca) * .35;
+            float ck = smoothstep(.04, .2, dep) * (1. - smoothstep(.35, .9, dep) * .75) * (.45 + .55 * smoothstep(.25, .65, sNoise(sp * .3 + uShoreT * .03)));
+            bedC += vec3(.95, 1., .85) * net * ck * .38 * (1. - bedC * .4);
+            outgoingLight = mix(outgoingLight, lakeLin(bedC), bk);
+          }
+          ${lakeLight('vTW')} ${LAKE_HAZE} }
         #include <opaque_fragment>`);
     matteShader(sh);
   };
