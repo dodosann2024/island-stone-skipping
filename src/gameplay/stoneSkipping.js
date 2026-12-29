@@ -1,43 +1,108 @@
 import * as THREE from 'three';
-import { blendPose, FINGER_CURL } from '../character/rig.js';
+import { blendPose } from '../character/rig.js';
 import { glowTexture } from '../world/island.js';
-import { THROW_TIMELINE, sampleThrowClip, applyThrowRightHand } from '../character/throwPose.js';
+import { THROW_TIMELINE, sampleThrowClip, applyThrowRightHand, stoneGripTransform, STONE_THICKNESS } from '../character/throwPose.js';
 import { createPebble } from './pebble.js';
 import { GROTTO, CAVE, lakeD, onDock, lagoonWaterY } from '../world/expansionLayout.js';
 
 const G = 9.8;
 
-// 投掷参数：蓄力与角度决定初速度和入射角
+// 投掷参数：蓄力与角度决定初速度和入手角
 export function launchParams(power, angle) {
   const speed = 4.5 + power * 13.5;
+  // 物理上用于判定弹跳质量的参考抬升，与 v1.2 保持一致；飞行轨迹本身由 firstSegment 生成
   const lift = -0.06 + angle * 0.34;
-  return { speed, lift };
+  // 实际落水角约 12–22°：角度越高，轨迹越平
+  const attack = THREE.MathUtils.degToRad(21 - 8 * angle);
+  return { speed, lift, attack };
 }
 
-// 纯物理模拟，预览与实际共用
 export const SWEET = [0.72, 0.9];
 export const inSweet = (power) => power >= SWEET[0] && power <= SWEET[1];
 
-export function simulate(origin, dir, power, angle, isWater, onEvent, minDist = 0, bonus = 0, waterY = 0, groundAt = null) {
-  const { speed, lift } = launchParams(power, angle);
-  const p = origin.clone();
-  const h0 = origin.y - waterY;
-  const v = dir.clone().multiplyScalar(speed);
-  v.y = speed * lift;
-  // 保证第一跳落在开阔水面：必要时抬高出手弧线
-  const fall = (vy) => (vy + Math.sqrt(vy * vy + 2 * G * h0)) / G;
-  if (minDist > 0 && fall(v.y) * speed < minDist) {
-    const T = minDist / speed;
-    v.y = (0.5 * G * T * T - h0) / T;
+// 首段“反向抛物线”：出手即向下，随后逐渐放平，贴上水面。全程不高于出手点。
+function concave(h, dist, bend) {
+  const mean = h / dist, k = (mean * bend) / dist;
+  return { at: (s) => h - mean * (1 + bend) * s + k * s * s, entry: Math.atan(mean * (1 - bend)) };
+}
+
+function firstSegment(h0, power, angle, attack, minDist, clearance) {
+  const bend = 0.2;
+  // 蓄力越大首段越远；落水角随蓄力与角度在约 12–22° 之间变化
+  const tanE = Math.tan(attack) * (1.1 - 0.25 * power);
+  const free0 = Math.max(0.8, (h0 * (1 - bend)) / tanE);
+  // 需要越过障碍时，落点仍随蓄力和角度略微外推
+  const dist = minDist > 0 ? Math.max(free0, minDist + 0.7 * power + 0.4 * angle) : free0;
+  const free = concave(h0, dist, bend);
+  if (!clearance) return { dist, height: free.at, entry: free.entry };
+  // 逐渐收小下凹，尽量用一条曲线越过桥面或岸坡
+  const clears = (f) => {
+    for (let s = 0.05; s < dist; s += 0.05) if (clearance(s) > f(s)) return false;
+    return true;
+  };
+  for (let b = bend; b >= -1e-6; b -= 0.05) {
+    const c = concave(h0, dist, Math.max(0, b));
+    if (clears(c.at)) return { dist, height: c.at, entry: c.entry };
   }
+  // 桥面或岸坡过高：先低缓掠过障碍，再从障碍末端以同样的下凹曲线入水
+  let lip = 0.05, slope = Infinity;
+  for (let s = 0.05; s < dist; s += 0.05) {
+    const y = Math.min(clearance(s), h0);
+    if (y <= 0) continue;
+    slope = Math.min(slope, (h0 - y) / s);
+    if (h0 * (1 - s / dist) < y) lip = s;
+  }
+  lip = Math.min(lip, dist - 0.3);
+  const yLip = h0 - Math.max(0, slope) * lip;
+  const tail = concave(yLip, dist - lip, bend);
+  return { dist, height: (s) => (s <= lip ? h0 - Math.max(0, slope) * s : tail.at(s - lip)), entry: tail.entry };
+}
+
+// 纯物理模拟，预览与实际共用
+export function simulate(origin, dir, power, angle, isWater, onEvent, minDist = 0, bonus = 0, waterY = 0, groundAt = null, clearAt = null) {
+  const { speed, lift, attack } = launchParams(power, angle);
+  const p = origin.clone();
+  const h0 = Math.max(0.05, origin.y - waterY);
+  const v = dir.clone().multiplyScalar(speed);
+  // 弹跳判定沿用原先的参考入射角，保持各力度/角度下的跳数
+  let vy0 = speed * lift;
+  const fall = (vy) => (vy + Math.sqrt(vy * vy + 2 * G * h0)) / G;
+  if (minDist > 0 && fall(vy0) * speed < minDist) {
+    const T = minDist / speed;
+    vy0 = (0.5 * G * T * T - h0) / T;
+  }
+  const refEntry = Math.atan2(Math.sqrt(vy0 * vy0 + 2 * G * h0), speed);
+
+  const surf = clearAt || (groundAt ? (x, z) => (isWater(x, z) ? -1 : groundAt(x, z)) : null);
+  const cache = new Map();
+  const clearance = surf ? (s) => {
+    const key = Math.round(s * 20);
+    if (!cache.has(key)) {
+      const y = surf(origin.x + dir.x * key / 20, origin.z + dir.z * key / 20);
+      cache.set(key, y > waterY ? y - waterY + 0.03 : -1);
+    }
+    return cache.get(key);
+  } : null;
+  const seg = firstSegment(h0, power, angle, attack, minDist, clearance);
+
   const path = [p.clone()];
   const hits = [];
   const dt = 1 / 120;
-  let skips = 0, t = 0;
+  const steps = Math.max(4, Math.round(seg.dist / speed / dt));
+  const hs0 = seg.dist / (steps * dt);
+  v.set(dir.x * hs0, 0, dir.z * hs0);
+  let skips = 0, t = 0, n = 0;
   while (t < 8) {
-    v.y -= G * dt;
-    p.addScaledVector(v, dt);
+    n++;
     t += dt;
+    if (n <= steps) {
+      const s = seg.dist * (n / steps);
+      p.set(origin.x + dir.x * s, waterY + (n === steps ? 0 : Math.max(1e-3, seg.height(s))), origin.z + dir.z * s);
+      if (n === steps) v.set(dir.x * speed, -speed * Math.tan(refEntry), dir.z * speed);
+    } else {
+      v.y -= G * dt;
+      p.addScaledVector(v, dt);
+    }
     if (groundAt && p.y > waterY && p.y < groundAt(p.x, p.z)) {
       // 撞上对岸或崖壁
       p.y = groundAt(p.x, p.z);
@@ -49,10 +114,9 @@ export function simulate(origin, dir, power, angle, isWater, onEvent, minDist = 
       const hs = Math.hypot(v.x, v.z);
       const entry = Math.atan2(-v.y, hs);
       // 入射角越小、速度越高越容易弹起
-      // 为越过栈桥而抬高的首段弧线，入水时按正常平抛计算
-      const e = skips === 0 && minDist > 0 ? Math.min(entry, 0.22 + angle * 0.3) : entry;
+      const e = n === steps && minDist > 0 ? Math.min(entry, 0.22 + angle * 0.3) : entry;
       const quality = THREE.MathUtils.clamp(1 - (e - 0.14) / 0.5 + bonus, 0, 1);
-      if (hs < 3.8 - bonus * 4 - (groundAt ? 0.8 : 0) || quality <= 0.02 || skips >= 16 || (skips === 0 && power < 0.15)) { onEvent?.('sink', p.clone(), t, hs); break; }
+      if (hs < 3.8 - bonus * 4 - (groundAt ? 0.8 : 0) || quality <= 0.02 || skips >= 16 || (skips === 0 && power < 0.15)) { onEvent?.('sink', p.clone(), t, hs); path.push(p.clone()); break; }
       skips++;
       hits.push(p.clone());
       onEvent?.('skip', p.clone(), t, hs);
@@ -66,7 +130,7 @@ export function simulate(origin, dir, power, angle, isWater, onEvent, minDist = 
     }
     path.push(p.clone());
   }
-  return { path, hits, skips, time: t };
+  return { path, hits, skips, time: t, first: steps, entry: seg.entry };
 }
 
 
@@ -240,6 +304,7 @@ export class StoneSkipping {
     this.best = Number(localStorage.getItem('island.best') || 0);
     this.fx = new WaterFX(scene);
     this.stone = createPebble();
+    this.stone.scale.set(1, STONE_THICKNESS, 1);
     this.stone.visible = false;
     scene.add(this.stone);
     // 飞行时的细白拖尾与闪光，远处也看得清
@@ -345,7 +410,6 @@ export class StoneSkipping {
     this.animT = 0;
     this.enterT = 0;
     this.releaseStartT = THROW_TIMELINE.stages.coil[1];
-    this.gripLocal = null;
     this.earlyBlendDur = 0;
     this.earlyBlendT = 0;
     this.releaseFromT = 0;
@@ -370,7 +434,8 @@ export class StoneSkipping {
     }
     const d = this.dir();
     const r = new THREE.Vector3(-d.z, 0, d.x);
-    return this.boy.position.clone().addScaledVector(d, 0.34).addScaledVector(r, 0.24).add(new THREE.Vector3(0, 0.38, 0));
+    // 石子不在手中时使用预计脱手点
+    return this.boy.position.clone().addScaledVector(d, 0.56).addScaledVector(r, 0.35).add(new THREE.Vector3(0, 0.45, 0));
   }
 
   // 第一跳必须越过栈桥尽头或岸线，落在开阔水面
@@ -383,15 +448,21 @@ export class StoneSkipping {
     }
     if (this.pier) {
       // 栈桥上始终越过桥头
-      const toEnd = (this.pierEnd + 1.8 - o.z) / Math.max(0.5, d.z);
-      return Math.max(toEnd, need + 1.5);
+      const toEnd = (this.pierEnd + 0.8 - o.z) / Math.max(0.5, d.z);
+      return Math.max(toEnd, need + 0.7);
     }
-    return need > 0 ? need + 1.0 : 0;
+    return need > 0 ? need + 0.7 : 0;
   }
 
   run(onEvent, exactOrigin = false) {
     const o = this.origin(exactOrigin), d = this.dir();
-    return simulate(o, d, this.power, this.angle, this.isWater, onEvent, this.minDist(o, d), this.special ? 0.08 : 0, this.waterY, this.lake ? this.lakeGround : null);
+    const feet = this.boy.position.y;
+    const clearAt = (x, z) => {
+      if (this.isWater(x, z)) return this.waterY - 1;
+      const top = this.island.getTerrainHeight(x, z);
+      return Math.max(this.island.terrain.at(x, z), top <= feet + 0.15 ? top : feet);
+    };
+    return simulate(o, d, this.power, this.angle, this.isWater, onEvent, this.minDist(o, d), this.special ? 0.08 : 0, this.waterY, this.lake ? this.lakeGround : null, clearAt);
   }
 
   poseFor(pose, dt = 1 / 60) {
@@ -431,40 +502,15 @@ export class StoneSkipping {
   // 松手后需完整走完阶段四(1.05-1.20s 下肢腰胯发力) + 阶段五(1.20-1.40s 低位侧手横扫) 至阶段六(1.40s 释放)
   get throwTime() { return Math.max(0.28, THROW_TIMELINE.release - (this.releaseStartT ?? 1.05)); }
 
-  // 右手局部空间中，拇指、食指、中指捏点中心
-  pinchCenterLocal(hand) {
-    const B = this.boy.rig.bones;
-    const need = ['RightHandThumb3', 'RightHandThumb4', 'RightHandIndex2', 'RightHandIndex3', 'RightHandMiddle2', 'RightHandMiddle3'];
-    if (need.some((n) => !B[n])) return null;
-    this.boy.root.updateMatrixWorld(true);
-    const inv = hand.matrixWorld.clone().invert();
-    const lp = (n) => B[n].getWorldPosition(new THREE.Vector3()).applyMatrix4(inv);
-    const thumb = lp('RightHandThumb3').lerp(lp('RightHandThumb4'), 0.55);
-    const index = lp('RightHandIndex2').lerp(lp('RightHandIndex3'), 0.55);
-    const middle = lp('RightHandMiddle2').lerp(lp('RightHandMiddle3'), 0.62);
-    // 石片中心落在拇指与中指之间、略靠食指一侧，使三指都接触石片
-    return thumb.clone().multiplyScalar(0.34).addScaledVector(middle, 0.40).addScaledVector(index, 0.26);
-  }
-
-  // 卵石捏在右手指尖内侧
+  // 卵石固定在右手局部空间的握持位置，蓄力与横扫全程不滑动
   holdStone() {
     const hand = this.boy.rig.bones.HandR;
     if (this.stone.parent !== hand) hand.add(this.stone);
-    this.stone.scale.setScalar(1);
-    const c = FINGER_CURL.Right;
-    if (c) {
-      // 扁平石片夹在掌心侧的三指捏点：中指指腹托底、拇指压顶、食指包住外缘。
-      // 位置由当前握持指节在手骨局部空间的实际位置决定，并在释放前锁定，避免手指弹开时石片跟着滑走。
-      if (!this.gripLocal || (this.animT || 0) < 1.34) {
-        const local = this.pinchCenterLocal(hand);
-        if (local) this.gripLocal = local;
-      }
-      if (this.gripLocal) this.stone.position.copy(this.gripLocal);
-      else {
-        const i1 = c.segs.Index1;
-        this.stone.position.copy(i1.p).addScaledVector(c.dir, 0.026).addScaledVector(c.palm, 0.024);
-      }
-      this.stone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), c.palm);
+    this.stone.scale.set(1, STONE_THICKNESS, 1);
+    const grip = stoneGripTransform();
+    if (grip) {
+      this.stone.position.copy(grip.position);
+      this.stone.quaternion.copy(grip.quaternion);
     } else {
       this.stone.position.set(0.0, -0.1, 0.02);
       this.stone.rotation.set(0, 0.3, Math.PI / 2);
@@ -474,17 +520,16 @@ export class StoneSkipping {
 
   freeStone() {
     if (this.stone.parent !== this.scene) this.scene.add(this.stone);
-    this.stone.scale.setScalar(1);
+    this.stone.scale.set(1, STONE_THICKNESS, 1);
   }
 
   showArc(on) { this.arc.visible = this.arcGlow.visible = on; if (!on) this.marker.visible = false; }
 
   preview() {
-    const sim = this.run();
+    // 瞄准点从手中石子出发，与飞行使用同一模拟
+    const sim = this.run(null, true);
     const first = sim.hits[0];
-    let end = sim.path.length - 1;
-    if (first) end = sim.path.findIndex((q, i) => i > 0 && q.y <= this.waterY + 0.0001);
-    if (end < 1) end = sim.path.length - 1;
+    const end = Math.max(1, Math.min(sim.first, sim.path.length - 1));
     const M = _M;
     const sweet = inSweet(this.power);
     this.arc.material.color.set(sweet ? 0xfff6c8 : 0xffe2a0);
@@ -554,6 +599,7 @@ export class StoneSkipping {
     // 从指尖平滑接入飞行轨迹
     this.boy.root.updateMatrixWorld(true);
     this.handOff = this.stone.parent !== this.scene ? this.stone.getWorldPosition(new THREE.Vector3()).sub(this.sim.path[0]) : new THREE.Vector3();
+    this.handOffQ = this.stone.getWorldQuaternion(new THREE.Quaternion());
     this.freeStone();
     this.stone.position.copy(this.sim.path[0]).add(this.handOff);
     this.glint.position.copy(this.stone.position);
@@ -595,8 +641,8 @@ export class StoneSkipping {
       this.aimYaw = THREE.MathUtils.clamp(this.aimYaw + aimInput * dt * 1.2, -lim, lim);
       this.angle = THREE.MathUtils.clamp(this.angle + angleInput * dt * 0.8, 0, 1);
       this.boy.yaw = this.baseYaw + this.aimYaw;
-      this.preview();
       this.holdStone();
+      this.preview();
       this.stone.visible = this.t > 0.08;
       this.hud.setCharge(this.power, this.angle, inSweet(this.power));
     } else if (this.state === 'throw') {
@@ -628,6 +674,12 @@ export class StoneSkipping {
       };
       atF(fIdx, this.stone.position);
       this.stone.rotation.set(0.15, this.t * 40, 0);
+      // 脱手时从握持朝向平滑转入平飞
+      const spin = THREE.MathUtils.smoothstep(this.t, 0, 0.12);
+      if (spin < 1 && this.handOffQ) {
+        _qt.copy(this.stone.quaternion);
+        this.stone.quaternion.slerpQuaternions(this.handOffQ, _qt, spin);
+      }
       this.glint.position.copy(this.stone.position);
       for (let k = 0; k < this.trailN; k++) {
         const st = this.lake ? 3 : 1;

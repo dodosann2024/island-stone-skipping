@@ -179,10 +179,10 @@ function evalParamsAt(tSec) {
   for (const name of VEC_KEYS) k[name] = CURVES[name].map((c) => curve(c, u, false));
   k.knee = Math.max(8, Math.min(104, k.knee));
   k.heel = Math.max(0, Math.min(0.65, k.heel));
-  // 手指释放精确时间窗：1.36s 开始快速拨指，1.40s 释放达到展开，1.48s 后过渡到放松
-  if (tSec < 1.35) k.finger = 0;
-  else if (tSec < 1.43) k.finger = smooth((tSec - 1.35) / 0.08);
-  else if (tSec < 1.75) k.finger = 1 + smooth((tSec - 1.43) / 0.32);
+  // 手指释放精确时间窗：1.37s 开始快速拨指，约 1.44s 完全展开，随后过渡到放松
+  if (tSec < 1.37) k.finger = 0;
+  else if (tSec < 1.44) k.finger = smooth((tSec - 1.37) / 0.07);
+  else if (tSec < 1.75) k.finger = 1 + smooth((tSec - 1.44) / 0.31);
   else k.finger = 2;
   // 蓄腕保持到横扫末段，再在释放前约 80ms 内快速摔腕（手腕从后扣突然甩直）
   {
@@ -281,14 +281,16 @@ function buildPose(k) {
 const FINGER_SHAPES = {
   // 蓄力与横扫握持：中指托住石片底面，拇指平压上面，食指包住外缘准备拨转
   stoneGrip: {
-    // 三指捏持：不要握成拳头。中指与食指半屈托住/包住石片外缘，拇指对掌压在石片上面，石片露在指间可见
-    Index: [30, 36, 22],
-    Middle: [34, 40, 24],
-    Ring: [50, 60, 38],
-    Pinky: [56, 64, 40],
-    Thumb: [12, 16, 12],
-    opp: 30,
-    spread: -2,
+    Index: [24.3, 66.1, 46],
+    Middle: [26.5, 15, 19.2],
+    Ring: [42.6, 55.4, 34.1],
+    Pinky: [46.9, 59.7, 35.8],
+    Thumb: [3.5, 0, 5],
+    opp: 10,
+    spread: 0,
+    // 各指根部绕掌心法线的外展与绕指骨轴向的少量旋转，单位：度
+    abd: { Thumb: 4.9, Index: 10, Middle: -14, Ring: 4, Pinky: 6 },
+    twist: { Thumb: 0.4, Index: -10 },
   },
   // 阶段六释放瞬间：食指主动弹直拨转石片，拇指/中指同步松开
   stoneRelease: {
@@ -312,6 +314,8 @@ const FINGER_SHAPES = {
   },
 };
 
+const about = (axis, deg) => new THREE.Quaternion().setFromAxisAngle(axis, deg * D);
+
 function buildFingerQuats(shapeName) {
   const c = FINGER_CURL.Right;
   if (!c) return null;
@@ -321,21 +325,39 @@ function buildFingerQuats(shapeName) {
     for (let i = 1; i <= 3; i++) {
       const s = c.segs[f + i];
       if (!s) continue;
-      const q = new THREE.Quaternion();
-      if (f === 'Thumb') {
-        const toward = c.palm.clone().addScaledVector(c.across, -0.8).normalize();
-        const ax = new THREE.Vector3().crossVectors(s.d, toward).normalize();
-        q.setFromAxisAngle(ax, H.Thumb[i - 1] * D);
-        if (i === 1) q.premultiply(new THREE.Quaternion().setFromAxisAngle(c.dir, -H.opp * D));
-      } else {
-        const ax = new THREE.Vector3().crossVectors(s.d, c.palm).normalize();
-        q.setFromAxisAngle(ax, H[f][i - 1] * D);
-        if (i === 1 && H.spread) q.premultiply(new THREE.Quaternion().setFromAxisAngle(c.palm, (fi - 2.5) * H.spread * D));
+      const toward = f === 'Thumb' ? c.palm.clone().addScaledVector(c.across, -0.8).normalize() : c.palm;
+      const ax = new THREE.Vector3().crossVectors(s.d, toward).normalize();
+      const q = about(ax, H[f][i - 1]);
+      if (i === 1) {
+        if (H.twist?.[f]) q.premultiply(about(s.d, H.twist[f]));
+        if (H.abd?.[f]) q.premultiply(about(c.palm, H.abd[f]));
+        if (f === 'Thumb') q.premultiply(about(c.dir, -H.opp));
+        else if (H.spread) q.premultiply(about(c.palm, (fi - 2.5) * H.spread));
       }
       out['RightHand' + f + i] = q;
     }
   });
   return out;
+}
+
+// 握持石片在右手手骨局部空间的固定位置与朝向，按手掌坐标系 (across, palm, dir) 表示。
+// 石片正面朝拇指一侧，拇指指腹压在近端上表面，食指绕过侧缘，中指托在下方。
+const GRIP_CENTER = [0.0228, 0.0573, 0.119];
+const GRIP_NORMAL = [0.8, 1, -0.4945];
+const GRIP_ROLL = 0.5684;
+export const STONE_THICKNESS = 0.68;
+let _grip = null;
+export function stoneGripTransform() {
+  const c = FINGER_CURL.Right;
+  if (!c) return null;
+  if (_grip) return _grip;
+  const local = ([a, p, d]) => V().addScaledVector(c.across, a).addScaledVector(c.palm, p).addScaledVector(c.dir, d);
+  const n = V(...GRIP_NORMAL).normalize();
+  const N = local([n.x, n.y, n.z]).normalize();
+  const X = c.dir.clone().addScaledVector(N, -c.dir.dot(N)).normalize().applyAxisAngle(N, GRIP_ROLL);
+  const Z = V().crossVectors(X, N).normalize();
+  const quaternion = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, N, Z));
+  return (_grip = { position: local(GRIP_CENTER), quaternion });
 }
 
 // 烘焙真正的 THREE.AnimationClip（60 Hz QuaternionKeyframeTrack + VectorKeyframeTrack，含手指骨骼）
