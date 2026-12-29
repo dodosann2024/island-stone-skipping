@@ -3,6 +3,7 @@ import { blendPose } from '../character/rig.js';
 import { glowTexture } from '../world/island.js';
 import { THROW_TIMELINE, sampleThrowClip, applyThrowRightHand, stoneGripTransform, STONE_THICKNESS } from '../character/throwPose.js';
 import { createPebble } from './pebble.js';
+import { WaterFX } from './waterFX.js';
 import { GROTTO, CAVE, lakeD, onDock, lagoonWaterY } from '../world/expansionLayout.js';
 
 const G = 9.8;
@@ -136,144 +137,6 @@ export function simulate(origin, dir, power, angle, isWater, onEvent, minDist = 
 
 const easeOut = (t) => 1 - Math.pow(1 - THREE.MathUtils.clamp(t, 0, 1), 3);
 const _M = new THREE.Matrix4(), _q0 = new THREE.Vector3(), _q1 = new THREE.Vector3(), _dir = new THREE.Vector3(), _qt = new THREE.Quaternion(), _sc = new THREE.Vector3(), _Y = new THREE.Vector3(0, 1, 0), _stoneW = new THREE.Vector3();
-
-function rippleMaterial() {
-  return new THREE.ShaderMaterial({
-    uniforms: { uA: { value: 0 }, uC: { value: new THREE.Color(1, 1, 1) } },
-    transparent: true, depthWrite: false,
-    vertexShader: `varying vec2 vP; void main(){ vP=position.xz; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-    fragmentShader: `uniform float uA; uniform vec3 uC; varying vec2 vP;
-      void main(){ float r=length(vP);
-        float crest = smoothstep(.86,.95,r)*(1.-smoothstep(.95,1.,r));
-        float trough = smoothstep(.7,.86,r)*(1.-smoothstep(.86,.92,r));
-        vec3 c = mix(vec3(.1,.3,.45), uC, crest/(crest+trough+1e-4));
-        gl_FragColor=vec4(c, (crest*.95 + trough*.25)*uA);
-        #include <colorspace_fragment>
-      }`,
-  });
-}
-
-function crownMaterial() {
-  return new THREE.ShaderMaterial({
-    uniforms: { uA: { value: 0 }, uS: { value: Math.random() * 10 }, uC: { value: new THREE.Color(0.85, 0.97, 1) } },
-    transparent: true, depthWrite: false, side: THREE.DoubleSide,
-    vertexShader: `uniform float uS; varying vec2 vUv; void main(){ vUv=uv; vec3 p=position;
-      float a=uv.x*6.2832; float sp=.6+.4*sin(a*9.+uS)*sin(a*5.+uS*2.);
-      p.y*=mix(1., sp, uv.y); gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.); }`,
-    fragmentShader: `uniform float uA, uS; uniform vec3 uC; varying vec2 vUv;
-      void main(){ float a=vUv.x*6.2832;
-        float streak=.55+.45*sin(a*23.+uS);
-        float al = (1.-vUv.y*.75)*streak*smoothstep(0.,.1,vUv.y);
-        gl_FragColor=vec4(mix(uC, vec3(1.), vUv.y), al*uA);
-        #include <colorspace_fragment>
-      }`,
-  });
-}
-
-class WaterFX {
-  constructor(scene) {
-    this.scene = scene;
-    this.items = [];
-    this.tex = glowTexture();
-    this.ringGeo = new THREE.RingGeometry(0.68, 1, 72).rotateX(-Math.PI / 2);
-    this.dropGeo = new THREE.SphereGeometry(0.02, 8, 6);
-    this.dropMat = new THREE.MeshStandardMaterial({ color: 0xd8f0ff, emissive: 0x7fb0c8, emissiveIntensity: 0.6, roughness: 0.05, metalness: 0.2, transparent: true, opacity: 0.85 });
-    this.crownGeo = new THREE.CylinderGeometry(1, 0.5, 1, 48, 4, true).translate(0, 0.5, 0);
-    this.foamGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-    this.colGeo = new THREE.CylinderGeometry(0.35, 1, 1, 24, 4, true).translate(0, 0.5, 0);
-    this.tint = new THREE.Color(1, 1, 1);
-    this.baseY = 0;
-  }
-  add(o, life, f, delay = 0, keep = false) {
-    o.visible = false;
-    if (!o.renderOrder) o.renderOrder = 3;
-    this.scene.add(o);
-    this.items.push({ o, t: -delay, life, f, keep });
-    return o;
-  }
-  ring(p, size, delay = 0, life = 2.0, alpha = 1, color = null) {
-    const m = new THREE.Mesh(this.ringGeo, rippleMaterial());
-    m.material.uniforms.uC.value.copy(color || this.tint);
-    m.position.set(p.x, this.baseY + 0.02, p.z);
-    m.renderOrder = 3;
-    this.add(m, life, (u) => { const s = 0.1 + size * (1 - Math.pow(1 - u, 2.2)); m.scale.set(s, 1, s); m.material.uniforms.uA.value = alpha * Math.pow(1 - u, 1.3) * Math.min(1, u * 10); }, delay);
-  }
-  crown(p, r0, r1, h, life, delay = 0, geo = this.crownGeo) {
-    const c = new THREE.Mesh(geo, crownMaterial());
-    c.material.uniforms.uC.value.copy(this.tint).multiply(new THREE.Color(0.75, 0.92, 1));
-    c.position.set(p.x, this.baseY, p.z);
-    c.renderOrder = 4;
-    this.add(c, life, (u) => {
-      const r = r0 + (r1 - r0) * easeOut(u);
-      c.scale.set(r, h * Math.sin(Math.min(1, u * 1.15) * Math.PI) + 0.001, r);
-      c.material.uniforms.uA.value = 0.85 * (1 - u * u);
-    }, delay);
-  }
-  drops(p, n, spread, up, dir, push, life = 0.9, size = 1) {
-    const im = new THREE.InstancedMesh(this.dropGeo, this.dropMat, n);
-    im.frustumCulled = false;
-    const ds = Array.from({ length: n }, () => {
-      const a = Math.random() * Math.PI * 2, r = spread * (0.3 + Math.random());
-      return { v: new THREE.Vector3(Math.cos(a) * r + dir.x * push * Math.random(), up * (0.5 + Math.random() * 0.8), Math.sin(a) * r + dir.z * push * Math.random()), s: size * (0.5 + Math.random()) };
-    });
-    const M = new THREE.Matrix4(), by = this.baseY;
-    this.add(im, life, (u) => {
-      const tt = u * life;
-      ds.forEach((d, i) => {
-        const y = d.v.y * tt - 4.9 * tt * tt;
-        const s = y < 0 ? 0 : d.s * (1 - u * u);
-        M.makeScale(s, s * 1.5, s).setPosition(p.x + d.v.x * tt, by + Math.max(0, y), p.z + d.v.z * tt);
-        im.setMatrixAt(i, M);
-      });
-      im.instanceMatrix.needsUpdate = true;
-    }, 0, true);
-  }
-  mist(p, size, life) {
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.tex, color: this.tint, transparent: true, depthWrite: false, opacity: 0 }));
-    const by = this.baseY;
-    s.position.set(p.x, by + 0.15, p.z);
-    this.add(s, life, (u) => { s.scale.setScalar(size * (0.5 + u)); s.position.y = by + 0.12 + u * 0.25; s.material.opacity = 0.45 * (1 - u); });
-  }
-  splash(p, power, dir) {
-    const k = 1.05 + power * 0.9;
-    this.drops(p, Math.round(22 + power * 20), 0.8 * k, 1.7 * k, dir, 1.0 * power, 0.7);
-    this.drops(p, 10, 0.35 * k, 2.2 * k, dir, 0.4, 0.8, 0.8);
-    this.crown(p, 0.08, 0.42 * k, 0.38 * k, 0.5);
-    this.crown(p, 0.05, 0.26 * k, 0.55 * k, 0.42, 0.03);
-    this.crown(p, 0.12, 0.6 * k, 0.18 * k, 0.6, 0.06);
-    this.mist(p, 0.8 * k, 0.6);
-    const foam = new THREE.Mesh(this.foamGeo, new THREE.MeshBasicMaterial({ map: this.tex, color: this.tint, transparent: true, depthWrite: false }));
-    foam.position.set(p.x, this.baseY + 0.015, p.z);
-    foam.renderOrder = 2;
-    this.add(foam, 1.6, (u) => { const s = (0.5 + 0.9 * easeOut(u)) * k; foam.scale.set(s, 1, s); foam.material.opacity = 0.9 * (1 - u); });
-    for (let i = 0; i < 4; i++) this.ring(p, (1.5 - i * 0.25) * k, i * 0.16, 2.2 - i * 0.2, 1 - i * 0.15);
-  }
-  plume(p) {
-    this.splash(p, 1.1, new THREE.Vector3());
-    this.crown(p, 0.12, 0.16, 1.0, 0.8, 0.08, this.colGeo);
-    this.crown(p, 0.07, 0.1, 1.3, 0.7, 0.12, this.colGeo);
-    this.drops(p, 30, 0.45, 3.8, new THREE.Vector3(), 0, 1.2, 1.1);
-    this.mist(p, 1.3, 0.9);
-    for (let i = 0; i < 3; i++) this.ring(p, 2.4 - i * 0.4, 0.3 + i * 0.25, 2.6);
-  }
-  update(dt) {
-    this.items = this.items.filter((it) => {
-      it.t += dt;
-      if (it.t < 0) { it.o.visible = false; return true; }
-      it.o.visible = true;
-      const u = it.t / it.life;
-      if (u >= 1) {
-        this.scene.remove(it.o);
-        if (!it.keep) it.o.material.dispose();
-        else it.o.dispose();
-        return false;
-      }
-      it.f(u);
-      return true;
-    });
-  }
-  clear() { this.update(100); }
-}
 
 export function skipPraise(n) {
   if (n >= 10) return `${n} 跳 · 绝佳！`;
@@ -724,7 +587,7 @@ export class StoneSkipping {
           this.audio.skip(this.count);
           this.hud.setSkips(this.count, skipPraise(this.count), [3, 6, 10].includes(this.count));
         } else if (e.type === 'sink') {
-          this.fx.plume(e.p);
+          this.fx.plume(e.p, e.s, this.flyDir);
           this.audio.sink();
         }
       }

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { shoreU, SHORE_GLSL } from './shore.js';
 import { paintU } from './painterly.js';
+import { rippleU, RIPPLE_GLSL, swellSrc } from './ripples.js';
 
 export const TIME_PRESETS = {
   morning: {
@@ -44,6 +45,7 @@ export function createOcean(scene, renderer) {
     uCloudShade: { value: new THREE.Color() },
     uDeep: { value: new THREE.Color() },
     ...shoreU,
+    ...rippleU,
   };
 
   const sky = new THREE.Mesh(
@@ -107,7 +109,7 @@ export function createOcean(scene, renderer) {
     g.computeBoundingSphere();
     return g;
   })();
-  const SWELL = /* glsl */`
+  const SWELL = swellSrc.glsl = /* glsl */`
   // 多层方向涌浪：x 高度，yz 斜率
   vec3 swell(vec2 p, float t, float sd){
     vec3 s = vec3(0.);
@@ -153,6 +155,7 @@ export function createOcean(scene, renderer) {
       ${NOISE}
       ${SHORE_GLSL}
       ${SWELL}
+      ${RIPPLE_GLSL}
       vec2 wave(vec2 p, vec2 dir, float f, float sp, float a){
         float ph = dot(p, dir)*f + uTime*sp;
         return dir * cos(ph) * f * a;
@@ -200,6 +203,8 @@ export function createOcean(scene, renderer) {
         g += outward * (ridge - .3) * .3 * rollM;
         g *= mix(.3, 1., fade);
         g *= mix(.4, 1., smoothstep(0., 1.5, sd));
+        vec4 rp = ripples(p, dist);
+        g += rp.xy * .7;
         vec3 N = normalize(vec3(-g.x, 1., -g.y));
 
         float dd = max(0., depth + (fbm(p*.3)-.5)*.12 * smoothstep(0., 1., sd));
@@ -248,6 +253,31 @@ export function createOcean(scene, renderer) {
         float sc2 = max(dot(reflect(-V, Nc), L), 0.);
         c += uSunColor * pow(sc2, 600.) * .8 * capK * (1. - uDusk * .5);
         c *= 1. + (Nc.x * L.x + Nc.z * L.z) * .3 * capK;
+        if (uRipN + uDropN > 0) {
+          // 波纹坡面：与海浪同源的天空反射、明暗和细碎闪光
+          float rl = length(rp.xy);
+          if (rl > .002) {
+            vec2 ld = normalize(L.xz + 1e-4);
+            float sl = dot(rp.xy, ld);
+            float sv = dot(rp.xy, normalize(V.xz + 1e-4));
+            float glitter = smoothstep(.9, .99, s);
+            float farR = smoothstep(4., 14., dist);
+            float gain = 1. + .4 * farR + .8 * glitter;
+            float sh2 = (-sl * 1.3 + sv * .8) * gain;
+            c *= 1. + sh2 / (1. + abs(sh2) * 2.2) * (1. + .25 * glitter);
+            vec3 Nr = normalize(vec3(-rp.x * 1.8 - g.x * .4 - cap.x * 3., 1., -rp.y * 1.8 - g.y * .4 - cap.y * 3.));
+            vec3 Rr2 = reflect(-V, Nr); Rr2.y = abs(Rr2.y);
+            vec3 sky2 = mix(uHorizon, uTop, pow(smoothstep(0., .5, Rr2.y), .55));
+            float fr2 = .02 + .98 * pow(1. - max(dot(Nr, V), 0.), 5.);
+            c = mix(c, sky2, clamp((fr2 - fres) * .35, 0., .1));
+            vec3 H = normalize(L + V);
+            float rspec = pow(max(dot(Nr, H), 0.), 140.) * smoothstep(.04, .16, rl);
+            float rgl = smoothstep(.35, .85, rspec) * sparkle;
+            c += mix(vec3(1., .92, .75), uSunColor, .5) * (rgl * 1.2 + rspec * .06) * (1. - uDusk * .5);
+            float tw2 = smoothstep(.8, .93, sNoise(p * 30. + uTime * 3.)) * smoothstep(.08, .25, rl);
+            c += mix(uHorizon, uSunColor, .5) * tw2 * .3;
+          }
+        }
         // 散落在浪面上的细碎闪光
         vec2 cell = floor(p * 5.);
         float hs = sHash(cell);
@@ -300,6 +330,7 @@ export function createOcean(scene, renderer) {
         // 远处浪尖零星白沫
         float capW = smoothstep(.8, 1., crestH) * smoothstep(.55, .8, sNoise(p * 2.2 + uTime * .2)) * .3 * fade * smoothstep(4., 10., sd) * breakup;
         foam = clamp(max(foam, capW), 0., 1.);
+        if (rp.w > .02) foam = max(foam, ripFoam(p + g * .02, uTime, rp.w));
         vec3 foamC = mix(vec3(1.,.99,.96), vec3(.98,.74,.58), uDusk);
         c = mix(c, foamC, foam*.9);
         alpha = max(alpha, foam * .9 * smoothstep(-.05, .15, sd));

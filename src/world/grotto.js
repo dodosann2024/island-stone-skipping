@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Geo, M4, rockGeo, cragGeo, slabGeo, rockColor, leafMaterial, solidMaterial, instanced, palette, puff, softTexture, caveU } from './natureKit.js';
 import { cliffTreeGeo, bushGeo, fernGeo, frond } from './trees.js';
 import { createLagoonLife } from './lagoonLife.js';
+import { rippleU, RIPPLE_GLSL } from './ripples.js';
 import { FALL_TIERS } from './expansionTerrain.js';
 import { rng, fbm2, noise2, ss, clamp, lerp, GROTTO as G, CAVE, lagoonR, lakeD, lakePt, LAKE, FALLS, DOCK, onDock, trailInfo } from './expansionLayout.js';
 import { shoreU, SHORE_GLSL } from './shore.js';
@@ -237,7 +238,7 @@ export function createGrotto(ctx) {
   }
   const fallBase = G.w(FALLS.u, FALLS.v - 0.6);
   const lagMat = new THREE.ShaderMaterial({
-    uniforms: { ...U, ...shoreU, uFall: { value: new THREE.Vector2(...fallBase) }, uSpots: { value: foamSpots.map((s) => new THREE.Vector3(...s)) },
+    uniforms: { ...U, ...shoreU, ...rippleU, uFall: { value: new THREE.Vector2(...fallBase) }, uSpots: { value: foamSpots.map((s) => new THREE.Vector3(...s)) },
       uC: { value: new THREE.Vector2(G.cx, G.cz) }, uR: { value: new THREE.Vector2(G.rx, G.rz) }, uF: { value: new THREE.Vector2(G.fx, G.fz) } },
     transparent: true, depthWrite: false,
     vertexShader: `attribute float aDepth; varying float vD; varying vec3 vW; uniform float uTime;
@@ -247,6 +248,7 @@ export function createGrotto(ctx) {
     fragmentShader: `uniform float uTime, uDusk; uniform vec3 uSun, uSunC, uTop, uHor; uniform vec2 uFall, uC, uR, uF; uniform vec3 uSpots[40];
       varying float vD; varying vec3 vW;
       ${SHORE_GLSL}
+      ${RIPPLE_GLSL}
       vec2 ng(vec2 p){ float e = .2; float n = sNoise(p); return vec2(sNoise(p + vec2(e, 0.)) - n, sNoise(p + vec2(0., e)) - n) / e; }
       void main(){
         if (vD < -.08) discard;
@@ -259,6 +261,8 @@ export function createGrotto(ctx) {
         vec2 fd = p - uFall; float fl = length(fd);
         float ring = sin(fl * 5. - uTime * 2.6) * exp(-fl * .25);
         g += fd / max(fl, .01) * ring * .06;
+        vec4 rp = ripplesK(p, dist, 1.6) * vec4(.5, .5, 1., 1.);
+        g += rp.xy * .25;
         vec3 N = normalize(vec3(-g.x, 1., -g.y));
         float d = max(vD, 0.);
         vec2 lp = vec2(dot(p - uC, uR), dot(p - uC, uF));
@@ -299,6 +303,12 @@ export function createGrotto(ctx) {
         c *= mix(vec3(1.), vec3(.7, .85, .8), rim * .5);
         float s = max(dot(Rr, normalize(uSun)), 0.);
         c += uSunC * (pow(s, 220.) * .9 + pow(s, 20.) * .06);
+        if (uRipN + uDropN > 0) {
+          vec3 Lr = normalize(uSun);
+          c *= 1. + clamp(-dot(rp.xy, normalize(Lr.xz + 1e-4)) * 1.8 + dot(rp.xy, normalize(V.xz + 1e-4)) * 1.1, -.4, .45);
+          vec3 Nr = normalize(vec3(-rp.x * 2.2, 1., -rp.y * 2.2));
+          c += uSunC * pow(max(dot(Nr, normalize(Lr + V)), 0.), 110.) * smoothstep(.04, .2, length(rp.xy)) * (.35 + .65 * smoothstep(.55, .85, sNoise(p * 30. + uTime * 2.))) * 1.2;
+        }
         // 横向的水波笔触
         vec2 vd = normalize(-vec2(viewMatrix[0][2], viewMatrix[2][2]) + 1e-5);
         vec2 vq = vec2(dot(p, vec2(-vd.y, vd.x)), dot(p, vd));
@@ -321,8 +331,10 @@ export function createGrotto(ctx) {
         }
         float ff = (1. - smoothstep(.6, 3.4, fl)) * (.5 + .5 * sNoise(p * 3. - uTime));
         foam = max(foam, ff * .75);
+        if (rp.w > .02) foam = max(foam, ripFoam(p + g * .02, uTime, rp.w));
         c = mix(c, mix(vec3(.95, 1., .98), vec3(1., .8, .65), uDusk), clamp(foam, 0., .85));
         float a = mix(.35, .8, smoothstep(0., .9, d));
+        if (uRipN + uDropN > 0) a = max(a, min(.9, a + length(rp.xy) * .6));
         a = max(a, foam * .7) * smoothstep(-.04, .08, vD);
         gl_FragColor = vec4(c, a);
         #include <tonemapping_fragment>
