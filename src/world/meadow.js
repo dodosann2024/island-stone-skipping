@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Geo, cragGeo, rockColor, leafMaterial, solidMaterial, instanced } from './natureKit.js';
 import { pineGeo, oakGeo, birchGeo, bushGeo } from './trees.js';
-import { rng, fbm2, noise2, ss, HILLTOP, MEADOW, GROTTO, CAVE, lakeD, trailInfo, WORLD_BOUNDS, onDock } from './expansionLayout.js';
+import { rng, fbm2, noise2, ss, HILLTOP, MEADOW, GROTTO, CAVE, lakeD, shoreOpen, trailInfo, WORLD_BOUNDS, onDock } from './expansionLayout.js';
 import { paintU, PAINT_LIGHT, GOUACHE_GLSL, matte, matteShader } from './painterly.js';
 import { CLOUD_GLSL } from './expansionTerrain.js';
 import { Craft } from './craft.js';
@@ -167,7 +167,7 @@ export function createMeadow(ctx) {
     const [u, v] = GROTTO.l(px, pz);
     const ld = lakeD(u, v);
     const inL = ld < 8;
-    if (inL && !(ld > 0.6 && y < GROTTO.shore + 0.3 && R() < 0.3)) continue;
+    if (inL && !(ld > 0.35 + shoreOpen(Math.atan2(v, u)) * 1.1 && y < GROTTO.shore + 0.3 && R() < 0.3)) continue;
     if (inL && (onDock(px, pz, 0.3) || (Math.abs(u) < 3.2 && v < CAVE.v1 + 3.5))) continue;
     if (terrain.normalY(px, pz, 0.2) < 0.8) continue;
     trailInfo(px, pz, ti);

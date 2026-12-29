@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GROTTO as G, DOCK, lakeD } from './expansionLayout.js';
 import { fishGeometry, koiMaterial, makeKingfisher } from './creatures.js';
 
-export function createLagoonLife({ frame, wind, hAt, pads = [] }) {
+export function createLagoonLife({ frame, wind, hAt, pads = [], rocks = [] }) {
   // 锦鲤：贴近水面游动，叠在水面之上并带一点水色
   const kois = [];
   const kinds = [['#f3ece0', '#d0603a', null], ['#e8b060', '#f2dcb0', null], ['#f4efe6', '#c8503a', null], ['#e6b45a', '#d8783a', null], ['#f2e8da', '#d87848', null], ['#efe6d6', '#e08048', null]];
@@ -15,6 +15,7 @@ export function createLagoonLife({ frame, wind, hAt, pads = [] }) {
   const clearAt = (u, v) => {
     if (lakeD(u, v) > -1.0 || G.water - hAt(u, v) < 0.3) return false;
     for (const r of DOCK.rects) if (u > r.u0 - 0.6 && u < r.u1 + 0.6 && v > r.v0 - 0.6 && v < r.v1 + 0.6) return false;
+    for (const [ru, rv, r] of rocks) if (Math.hypot(u - ru, v - rv) < r + 0.5) return false;
     for (const [pu, pv, s] of pads) if (Math.hypot(u - pu, v - pv) < 0.3 * s + 0.45) return false;
     return true;
   };

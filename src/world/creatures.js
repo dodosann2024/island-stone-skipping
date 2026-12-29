@@ -323,7 +323,7 @@ export function fishGeometry({ len = 0.48, wid = 0.068, hgt = 0.062, fin = 0xf2d
 
 export function koiMaterial(seed, base, patch, ink, wind, phase) {
   const map = koiTexture(seed, base, patch, ink);
-  const m = new THREE.MeshBasicMaterial({ map, vertexColors: true, transparent: true, opacity: 0.88, depthWrite: true, side: THREE.FrontSide });
+  const m = new THREE.MeshBasicMaterial({ map, vertexColors: true, transparent: true, opacity: 0.92, depthWrite: true, side: THREE.FrontSide });
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uT = wind; sh.uniforms.uP = phase;
     sh.vertexShader = 'uniform float uT, uP; attribute float aW; varying vec3 vKN; varying float vFin;\n' + sh.vertexShader.replace('#include <begin_vertex>', `
@@ -333,10 +333,12 @@ export function koiMaterial(seed, base, patch, ink, wind, phase) {
       vKN = normal; vFin = aW;`);
     sh.fragmentShader = 'varying vec3 vKN; varying float vFin;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
       diffuseColor.rgb *= vFin > .1 ? .8 : .55 + .42 * clamp(vKN.y * .8 + .3, 0., 1.);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.12, .46, .42), .3 + vFin * .15);
+      float kl = dot(diffuseColor.rgb, vec3(.299, .587, .114));
+      diffuseColor.rgb = max(mix(vec3(kl), diffuseColor.rgb, 1.35), 0.);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.12, .46, .42), .16 + vFin * .15);
       diffuseColor.a *= 1. - vFin * .5;`);
   };
-  m.customProgramCacheKey = () => 'koi-v24b';
+  m.customProgramCacheKey = () => 'koi-v25';
   return m;
 }
 

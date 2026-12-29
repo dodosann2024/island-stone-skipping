@@ -285,7 +285,7 @@ export function puff(G, R, cx, cy, cz, rx, ry, rz, pal, { leaves = 40, leafLen =
 export const palette = (a, b, c) => [new THREE.Color(a), new THREE.Color(b), new THREE.Color(c)];
 
 // 植被材质：双面、柔和明暗、随风摆动
-export function leafMaterial(wind, { amp = 0.06, key = 'leaf', height = 0, side = THREE.DoubleSide, tintMask = false, cards = false, glow = 0 } = {}) {
+export function leafMaterial(wind, { amp = 0.06, key = 'leaf', height = 0, side = THREE.DoubleSide, tintMask = false, cards = false, glow = 0, lake = 0 } = {}) {
   const m = matte(new THREE.MeshStandardMaterial({ vertexColors: true, side }));
   if (cards) { m.map = leafTexture(); m.alphaTest = 0.42; }
   m.onBeforeCompile = (sh) => {
@@ -349,8 +349,9 @@ export function leafMaterial(wind, { amp = 0.06, key = 'leaf', height = 0, side 
           ${glow ? 'float back = pow(max(dot(-geometryViewDir, L), 0.), 2.);\n          outgoingLight += diffuseColor.rgb * lcN * (' + glow.toFixed(2) + ' * (.6 + back)) * li;' : ''}
         }
         #include <opaque_fragment>`);
+    if (lake) { sh.uniforms.uCaveDusk = caveU.uCaveDusk; sh.fragmentShader = 'uniform float uCaveDusk;\n' + sh.fragmentShader.replace('#include <opaque_fragment>', LAKE_HAZE + '\n#include <opaque_fragment>'); }
   };
-  m.customProgramCacheKey = () => 'leaf-v14-' + key + (cards ? '-c' : '');
+  m.customProgramCacheKey = () => 'leaf-v14-' + key + (cards ? '-c' : '') + (lake ? '-l' : '');
   return m;
 }
 
@@ -434,6 +435,67 @@ vec4 rockShade(vec3 P, vec3 N, vec3 base, float mossK){
   c = mix(c, vec3(.16, .27, .06) * (.75 + .5 * mn + (h - .5) * .4), m * .8);
   return vec4(c, h);
 }
+// 泻湖崖壁：打破重复的竖纹，叠加横向岩层、苔藓与近水湿痕
+vec4 lakeRock(vec3 P, vec3 N, vec3 base, float mossK){
+  vec3 w = triW(N);
+  float warp = rN(P.xz * .18 + P.y * .12);
+  vec3 Q = P + vec3(warp * 1.7, warp * .6, -warp * 1.3);
+  vec3 t1 = triS(uRockTex, Q, w, .16);
+  vec3 t2 = triS(uRockTex, vec3(Q.z, Q.x * .8 + Q.y * .6, Q.y) + 3.1, w, .11);
+  float blend = smoothstep(.35, .65, rN(vec2(P.x + P.z, P.y) * .35 + 2.));
+  vec3 tex = mix(t1, t2, .25 + blend * .45);
+  float h = triS(uRockBump, Q, w, .16).r;
+  float l = dot(base, vec3(.299, .587, .114));
+  vec3 c = tex * (l / .27) * vec3(1.0, .97, .92);
+  c = mix(c, c * (base / max(l, .02)) * .9, .2);
+  vec2 q = vec2(P.x + P.z * .7, P.y);
+  // 起伏的横向岩层
+  float sy = P.y * .9 + (rN(P.xz * .25) - .5) * 3.2 + (rN(q * .9) - .5) * .7;
+  float band = floor(sy), fb = fract(sy);
+  float bid = rH(vec2(band, 4.2));
+  vec3 tint = mix(vec3(.86, .86, .95), vec3(1.12, 1.04, .9), bid);
+  c *= mix(vec3(1.), tint, .5);
+  float seam = (1. - smoothstep(0., .06, fb)) * smoothstep(.5, .75, rN(vec2(q.x * .8, band * 3.)));
+  c *= 1. - seam * .2;
+  c *= 1. + smoothstep(.8, .95, fb) * .08;
+  float crev = 1. - smoothstep(.25, .5, h);
+  c = mix(c, c * vec3(.6, .58, .74), crev * .45);
+  c *= mix(.72, 1.05, smoothstep(-.6, .4, N.y));
+  float big = rN(vec2(P.x * .3 + P.z * .25, P.y * .4));
+  c *= .88 + .24 * big;
+  // 苔藓：岩台、崖脚与斑驳的垂挂
+  float mn = rN(q * .9 + 5.) * .6 + rN(q * 3.3 + P.z) * .4;
+  float ledgeM = smoothstep(.35, .75, N.y + (mn - .5) * .5);
+  float hang = smoothstep(.55, .75, rN(vec2(q.x * .7, q.y * .28) + 9.) * .7 + mn * .3);
+  float foot = 1. - smoothstep(1.3, 2.6, P.y + (mn - .5) * 1.2);
+  float m = clamp(ledgeM * smoothstep(.35, .55, mn) + hang * .55 + foot * smoothstep(.45, .65, mn) * .7, 0., 1.) * (.3 + mossK);
+  vec3 mossC = mix(vec3(.1, .2, .05), vec3(.24, .36, .08), smoothstep(.3, .8, rN(q * 6. + 1.)));
+  c = mix(c, mossC * (.8 + .4 * h), clamp(m, 0., 1.) * .85);
+  // 近水湿痕
+  float wet = 1. - smoothstep(1.0, 1.45, P.y + (mn - .5) * .25);
+  c *= mix(vec3(1.), vec3(.5, .52, .5), wet);
+  return vec4(c, h * .7);
+}
+// 湖岸石：以石色为主，苔藓只长在顶面，水线处湿暗
+vec4 shoreRockShade(vec3 P, vec3 N, vec3 base){
+  vec3 w = triW(N);
+  vec3 tex = mix(triS(uRockTex, P + 1.7, w, .3), triS(uRockTex, P.zyx + 4.1, w, .22), .5);
+  float h = triS(uRockBump, P + 1.7, w, .3).r;
+  float l = dot(base, vec3(.299, .587, .114));
+  vec3 c = tex * (l / .27) * vec3(1.04, .98, .9);
+  c = mix(c, c * (base / max(l, .02)) * .9, .25);
+  vec2 q = vec2(P.x + P.z * .7, P.y);
+  float speck = rN(q * 14. + P.z * 3.);
+  c *= .9 + .2 * speck;
+  c = mix(c, c * vec3(.7, .68, .76), (1. - smoothstep(.25, .5, h)) * .15);
+  float mn = rN(P.xz * 2.2 + 3.) * .65 + rN(P.xz * 8.) * .35;
+  float m = smoothstep(.62, .78, N.y + (mn - .5) * .35) * smoothstep(.42, .55, mn);
+  vec3 mossC = mix(vec3(.13, .24, .06), vec3(.27, .38, .1), smoothstep(.3, .8, speck));
+  c = mix(c, mossC, m * .85);
+  float wet = 1. - smoothstep(1.0, 1.22, P.y + (mn - .5) * .12);
+  c *= mix(vec3(1.), vec3(.55, .55, .53), wet);
+  return vec4(c, h * .3);
+}
 // 洞壁上水面反射来的焦散光
 float caveCaustic(vec3 P){
   vec2 L = caveL(P);
@@ -477,8 +539,15 @@ export const ROCK_BUMP = `
   if (dot(bn, bn) > 0.) normal = normalize(bn);
 }`;
 
+// 泻湖里随距离加深的淡蓝雾气
+export const LAKE_HAZE = `
+{
+  float hz = smoothstep(22., 60., length(vViewPosition)) * .06;
+  outgoingLight = mix(outgoingLight, mix(vec3(.62, .72, .76), vec3(.7, .5, .45), uCaveDusk), hz);
+}`;
+
 // 岩石/树皮材质
-export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, bark = 0, birch = 0, cave = 0, dapple = 0 } = {}) {
+export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, bark = 0, birch = 0, cave = 0, dapple = 0, lake = 0 } = {}) {
   const m = matte(new THREE.MeshStandardMaterial({ vertexColors: true }));
   const useR = true;
   m.onBeforeCompile = (sh) => {
@@ -501,7 +570,7 @@ export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, ba
           vec3 c = diffuseColor.rgb * (1. + (st - .5) * ${(0.35 * strata).toFixed(3)});
           c *= mix(vec3(1.), uPaintWarm, .3);
           ${moss ? `float mn = pNoise(vSW * 1.5) ; c = mix(c, vec3(.2, .32, .08), smoothstep(.5, .9, normalize(vSN).y) * smoothstep(.4, .7, mn) * ${moss.toFixed(2)});` : ''}
-          ${rock ? `vec4 rs = rockShade(vSW, normalize(vSN), diffuseColor.rgb, ${rock.toFixed(2)}); c = rs.rgb; rockH = rs.a;` : ''}
+          ${rock ? `vec4 rs = ${lake === 2 ? 'shoreRockShade(vSW, normalize(vSN), diffuseColor.rgb)' : (lake ? 'lakeRock' : 'rockShade') + '(vSW, normalize(vSN), diffuseColor.rgb, ' + rock.toFixed(2) + ')'}; c = rs.rgb; rockH = rs.a;` : ''}
           ${bark ? `vec3 bw = triW(normalize(vSN));
             float gr = triS(uBark, vSW, bw, .9).r;
             vec3 ridge = c * vec3(1.35, 1.15, .9), groove = c * vec3(.42, .38, .45);
@@ -535,6 +604,7 @@ export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, ba
       .replace('#include <opaque_fragment>', PAINT_LIGHT + GOUACHE_GLSL
         + (cave ? '\noutgoingLight += (diffuseColor.rgb * .8 + .1) * mix(uCaveSun, vec3(.7, 1., .9), .35) * caveCaustic(vSW) * .45 * (1. - uCaveDusk * .6);' : '')
         + (dapple ? '\noutgoingLight = caveFloorLight(vSW, diffuseColor.rgb, outgoingLight);' : '')
+        + (lake ? LAKE_HAZE : '')
         + '\n#include <opaque_fragment>');
     matteShader(sh);
   };

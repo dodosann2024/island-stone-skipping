@@ -60,6 +60,8 @@ export function lakePt(a, d = 0) {
   const t = 1 / Math.hypot(cu / (LAKE.ru * k), cv / (rv * k));
   return [cu * (t + d), cv * (t + d)];
 }
+// 湖岸的开阔程度：1 为开阔的卵石滩，0 为长满水草的岸段
+export const shoreOpen = (a) => 0.5 + 0.32 * Math.sin(a * 4 + 0.8) + 0.18 * Math.sin(a * 9 + 2.1);
 export const FALLS = { u: 5.6, v: 12.2 };
 
 // L 形木栈道（局部矩形）
