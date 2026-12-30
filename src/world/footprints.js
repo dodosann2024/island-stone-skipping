@@ -24,7 +24,7 @@ function printTexture() {
     return t * t * (3 - 2 * t);
   };
 
-  // 清晰可辨的左右脚印轮廓（宽圆前掌 + 自然脚尖收弧 + 明显内侧足弓收腰 + 圆润后跟），仍为真实沙面浅凹而非贴纸
+  // 靴子鞋底：圆头前掌 + 略收的腰 + 圆润后跟，整体实心浅凹（无脚趾、无足弓缺口）
   const depthF = new Float32Array(W * H);
   const rimF = new Float32Array(W * H);
 
@@ -32,27 +32,16 @@ function printTexture() {
     const v = (py / (H - 1)) * 2 - 1;
     for (let px = 0; px < W; px++) {
       const u = (px / (W - 1)) * 2 - 1;
-      // 前掌（大脚趾侧略宽突出，小脚趾侧自然微收）
-      const dBall = sdEllipse(u, v, 0.04, -0.30, 0.44, 0.34);
-      const dBigToe = sdEllipse(u, v, 0.22, -0.62, 0.22, 0.19);
-      const dMidToe = sdEllipse(u, v, -0.04, -0.63, 0.23, 0.17);
-      const dSmallToe = sdEllipse(u, v, -0.25, -0.54, 0.15, 0.14);
-      const dFore = smin(smin(dBall, dBigToe, 0.14), smin(dMidToe, dSmallToe, 0.14), 0.14);
-      // 外侧足桥与圆润后跟
-      const dOuterBridge = sdEllipse(u, v, -0.18, 0.14, 0.24, 0.34);
-      const dHeel = sdEllipse(u, v, -0.04, 0.56, 0.34, 0.28);
-      let sdf = smin(dFore, smin(dOuterBridge, dHeel, 0.16), 0.14);
-      // 清晰的内侧足弓凹腰，让脚印在正常游玩距离一眼可辨为左右脚形
-      const archCarve = -sdEllipse(u, v, 0.48, 0.16, 0.32, 0.28);
-      sdf = Math.max(sdf, archCarve * 0.85);
-
-      // 清晰但柔和的浅凹边缘（告别模糊椭圆污渍）
-      const bowl = ss(-0.01, 0.08, -sdf);
-      const heelDeep = Math.exp(-((v - 0.56) * (v - 0.56)) / 0.09) * 0.28;
-      const ballDeep = Math.exp(-((v + 0.34) * (v + 0.34)) / 0.11) * 0.26;
-      const archShallow = 1 - Math.exp(-((v - 0.16) * (v - 0.16)) / 0.05) * 0.32;
-      const depth = Math.min(1, bowl * (0.68 + heelDeep + ballDeep) * archShallow);
-      const rim = Math.exp(-((sdf - 0.07) * (sdf - 0.07)) / 0.014) * (1 - bowl * 0.95) * 0.65;
+      const dToe = sdEllipse(u, v, 0.0, -0.50, 0.70, 0.44);
+      const dBall = sdEllipse(u, v, 0.0, -0.26, 0.72, 0.40);
+      const dWaist = sdEllipse(u, v, -0.02, 0.16, 0.56, 0.40);
+      const dHeel = sdEllipse(u, v, -0.02, 0.60, 0.58, 0.34);
+      const sdf = smin(smin(dToe, dBall, 0.16), smin(dWaist, dHeel, 0.16), 0.16);
+      const bowl = ss(0.0, 0.16, -sdf);
+      const heelDeep = Math.exp(-((v - 0.58) * (v - 0.58)) / 0.10) * 0.18;
+      const ballDeep = Math.exp(-((v + 0.36) * (v + 0.36)) / 0.14) * 0.14;
+      const depth = Math.min(1, bowl * (0.80 + heelDeep + ballDeep));
+      const rim = Math.exp(-((sdf - 0.06) * (sdf - 0.06)) / 0.012) * (1 - bowl) * 0.35;
       const idx = py * W + px;
       depthF[idx] = depth;
       rimF[idx] = rim;
@@ -84,7 +73,7 @@ function printTexture() {
 }
 
 export function createFootprints(island) {
-  const geo = new THREE.PlaneGeometry(0.36, 0.60);
+  const geo = new THREE.PlaneGeometry(0.115, 0.25, 6, 10); // 靴子大小：约 0.25 m 长、0.115 m 宽
   geo.rotateX(-Math.PI / 2);
 
   const aLife = new Float32Array(MAX);
@@ -96,6 +85,19 @@ export function createFootprints(island) {
   geo.setAttribute('aLife', lifeAttr);
   geo.setAttribute('aMeta', metaAttr);
   geo.setAttribute('aDir',  dirAttr);
+  const NV = geo.attributes.position.count;
+  const vid = new Float32Array(NV);
+  for (let i = 0; i < NV; i++) vid[i] = i;
+  geo.setAttribute('aVid', new THREE.BufferAttribute(vid, 1));
+  const inst = new Float32Array(MAX);
+  for (let i = 0; i < MAX; i++) inst[i] = i;
+  geo.setAttribute('aInst', new THREE.InstancedBufferAttribute(inst, 1));
+  // 每个脚印每个顶点贴合地形的高度表，避免平整贴片中心被沙面顶穿
+  const HW = 128;
+  const hData = new Float32Array(HW * MAX * 4);
+  const hTex = new THREE.DataTexture(hData, HW, MAX, THREE.RGBAFormat, THREE.FloatType);
+  hTex.minFilter = hTex.magFilter = THREE.NearestFilter;
+  hTex.needsUpdate = true;
 
   const uniforms = {
     uMap:     { value: printTexture() },
@@ -104,6 +106,7 @@ export function createFootprints(island) {
     uWetC:    { value: new THREE.Color(0x5a4530) }, // 湿沙浅凹
     uHardC:   { value: new THREE.Color(0x4b4338) }, // 硬地/木栈桥湿脚印水渍色
     uSunXZ:   { value: new THREE.Vector2(0.75, 0.66) },
+    uH:       { value: hTex },
   };
 
   const mat = new THREE.ShaderMaterial({
@@ -111,12 +114,15 @@ export function createFootprints(island) {
     transparent: true,
     depthWrite: false,
     polygonOffset: true,
-    polygonOffsetFactor: -18,
-    polygonOffsetUnits: -36,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -4,
     vertexShader: `
       attribute float aLife;
       attribute vec4 aMeta;
       attribute vec2 aDir;
+      attribute float aVid;
+      attribute float aInst;
+      uniform sampler2D uH;
       varying vec2 vUv;
       varying float vLife;
       varying vec4 vMeta;
@@ -126,7 +132,10 @@ export function createFootprints(island) {
         vLife = aLife;
         vMeta = aMeta;
         vDir = aDir;
-        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
+        vec2 huv = vec2((aVid + 0.5) / 128.0, (aInst + 0.5) / 96.0);
+        wp.y = texture2D(uH, huv).r;
+        gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
     fragmentShader: `
@@ -163,14 +172,14 @@ export function createFootprints(island) {
 
         vec3 baseShadow = mix(uShadowC, uWetC, wet);
         // 底部更深一点，边缘过渡柔和；沙埂只轻微提亮
-        float bowlShade = clamp(depth * (0.55 + shadowSide * 0.45), 0.0, 1.0);
-        float litMix = clamp(litSide * 0.40 + rim * 0.28, 0.0, 1.0);
-        vec3 col = mix(baseShadow * 0.88, baseShadow, 1.0 - bowlShade);
-        col = mix(col, uLitC, litMix * 0.55);
+        float bowlShade = clamp(depth * (0.70 + shadowSide * 0.30), 0.0, 1.0);
+        float litMix = clamp(litSide * 0.30 + rim * 0.25, 0.0, 1.0);
+        vec3 col = mix(baseShadow, baseShadow * 0.80, bowlShade);
+        col = mix(col, uLitC, litMix * 0.45);
 
-        // 可读浅凹：主要靠碗底 alpha，rim 很弱避免描边
-        float dentAlpha = depth * (0.92 + shadowSide * 0.28 + wet * 0.18);
-        float rimAlpha  = rim * (0.12 + litSide * 0.10) * (1.0 - wet * 0.2);
+        // 实心浅凹：碗底整体着色，rim 很弱避免描边
+        float dentAlpha = depth * (1.05 + shadowSide * 0.20 + wet * 0.22);
+        float rimAlpha  = rim * (0.10 + litSide * 0.08) * (1.0 - wet * 0.2);
         float a = (dentAlpha + rimAlpha) * vLife;
         a = pow(clamp(a, 0.0, 1.0), 0.82);
 
@@ -183,7 +192,7 @@ export function createFootprints(island) {
         }
 
         if (a < 0.004) discard;
-        gl_FragColor = vec4(col, clamp(a, 0.0, 0.78));
+        gl_FragColor = vec4(col, clamp(a, 0.0, 0.86));
       }
     `,
   });
@@ -206,10 +215,52 @@ export function createFootprints(island) {
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), qY = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0), n = new THREE.Vector3(), p = new THREE.Vector3(), sc = new THREE.Vector3();
 
+  // 草地与岩石：收集草丛实例位置、卵石实例位置和装饰岩石包围盒，脚印不落在上面
+  let blockers = null;
+  const lpos = geo.attributes.position;
+  const _wv = new THREE.Vector3();
+  function collectBlockers() {
+    const grass = [], rocks = [], boxes = [];
+    const root = island.group;
+    root.updateMatrixWorld(true);
+    root.traverse((o) => {
+      if (o.isInstancedMesh && o.count > 200 && o.geometry?.attributes?.position && !o.geometry.attributes.aLife) {
+        // 草丛：细高叶片；卵石：扁小球
+        o.geometry.computeBoundingBox();
+        const bb = o.geometry.boundingBox;
+        const tall = (bb.max.y - bb.min.y) > 0.15;
+        const arr = tall ? grass : rocks;
+        const mm = new THREE.Matrix4();
+        for (let i = 0; i < o.count; i++) {
+          o.getMatrixAt(i, mm);
+          mm.premultiply(o.matrixWorld);
+          arr.push([mm.elements[12], mm.elements[14], tall ? 0.16 : 0.10 * Math.max(mm.elements[0] ? Math.hypot(mm.elements[0], mm.elements[1], mm.elements[2]) : 1, 1)]);
+        }
+      } else if (o.isMesh && !o.isInstancedMesh && o.material && o.geometry && o !== mesh) {
+        const cnt = o.geometry.attributes.position?.count || 0;
+        if (cnt > 200 && cnt < 60000) {
+          const bb = new THREE.Box3().setFromObject(o);
+          const sz = bb.getSize(new THREE.Vector3());
+          // 沙滩上的装饰石：低矮、尺寸不大、位于沙滩高度
+          if (sz.y < 1.2 && sz.x < 3 && sz.z < 3 && bb.min.y < 0.6 && bb.max.y > 0.02 && bb.max.z > 3.0) boxes.push(bb);
+        }
+      }
+    });
+    blockers = { grass, rocks, boxes };
+  }
+  function onGrassOrRock(x, z) {
+    if (!blockers) collectBlockers();
+    for (const [gx, gz] of blockers.grass) if ((gx - x) ** 2 + (gz - z) ** 2 < 0.15 * 0.15) return true;
+    for (const [rx, rz, rr] of blockers.rocks) if ((rx - x) ** 2 + (rz - z) ** 2 < (rr + 0.08) ** 2) return true;
+    for (const bb of blockers.boxes) if (x > bb.min.x - 0.05 && x < bb.max.x + 0.05 && z > bb.min.z - 0.05 && z < bb.max.z + 0.05) return true;
+    return false;
+  }
+
   function add(x, z, yaw, side = 'L', scale = 1, wetHard = 0) {
     const onSand = island.isSand(x, z);
     const onHard = !onSand && wetHard > 0.05;
     if (!onSand && !onHard) return;
+    if (onSand && onGrassOrRock(x, z)) return;
 
     const e = 0.2;
     const h = island.getTerrainHeight(x, z);
@@ -232,12 +283,21 @@ export function createFootprints(island) {
     q.setFromUnitVectors(up, n);
     qY.setFromAxisAngle(up, ay);
     q.multiply(qY);
-    p.set(sx, sh + 0.048, sz).addScaledVector(n, 0.028);
+    p.set(sx, sh + 0.01, sz);
     sc.set(scale, 1, scale);
     m.compose(p, q, sc);
 
     mesh.setMatrixAt(head, m);
     mesh.instanceMatrix.needsUpdate = true;
+    // 贴合地形：逐顶点记录地表高度 + 微小抬升
+    mesh.updateMatrixWorld(true);
+    const slot = head;
+    for (let vi = 0; vi < lpos.count; vi++) {
+      _wv.fromBufferAttribute(lpos, vi).applyMatrix4(m).applyMatrix4(mesh.matrixWorld);
+      const th = island.getTerrainHeight(_wv.x, _wv.z);
+      hData[(slot * HW + vi) * 4] = (Number.isFinite(th) ? th : sh) + 0.007;
+    }
+    hTex.needsUpdate = true;
 
     born[head] = now;
     pxArr[head] = sx;

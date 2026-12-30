@@ -32,15 +32,14 @@ export class Geo {
     const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)));
     const fr = curve.computeFrenetFrames(seg, false);
     const len = curve.getLength();
+    const circRep = uvScale ? Math.max(1, Math.round(Math.max(r0, 0.25) * 2.4 * uvScale)) : 1;
     if (uvScale) this.hasUv = true;
     const base = this.p.length / 3, c = new THREE.Color(), P = new THREE.Vector3(), N = new THREE.Vector3();
-    // 圆周 UV 用 [0,1) 不封口：闭合边单独复制顶点，避免整数环绕产生竖向接缝
-    const radN = rad;
     for (let s = 0; s <= seg; s++) {
       const t = s / seg; curve.getPointAt(t, P);
       const r = r0 + (r1 - r0) * t;
-      for (let k = 0; k <= radN; k++) {
-        const a = (k / radN) * Math.PI * 2;
+      for (let k = 0; k <= rad; k++) {
+        const a = k / rad * Math.PI * 2;
         N.copy(fr.normals[s]).multiplyScalar(Math.cos(a)).addScaledVector(fr.binormals[s], Math.sin(a));
         const rr = rFn ? r * rFn(t, a) : r;
         const x = P.x + N.x * rr, y = P.y + N.y * rr, z = P.z + N.z * rr;
@@ -48,11 +47,10 @@ export class Geo {
         if (colorFn) colorFn(c, t, a, x, y, z);
         this.v(x, y, z, N.x, N.y, N.z, c);
         if (uvScale) {
-          // u 为圆周相位（0..1），v 为弧长；着色器里用世界坐标噪声打破接缝
-          this.uv[this.uv.length - 2] = k / radN;
-          this.uv[this.uv.length - 1] = t * len * 0.38 * uvScale;
+          this.uv[this.uv.length - 2] = (k / rad) * circRep;
+          this.uv[this.uv.length - 1] = t * len * 0.42 * uvScale;
         }
-        if (s < seg && k < radN) { const i0 = base + s * (radN + 1) + k, i1 = i0 + radN + 1; this.i.push(i0, i0 + 1, i1, i0 + 1, i1 + 1, i1); }
+        if (s < seg && k < rad) { const i0 = base + s * (rad + 1) + k, i1 = i0 + rad + 1; this.i.push(i0, i0 + 1, i1, i0 + 1, i1 + 1, i1); }
       }
     }
   }
@@ -903,13 +901,6 @@ export const LAKE_HAZE = `
 // 岩石/树皮材质
 export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, bark = 0, birch = 0, cave = 0, dapple = 0, lake = 0 } = {}) {
   const m = matte(new THREE.MeshStandardMaterial({ vertexColors: true }));
-  if (bark === 2) {
-    // 强制启用 UV 属性（无贴图时 Three 默认不声明 uv）
-    const dt = new THREE.DataTexture(new Uint8Array([180, 140, 100, 255]), 1, 1);
-    dt.needsUpdate = true;
-    m.map = dt;
-    m.defines = { ...(m.defines || {}), USE_UV: '' };
-  }
   const useR = true;
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, paintU);
@@ -933,54 +924,23 @@ export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, ba
           c *= mix(vec3(1.), uPaintWarm, .3);
           ${moss ? `float mn = pNoise(vSW * 1.5) ; c = mix(c, vec3(.2, .32, .08), smoothstep(.5, .9, normalize(vSN).y) * smoothstep(.4, .7, mn) * ${moss.toFixed(2)});` : ''}
           ${rock ? `vec4 rs = ${lake === 2 ? 'shoreRockShade(vSW, normalize(vSN), diffuseColor.rgb)' : (rock === 2 ? 'coastalRockShade' : (lake ? 'lakeRock' : 'rockShade')) + '(vSW, normalize(vSN), diffuseColor.rgb, ' + (rock === 2 ? '0.45' : rock.toFixed(2)) + ')'}; c = rs.rgb; rockH = rs.a;` : ''}
-          ${bark === 2 ? `// 手绘破碎树皮板块：强水平扭曲 + 双尺度 Worley，去桶状竖纹与绿色竖缝
-            vec3 Lp = vSL;
-            float uA = atan(Lp.x, Lp.z) / 6.2831853;
-            float vA = Lp.y * 0.55 + length(Lp.xz) * 0.12;
-            // 大幅水平/斜向扭曲，打断贯通竖条
-            float warpU = (rN(vec2(vA * 1.35 + 1.7, Lp.y * 0.22)) - 0.5) * 2.4
-                        + (rN(vec2(vA * 3.1 + 4.2, uA * 2.0)) - 0.5) * 1.1;
-            float warpV = (rN(vec2(uA * 3.8 + 2.4, vA * 0.55)) - 0.5) * 1.35
-                        + (rN(vec2(Lp.x * 0.4 + 6.1, Lp.z * 0.4)) - 0.5) * 0.55;
-            vec2 q0 = vec2((uA + warpU * 0.12) * 7.2, (vA + warpV) * 2.55);
-            vec2 q1 = vec2((uA + 1.0 + warpU * 0.12) * 7.2, (vA + warpV) * 2.55);
-            // 再叠一层斜向剪切，板块呈菱形/破碎状而非竖列
-            q0 += vec2(q0.y * 0.38, -q0.x * 0.18);
-            q1 += vec2(q1.y * 0.38, -q1.x * 0.18);
-            vec3 c0 = rCell(q0), c1 = rCell(q1);
-            vec3 cA = rCell(q0 * 1.85 + 3.7), cB = rCell(q1 * 1.85 + 3.7);
-            float seamBlend = 1.0 - smoothstep(0.28, 0.50, abs(uA));
-            vec3 cell = mix(c0, c1, seamBlend * 0.55);
-            vec3 cellF = mix(cA, cB, seamBlend * 0.55);
-            float edge = smoothstep(0.01, 0.34, cell.x);
-            float fine = smoothstep(0.02, 0.22, cellF.x);
-            float plateId = mix(c0.z, c1.z, seamBlend * 0.55);
-            float plateFill = rN(vec2(plateId * 19.3, vA * 3.1 + 2.2));
-            float plateW = 0.35 + 0.65 * rN(vec2(plateId * 11.7, 4.4)); // 宽窄不一
-            // 节疤：椭圆斑块，散布在板块内
-            float knotN = rN(vec2(q0.x * 0.9 + 9.0, q0.y * 1.1 + 3.0));
-            float knot = smoothstep(0.78, 0.96, knotN) * smoothstep(0.30, 0.02, cell.x);
-            float knotRing = smoothstep(0.12, 0.02, abs(cell.x - 0.10 - knot * 0.08)) * knot * 0.85;
-            float flake = rN(vSW.xz * 2.2 + vSW.y * 0.55);
-            float ridgeBreak = step(0.38, rN(vec2(floor(q0.y * 2.2), plateId * 5.1))); // 部分脊线断开
-            float gr = clamp(edge * plateW * (0.35 + 0.65 * plateFill) * ridgeBreak
-                           + fine * 0.22 + knot * 0.55 + knotRing * 0.25 + flake * 0.06, 0.0, 1.0);
-            // 更强色差：暖褐 / 灰褐 / 深褐板块
-            vec3 toneA = c * vec3(0.78, 0.64, 0.50);
-            vec3 toneB = c * vec3(1.28, 1.08, 0.82);
-            vec3 toneC = c * vec3(0.62, 0.54, 0.46);
-            vec3 toneD = c * vec3(0.95, 0.78, 0.58);
-            float tonePick = fract(plateId * 13.7 + plateFill * 2.1);
-            vec3 midC = mix(mix(toneA, toneB, plateFill), mix(toneC, toneD, flake), tonePick);
-            vec3 creviceC = c * vec3(0.34, 0.28, 0.24);
-            vec3 ridgeC = c * vec3(1.35, 1.15, 0.88);
-            c = mix(creviceC, midC, smoothstep(0.05, 0.48, gr));
-            c = mix(c, ridgeC, smoothstep(0.50, 0.90, gr) * (0.45 + 0.55 * flake) * ridgeBreak);
-            c = mix(c, c * vec3(0.55, 0.42, 0.32), knot * 0.75);
-            c = mix(c, c * vec3(0.72, 0.58, 0.44), knotRing * 0.5);
-            // 仅树根贴地极淡苔，无圆周相位 → 无绿色竖缝
-            float rootM = (1.0 - smoothstep(-0.2, 1.8, vSY)) * smoothstep(0.45, 0.9, normalize(vSN).y);
-            c = mix(c, c * vec3(0.85, 0.92, 0.72), rootM * 0.16);
+          ${bark === 2 ? `// 世界树沿枝干轴向手绘树皮：清晰隆脊与沟壑、暖冷棕色彩变化、缝隙青苔与粗糙树皮边缘
+            vec2 buv = vec2(vSUv.x * 2.6, vSUv.y * 1.05);
+            float warpB = (rN(vec2(buv.x * 0.8, buv.y * 0.65)) - 0.5) * 0.75 + sin(buv.y * 1.9 + buv.x * 1.1) * 0.14;
+            // 主树皮棱脊（沿枝干轴向拉长，带自然弯曲与粗糙边缘）
+            float f1 = abs(rN(vec2((buv.x + warpB) * 3.8, buv.y * 0.52)) * 2.0 - 1.0);
+            float f2 = abs(rN(vec2((buv.x - warpB * 0.65) * 7.5 + 3.7, buv.y * 1.15)) * 2.0 - 1.0);
+            float chip = rN(vec2(buv.x * 15.0 + 1.3, buv.y * 4.2));
+            float plate = rN(vec2(buv.x * 2.2 + 5.1, buv.y * 0.85));
+            float furrow = smoothstep(0.08, 0.68, f1 * 0.64 + f2 * 0.36);
+            float gr = clamp(furrow * 0.78 + chip * 0.22, 0.0, 1.0);
+            // 丰富手绘木色：深冷褐沟壑 -> 暖栗中调 -> 阳光赭棕树皮棱脊
+            vec3 creviceC = c * vec3(0.46, 0.39, 0.36);
+            vec3 midC     = c * mix(vec3(0.92, 0.82, 0.74), vec3(1.12, 0.96, 0.82), plate);
+            vec3 ridgeC   = c * vec3(1.34, 1.18, 0.94);
+            c = mix(creviceC, midC, smoothstep(0.14, 0.52, gr));
+            c = mix(c, ridgeC, smoothstep(0.56, 0.88, gr) * (0.65 + 0.35 * chip));
+            // 树皮沟壑与向阳朝上缝隙中的细腻青苔（无大块浅斑）
             rockH = gr;` : (bark ? `vec3 bw = triW(normalize(vSN));
             float gr = triS(uBark, vSW, bw, .9).r;
             vec3 ridge = c * vec3(1.35, 1.15, .9), groove = c * vec3(.42, .38, .45);
@@ -1018,7 +978,7 @@ export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, ba
         + '\n#include <opaque_fragment>');
     matteShader(sh);
   };
-  m.customProgramCacheKey = () => 'solid-v20-' + key;
+  m.customProgramCacheKey = () => 'solid-v17-' + key;
   return m;
 }
 
