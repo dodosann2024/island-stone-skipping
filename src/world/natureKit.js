@@ -924,23 +924,47 @@ export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, ba
           c *= mix(vec3(1.), uPaintWarm, .3);
           ${moss ? `float mn = pNoise(vSW * 1.5) ; c = mix(c, vec3(.2, .32, .08), smoothstep(.5, .9, normalize(vSN).y) * smoothstep(.4, .7, mn) * ${moss.toFixed(2)});` : ''}
           ${rock ? `vec4 rs = ${lake === 2 ? 'shoreRockShade(vSW, normalize(vSN), diffuseColor.rgb)' : (rock === 2 ? 'coastalRockShade' : (lake ? 'lakeRock' : 'rockShade')) + '(vSW, normalize(vSN), diffuseColor.rgb, ' + (rock === 2 ? '0.45' : rock.toFixed(2)) + ')'}; c = rs.rgb; rockH = rs.a;` : ''}
-          ${bark === 2 ? `// 世界树沿枝干轴向手绘树皮：清晰隆脊与沟壑、暖冷棕色彩变化、缝隙青苔与粗糙树皮边缘
-            vec2 buv = vec2(vSUv.x * 2.6, vSUv.y * 1.05);
-            float warpB = (rN(vec2(buv.x * 0.8, buv.y * 0.65)) - 0.5) * 0.75 + sin(buv.y * 1.9 + buv.x * 1.1) * 0.14;
-            // 主树皮棱脊（沿枝干轴向拉长，带自然弯曲与粗糙边缘）
-            float f1 = abs(rN(vec2((buv.x + warpB) * 3.8, buv.y * 0.52)) * 2.0 - 1.0);
-            float f2 = abs(rN(vec2((buv.x - warpB * 0.65) * 7.5 + 3.7, buv.y * 1.15)) * 2.0 - 1.0);
-            float chip = rN(vec2(buv.x * 15.0 + 1.3, buv.y * 4.2));
-            float plate = rN(vec2(buv.x * 2.2 + 5.1, buv.y * 0.85));
-            float furrow = smoothstep(0.08, 0.68, f1 * 0.64 + f2 * 0.36);
-            float gr = clamp(furrow * 0.78 + chip * 0.22, 0.0, 1.0);
-            // 丰富手绘木色：深冷褐沟壑 -> 暖栗中调 -> 阳光赭棕树皮棱脊
-            vec3 creviceC = c * vec3(0.46, 0.39, 0.36);
-            vec3 midC     = c * mix(vec3(0.92, 0.82, 0.74), vec3(1.12, 0.96, 0.82), plate);
-            vec3 ridgeC   = c * vec3(1.34, 1.18, 0.94);
-            c = mix(creviceC, midC, smoothstep(0.14, 0.52, gr));
-            c = mix(c, ridgeC, smoothstep(0.56, 0.88, gr) * (0.65 + 0.35 * chip));
-            // 树皮沟壑与向阳朝上缝隙中的细腻青苔（无大块浅斑）
+          ${bark === 2 ? `// 世界树手绘树皮：长短宽窄不一、边缘起伏的竖向断裂树皮脊片
+            vec2 buv = vSUv;
+            float qx = buv.x + (rN(vec2(buv.x * 1.2, buv.y * 0.55)) - 0.5) * 0.34 + (rN(vec2(buv.x * 3.0 + 2.0, buv.y * 1.4)) - 0.5) * 0.08;
+            float qy = buv.y + (rN(vec2(buv.x * 1.6 + 5.0, buv.y * 0.7)) - 0.5) * 0.55;
+            float hgt = 0.0;
+            float toneA = 0.0;
+            float wsum = 0.0;
+            for (int L = 0; L < 2; L++) {
+              float fl = float(L);
+              float xs = qx * (L == 0 ? 6.5 : 9.5) + fl * 2.3;
+              float col = floor(xs);
+              float fx = fract(xs);
+              float segLen = (L == 0 ? 0.55 : 0.42) + 0.55 * rH(vec2(col, fl * 7.0 + 2.0));
+              float ys = qy / segLen + rH(vec2(col, fl * 2.0 + 4.0)) * 3.7;
+              float seg = floor(ys);
+              float fy = fract(ys);
+              float h1 = rH(vec2(col * 1.3 + fl * 11.0, seg));
+              float present = smoothstep(0.10, 0.26, h1);
+              // 脊片形状：中间宽、两端收窄成圆头，边缘随噪声起伏
+              float cc = 0.5 + (rH(vec2(col, seg + fl * 3.0)) - 0.5) * 0.22;
+              float hw = 0.30 + 0.16 * rH(vec2(col + 3.0, seg * 1.7 + fl));
+              float ey = (fy - 0.5) * 2.0;
+              float endShape = sqrt(max(0.0, 1.0 - ey * ey * 0.92));
+              float wob = (rN(vec2(col * 2.0 + fy * 2.5, seg + fl)) - 0.5) * 0.35;
+              float dx = abs(fx - cc + wob * 0.3) / max(hw * (0.45 + 0.55 * endShape), 0.02);
+              float flake = (1.0 - smoothstep(0.62, 1.02, dx)) * present;
+              float dome = sqrt(max(0.0, 1.0 - min(dx, 1.0) * min(dx, 1.0))) * (0.6 + 0.4 * endShape);
+              float wgt = L == 0 ? 1.0 : 0.6;
+              hgt = max(hgt, flake * (0.5 + 0.5 * dome) * wgt);
+              toneA += h1 * flake * wgt; wsum += flake * wgt;
+            }
+            float fiber = rN(vec2(qx * 22.0, qy * 3.0));
+            float brush = rN(vec2(qx * 6.0 + 2.0, qy * 1.8 + 6.0));
+            float gr = clamp(hgt * (0.88 + 0.12 * fiber) + (fiber - 0.5) * 0.07, 0.0, 1.0);
+            float tone = wsum > 0.001 ? toneA / wsum : 0.5;
+            vec3 creviceC = c * vec3(0.70, 0.57, 0.45);
+            vec3 midC     = c * mix(vec3(1.02, 0.87, 0.70), vec3(1.16, 0.99, 0.79), tone);
+            vec3 ridgeC   = c * vec3(1.32, 1.14, 0.89);
+            c = mix(creviceC, midC, smoothstep(0.05, 0.55, gr));
+            c = mix(c, ridgeC, smoothstep(0.55, 0.95, gr) * (0.6 + 0.4 * fiber));
+            c *= 0.94 + 0.12 * brush;
             rockH = gr;` : (bark ? `vec3 bw = triW(normalize(vSN));
             float gr = triS(uBark, vSW, bw, .9).r;
             vec3 ridge = c * vec3(1.35, 1.15, .9), groove = c * vec3(.42, .38, .45);
@@ -978,7 +1002,7 @@ export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, ba
         + '\n#include <opaque_fragment>');
     matteShader(sh);
   };
-  m.customProgramCacheKey = () => 'solid-v17-' + key;
+  m.customProgramCacheKey = () => 'solid-v34-' + key;
   return m;
 }
 

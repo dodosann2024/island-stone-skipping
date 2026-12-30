@@ -48,12 +48,15 @@ function printTexture() {
       const grooveLine = Math.pow(band, 2.0);
       const treadZone = ss(-0.78, -0.62, v) * (1 - ss(-0.12, 0.02, v)) + ss(0.34, 0.46, v) * (1 - ss(0.78, 0.90, v));
       const lugEdge = 1 - ss(0.50, 0.66, Math.abs(u));
-      const groove = grooveLine * treadZone * lugEdge;
+      // 沟纹收窄成柔和的浅槽，槽间是鞋底凸起
+      const grooveSoft = Math.pow(band, 5.0);
+      const groove = grooveSoft * treadZone * lugEdge;
       // 前掌中线一道纵向浅沟
       const midGroove = 0.0;
       const inner = Math.max(groove, midGroove);
-      const depth = Math.min(1, bowl * (0.70 + heelDeep + ballDeep - arch + inner * 0.15));
-      const rim = Math.exp(-((sdf - 0.055) * (sdf - 0.055)) / 0.010) * (1 - bowl) * 0.55;
+      // 沟纹处略浅（鞋底凹槽没压到沙），槽间凸纹压得更深
+      const depth = Math.min(1, bowl * (0.66 + heelDeep * 1.25 + ballDeep * 1.25 - arch - inner * 0.34));
+      const rim = Math.exp(-((sdf - 0.06) * (sdf - 0.06)) / 0.009) * (1 - bowl) * 0.85;
       const idx = py * W + px;
       depthF[idx] = depth;
       rimF[idx] = rim;
@@ -200,12 +203,12 @@ export function createFootprints(island) {
         vec2 outW = right * outLoc.x - fwd * outLoc.y;
         float rimSun = dot(outW, normalize(uSunXZ));
         float rimLit = smoothstep(-0.35, 0.75, rimSun);
-        col = mix(col, uLitC, rim * (0.10 + 0.42 * rimLit));
+        col = mix(col, uLitC, rim * (0.22 + 0.55 * rimLit));
         col = mix(col, baseShadow * 0.85, rim * (1.0 - rimLit) * 0.25);
 
         // 实心浅凹：碗底整体着色，rim 很弱避免描边
         float dentAlpha = depth * (1.22 + shadowSide * 0.20 + wet * 0.22);
-        float rimAlpha  = rim * (0.08 + rimLit * 0.26) * (1.0 - wet * 0.2);
+        float rimAlpha  = rim * (0.20 + rimLit * 0.34) * (1.0 - wet * 0.2);
         float a = (dentAlpha + rimAlpha) * vLife;
         a = pow(clamp(a, 0.0, 1.0), 0.82);
 
