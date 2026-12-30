@@ -35,12 +35,15 @@ export const GOUACHE_GLSL = /* glsl */`
   float gl0 = dot(outgoingLight, vec3(.299, .587, .114));
   float ga0 = max(dot(diffuseColor.rgb, vec3(.299, .587, .114)), .02);
   float gk = gl0 / ga0;
-  float gLit = smoothstep(.25, .95, gk);
-  // 柔和的分段明暗
-  float gBand = .45 * smoothstep(.2, .42, gk) + .55 * smoothstep(.55, .85, gk);
-  float gNew = mix(gk, mix(.35, max(gk, .9), gBand), .2 * smoothstep(.1, .3, gk));
-  outgoingLight *= clamp(gNew / max(gk, .05), .8, 1.25);
-  outgoingLight *= mix(vec3(.9, .92, 1.12), vec3(1.05, 1.01, .93), gLit);
+  float gLit = smoothstep(.22, .92, gk);
+  // 柔和的分段明暗与冷暖分离（暗部偏冷紫蓝、亮部偏暖金）
+  float gBand = .45 * smoothstep(.18, .42, gk) + .55 * smoothstep(.54, .84, gk);
+  float gNew = mix(gk, mix(.34, max(gk, .92), gBand), .24 * smoothstep(.08, .28, gk));
+  outgoingLight *= clamp(gNew / max(gk, .05), .78, 1.28);
+  outgoingLight *= mix(vec3(.84, .88, 1.16), vec3(1.07, 1.02, .91), gLit);
+  // 柔和天光边缘轮廓与地面暖反射，消除模型感
+  float gRim = pow(1. - clamp(abs(dot(normalize(normal), normalize(geometryViewDir))), 0., 1.), 2.8);
+  outgoingLight += diffuseColor.rgb * mix(vec3(.07, .09, .14), vec3(.14, .12, .08), gLit) * gRim * (.45 + .55 * gLit);
 }
 `;
 export function matte(m) {
@@ -105,7 +108,7 @@ export function paintMaterial(m, kind) {
   if (m.normalScale) m.normalScale.set(0.3, 0.3);
   if (m.aoMap) m.aoMapIntensity = 0.5;
   m.onBeforeCompile = (sh) => paintShader(sh, kind);
-  m.customProgramCacheKey = () => 'paint-v14-' + kind;
+  m.customProgramCacheKey = () => 'paint-v15-' + kind;
   m.needsUpdate = true;
   return m;
 }

@@ -61,7 +61,7 @@ const core = new THREE.IcosahedronGeometry(1, 1);
 const coreLo = new THREE.IcosahedronGeometry(1, 0);
 
 // 顶点色存数据：r 开阔度，g 随机，b 色相
-function crown(L, spec, H, R, card, density, hue, lo) {
+function crown(L, spec, H, R, card, density, hue, lo, noCore = false) {
   L.hasUv = true;
   const top = Math.max(...spec.masses.map(([, y, , r]) => y + r * spec.flat * 1.08));
   const M = spec.masses.map(([x, y, z, r]) => ({ c: new THREE.Vector3(x * H, y / top * H, z * H), r: new THREE.Vector3(r * H, r * spec.flat / top * H, r * H), ph: R() * 6.28 }));
@@ -72,17 +72,19 @@ function crown(L, spec, H, R, card, density, hue, lo) {
   const col = new THREE.Color(), p = new THREE.Vector3(), n = new THREE.Vector3(), cn = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), f = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
   const cg = lo ? coreLo : core, CP = cg.attributes.position;
   for (const m of M) {
-    col.setRGB(0.25, R(), hue);
-    for (let i = 0; i < CP.count; i += 3) {
-      const base = L.p.length / 3;
-      for (let k = 0; k < 3; k++) {
-        const dx = CP.getX(i + k), dy = CP.getY(i + k), dz = CP.getZ(i + k);
-        p.set(m.c.x + dx * m.r.x * 0.8, m.c.y + dy * m.r.y * (dy < 0 ? 0.55 : 0.8), m.c.z + dz * m.r.z * 0.8);
-        cn.subVectors(p, mid).divide(ext).normalize();
-        n.set(dx, dy, dz).lerp(cn, 0.6).normalize();
-        L.v(p.x, p.y, p.z, n.x, n.y, n.z, col, 0.4);
+    if (!noCore) {
+      col.setRGB(0.25, R(), hue);
+      for (let i = 0; i < CP.count; i += 3) {
+        const base = L.p.length / 3;
+        for (let k = 0; k < 3; k++) {
+          const dx = CP.getX(i + k), dy = CP.getY(i + k), dz = CP.getZ(i + k);
+          p.set(m.c.x + dx * m.r.x * 0.8, m.c.y + dy * m.r.y * (dy < 0 ? 0.55 : 0.8), m.c.z + dz * m.r.z * 0.8);
+          cn.subVectors(p, mid).divide(ext).normalize();
+          n.set(dx, dy, dz).lerp(cn, 0.6).normalize();
+          L.v(p.x, p.y, p.z, n.x, n.y, n.z, col, 0.4);
+        }
+        L.tri(base, base + 1, base + 2);
       }
-      L.tri(base, base + 1, base + 2);
     }
     const rr = (m.r.x + m.r.y) / 2;
     const count = Math.max(lo ? 6 : 10, Math.round(density * rr * rr / (card * card)));
@@ -140,6 +142,13 @@ export function canopyTreeGeo(kind, seed) {
 export function canopyBushGeo(kind, seed) {
   const R = rng(seed), L = new Geo();
   crown(L, BUSHES[kind % 4], 0.8, R, 0.3, 13, [0.3, 0.55, 0.2, 0.7][kind % 4], true);
+  return L.build();
+}
+
+// 近景灌木（草甸、海岸、洞口）：更细碎的叶簇贴片与深色内芯，近看无折面纸片感
+export function meadowBushGeo(kind, seed) {
+  const R = rng(seed), L = new Geo();
+  crown(L, BUSHES[kind % 4], 0.78, R, 0.34, 28, [0.52, 0.68, 0.44, 0.76][kind % 4], false, true);
   return L.build();
 }
 

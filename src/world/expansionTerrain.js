@@ -423,34 +423,46 @@ export function terrainMaterial() {
         vec2 lp = vec2(dot(sp - uLagC, uLagR), dot(sp - uLagC, uLagF));
         float lr = length((lp - vec2(${LAKE.cu.toFixed(2)}, ${LAKE.cv.toFixed(2)})) / ${LAKE.ru.toFixed(2)});
         float dapple = sNoise(sp * 1.1 + 2.) * .6 + sNoise(sp * 3.7) * .4;
+        float macroG = sNoise(sp * .26 + 5.1) * .65 + sNoise(sp * .78 - 2.3) * .35;
         vec3 c = diffuseColor.rgb;
-        vec3 gC = paintGrade(c, vec3(.2, .36, .08), .2, .045, 1.05) * (.92 + .16 * dapple);
-        float blades = sNoise(vec2(sp.x * 70., sp.y * 30.)) * .5 + sNoise(vec2(sp.x * 30., sp.y * 70.) + 4.) * .5;
-        gC *= 1. + (blades - .5) * .14 * sNear;
-        gC = mix(gC, gC * vec3(1.08, 1.05, .85), smoothstep(.55, .8, dapple) * .4);
-        gC = mix(gC, gC * vec3(.9, .98, .92), smoothstep(.45, .2, dapple) * .4);
+        // 手绘草甸地表：大尺度冷暖草甸色块 + 细草丝笔触 + 零星暖土，消除纯绿平面感
+        vec3 gC = paintGrade(c, vec3(.22, .38, .09), .22, .045, 1.04) * (.86 + .26 * dapple);
+        float blades = sNoise(vec2(sp.x * 75., sp.y * 32.)) * .5 + sNoise(vec2(sp.x * 32., sp.y * 75.) + 4.) * .5;
+        float fineG = sNoise(sp * 28. + 7.) * .55 + sNoise(sp * 64. + 1.5) * .45;
+        gC *= 1. + ((blades - .5) * .20 + (fineG - .5) * .15) * (.35 + .65 * sNear);
+        gC = mix(gC, gC * vec3(1.16, 1.09, .76), smoothstep(.52, .80, macroG) * .52);
+        gC = mix(gC, gC * vec3(.80, .96, .94), smoothstep(.46, .18, macroG) * .48);
+        float clover = smoothstep(.62, .85, sNoise(sp * 7.5 + 3.)) * smoothstep(.4, .75, dapple);
+        gC = mix(gC, vec3(.24, .37, .12) * (.85 + .3 * fineG), clover * .35);
+        // 非湖区陡坡与外海海岸自动露出断裂石灰岩崖壁，消除光滑绿土坡
         float outerG = smoothstep(18., 28., vLD);
-        vec3 rBase = paintGrade(c, vec3(.55, .48, .4), .3, .05, .9);
+        float slopeAmt = 1. - N0.y;
+        float slopeN = sNoise(sp * .65 + vTW.y * .4) * .6 + sNoise(sp * 2.1 + 3.) * .4;
+        float autoRock = (1. - step(.5, vT.w)) * smoothstep(.19, .36, slopeAmt + (slopeN - .5) * .11) * smoothstep(.25, 1.15, vTW.y);
+        float rockW = max(vT.x, autoRock);
+        vec3 rBase = paintGrade(mix(c, vec3(.68, .58, .46), autoRock * .92), vec3(.60, .50, .40), .38, .05, .92);
         vec3 rC = rBase;
         float rockH = 0.;
-        if (vT.x > .02) {
-          vec4 rs = vT.w > .5 ? lakeRock(vTW, N0, rBase, .7) : rockShade(vTW, N0, rBase, .45 + .25 * vT.w);
-          rC = rs.rgb; rockH = rs.a * vT.x;
+        if (rockW > .02) {
+          vec4 rs = vT.w > .5 ? lakeRock(vTW, N0, rBase, .7) : rockShade(vTW, N0, rBase, .48 + .25 * vT.w + autoRock * .22);
+          rC = rs.rgb; rockH = rs.a * rockW * (1. + autoRock * .65);
           float ivy = pNoise(vec3(vTW.x * .7, vTW.y * .4, vTW.z * .7)) * .65 + pNoise(vTW * 2.6) * .35;
-          float ivyK = outerG * smoothstep(.32, .55, ivy + N0.y * .3) * smoothstep(.3, 1.0, vTW.y);
-          rC = mix(rC, vec3(.17, .31, .08) * (.8 + .45 * dapple), ivyK * .92);
+          float ivyK = outerG * smoothstep(.36, .60, ivy + N0.y * .32) * smoothstep(.5, 1.4, vTW.y);
+          rC = mix(rC, vec3(.17, .31, .08) * (.8 + .45 * dapple), ivyK * (vT.w > .5 ? .92 : .52));
         }
         vec3 sC = c * (.86 + .26 * dapple) * (1. + (sHash(floor(sp * 200.)) - .5) * .06 * sNear);
         sC *= .9 + .2 * sNoise(sp * 6. + 3.) * sNear + .1 * (1. - sNear);
-        float dn = sNoise(sp * 5.) * .6 + sNoise(sp * 13.) * .4;
-        float dirtM = smoothstep(.15, .55, vT.z + (dn - .5) * .5) * step(.01, vT.z);
-        vec3 dC = mix(gC, sC * vec3(1.08, 1.04, .86), .6);
-        float peb = smoothstep(.78, .82, sNoise(sp * 22.));
-        dC = mix(dC, dC * 1.25, peb * .5 * sNear);
-        vec3 outC = mix(gC, dC, dirtM * .7);
+        // 温暖泥土与细石小径，边缘与草地自然交错
+        float dn = sNoise(sp * 4.2) * .55 + sNoise(sp * 11.5) * .45;
+        float dirtM = smoothstep(.10, .52, vT.z + (dn - .5) * .48) * step(.01, vT.z);
+        vec3 trailSoil = mix(vec3(.56, .45, .30), vec3(.72, .60, .42), dn) * (.90 + .20 * dapple);
+        float peb = smoothstep(.74, .82, sNoise(sp * 19. + 2.));
+        trailSoil = mix(trailSoil, mix(vec3(.44, .40, .35), vec3(.84, .78, .68), sNoise(sp * 37.)), peb * .55 * sNear);
+        vec3 dC = mix(gC, trailSoil, .82);
+        vec3 outC = mix(gC, dC, dirtM * .88);
         if (vT.w > .5) { float gl1 = dot(outC, vec3(.299, .587, .114)); outC = mix(outC, mix(vec3(gl1), outC, .8) * vec3(1.02, 1., 1.04), .8); }
         outC = mix(outC, sC, vT.y);
-        outC = mix(outC, rC, vT.x * (1. - vT.y));
+        outC = mix(outC, rC, rockW * (1. - vT.y));
         // 湖岸：不规则的卵石滩、湿泥与苔草
         if (vT.w > .5 && vLD < 20.) {
           vec2 lq = lp - vec2(${LAKE.cu.toFixed(2)}, ${LAKE.cv.toFixed(2)});
@@ -544,6 +556,6 @@ export function terrainMaterial() {
         #include <opaque_fragment>`);
     matteShader(sh);
   };
-  m.customProgramCacheKey = () => 'exp-terrain-v26';
+  m.customProgramCacheKey = () => 'exp-terrain-v30-26';
   return m;
 }

@@ -1,7 +1,8 @@
 
 import * as THREE from 'three';
 import { shoreU, SHORE_GLSL, buildShore } from './shore.js';
-import { paintU, PAINT_GLSL, PAINT_LIGHT } from './painterly.js';
+import { paintU, PAINT_GLSL, PAINT_LIGHT, GOUACHE_GLSL } from './painterly.js';
+import { canyonTextures } from './gouache.js';
 
 // 沙滩材质：细沙颗粒、风纹、石英闪光、湿沙反光与冲上沙滩的浪花
 function enhanceSand(m, seabed = false) {
@@ -9,12 +10,18 @@ function enhanceSand(m, seabed = false) {
   m.roughness = 0.95;
   if (m.normalScale) m.normalScale.set(0.2, 0.2);
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, shoreU, paintU);
+    const ct = canyonTextures();
+    Object.assign(sh.uniforms, shoreU, paintU, { uRockMap: { value: ct.map }, uRockBump: { value: ct.bump } });
     sh.vertexShader = 'varying vec3 vSandW; varying vec3 vSandN;\n' + sh.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
       vSandW = (modelMatrix * vec4(transformed, 1.)).xyz;
       vSandN = normalize(mat3(modelMatrix) * objectNormal);`);
-    sh.fragmentShader = 'varying vec3 vSandW; varying vec3 vSandN;\n' + SHORE_GLSL + PAINT_GLSL + sh.fragmentShader
+    sh.fragmentShader = 'varying vec3 vSandW; varying vec3 vSandN; uniform sampler2D uRockMap; uniform sampler2D uRockBump;\n' + SHORE_GLSL + PAINT_GLSL + `
+vec3 triCore(sampler2D t, vec3 p, vec3 n, float sc){
+  vec3 w = pow(abs(n), vec3(4.)); w /= max(w.x + w.y + w.z, 1e-4);
+  return texture2D(t, p.zy * sc).rgb * w.x + texture2D(t, p.xz * sc).rgb * w.y + texture2D(t, p.xy * sc).rgb * w.z;
+}
+` + sh.fragmentShader
       .replace('#include <map_fragment>', `
         #ifdef USE_MAP
           vec4 sampledDiffuseColor = texture2D(map, vMapUv, .5);
@@ -64,13 +71,31 @@ function enhanceSand(m, seabed = false) {
         sandC *= 1. - speck * .1;
         sandC *= .92 + .13 * ripple * ripM;
         sandM = max(sandM, cleanK * flat_);
-        // 岩石与其余地表：暖调石灰岩，提亮暗部
-        vec3 rockC = paintGrade(base, vec3(.62, .52, .4), .2, .05, 1.0);
-        rockC *= .92 + .16 * (sNoise(sp * 2.2 + vSandW.y * 1.7) * .6 + sNoise(sp * 7. + vSandW.y * 5.) * .4);
+        // 岩石与其余地表：三平面手绘层理石灰岩，消除原贴图发糊感
+        vec3 rockC = paintGrade(base, vec3(.64, .54, .42), .24, .05, .96);
+        vec3 rN0 = normalize(vSandN);
+        float rockMask = ${seabed ? '0.' : '(1. - sandM) * smoothstep(.18, .55, vSandW.y)'};
+        float rBump = .5;
+        if (rockMask > .01) {
+          float rw = sNoise(sp * .5 + vSandW.y * .4);
+          vec3 rp3 = vSandW + vec3(rw * .9, rw * .4, -rw * .7);
+          vec3 rTex = mix(triCore(uRockMap, rp3, rN0, .24), triCore(uRockMap, rp3.zyx + 3.1, rN0, .16), .38);
+          rBump = triCore(uRockBump, rp3, rN0, .24).r;
+          float rl = max(dot(rockC, vec3(.299, .587, .114)), .08);
+          vec3 paintedR = rTex * (rl / .31) * vec3(1.06, 1.01, .93);
+          float strata = sin(vSandW.y * 5.2 + rw * 3.8 + sNoise(sp * .9) * 1.6);
+          float ledge = smoothstep(.62, .92, strata) * (1. - smoothstep(.7, .95, rN0.y));
+          float crev = (1. - smoothstep(.24, .48, rBump)) * (1. - rN0.y * .4);
+          paintedR *= .92 + .14 * smoothstep(.3, .75, rBump);
+          paintedR = mix(paintedR, paintedR * vec3(.72, .70, .82), crev * .42);
+          paintedR *= 1. + ledge * .11;
+          float faceK = smoothstep(.05, .55, 1. - rN0.y) * .45 + .45;
+          rockC = mix(rockC, paintedR, rockMask * faceK);
+        }
         // 朝上的岩面覆一层柔和苔藓
         float mossN = sNoise(sp * 1.8 + 5.) * .65 + sNoise(sp * 6.) * .35;
-        float moss = ${seabed ? '0.' : 'smoothstep(.55, .9, normalize(vSandN).y) * smoothstep(.45, .7, mossN) * smoothstep(.4, .8, vSandW.y) * (1. - sandM)'};
-        rockC = mix(rockC, vec3(.2, .3, .08) * (.85 + .3 * mossN), moss * .55);
+        float moss = ${seabed ? '0.' : 'smoothstep(.52, .88, rN0.y) * smoothstep(.42, .68, mossN) * smoothstep(.4, .8, vSandW.y) * (1. - sandM)'};
+        rockC = mix(rockC, mix(vec3(.17, .28, .07), vec3(.3, .4, .11), mossN) * (.85 + .3 * mossN), moss * .65);
         diffuseColor.rgb = mix(rockC, sandC, sandM);
         // 草地微纹理与斑驳光影
         float grassM = ${seabed ? '0.' : 'smoothstep(-.06, .0, base.g - base.r) * smoothstep(.0, .04, base.g - base.b) * smoothstep(.35, .6, vSandW.y) * smoothstep(.5, .8, normalize(vSandN).y)'};
@@ -128,6 +153,16 @@ function enhanceSand(m, seabed = false) {
             vec3 gn = normalize(sN + vec3(-gd.x, 0., -gd.y));
             normal = normalize(mix(normal, normalize((viewMatrix * vec4(gn, 0.)).xyz), grassM * .7));
           }
+          if (rockMask * (1. - grassM) > .05) {
+            float eR = .09;
+            float r0 = rBump;
+            float rx = triCore(uRockBump, vSandW + vec3(eR, 0., 0.), rN0, .24).r;
+            float ry = triCore(uRockBump, vSandW + vec3(0., eR, 0.), rN0, .24).r;
+            float rz = triCore(uRockBump, vSandW + vec3(0., 0., eR), rN0, .24).r;
+            vec3 rGrad = vec3(rx - r0, ry - r0, rz - r0) * (1.45 * (.4 + .6 * sNear));
+            vec3 rn = normalize(rN0 - rGrad);
+            normal = normalize(mix(normal, normalize((viewMatrix * vec4(rn, 0.)).xyz), rockMask * (1. - grassM) * .58));
+          }
         }
       `)
       .replace('#include <opaque_fragment>', `
@@ -178,11 +213,12 @@ function enhanceSand(m, seabed = false) {
           }
         }
         ${PAINT_LIGHT}
-        outgoingLight *= mix(vec3(1.), vec3(.55, .5, .5), contact * .75);
+        ${GOUACHE_GLSL}
+        outgoingLight *= mix(vec3(1.), vec3(.52, .50, .58), contact * .82);
         #include <opaque_fragment>
       `);
   };
-  m.customProgramCacheKey = () => 'sand-v10' + seabed;
+  m.customProgramCacheKey = () => 'sand-v11' + seabed;
   m.needsUpdate = true;
 }
 

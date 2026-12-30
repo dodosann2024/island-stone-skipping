@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { Geo, M4, rockGeo, cragGeo, slabGeo, rockColor, leafMaterial, solidMaterial, instanced, palette, puff, softTexture, caveU, lakeAOTex, lakeAOData, LAKE_AO_N, LAKE_LIN, lakeFarTex, lakeFarData, LAKE_FAR_N, LAKE_FAR_S, LAKE_AO_GLSL } from './natureKit.js';
 import { fernGeo, frond } from './trees.js';
-import { shoreRockGeo, pebbleGeo, reedClumpGeo, cattailGeo, irisGeo, broadLeafGeo, sedgeGeo, lilyPadGeo, lotusGeo, lotusBudGeo } from './lakeKit.js';
+import { cliffRockGeo, shoreRockGeo, pebbleGeo, reedClumpGeo, cattailGeo, irisGeo, broadLeafGeo, sedgeGeo, lilyPadGeo, lotusGeo, lotusBudGeo } from './lakeKit.js';
 import { Heightfield } from './heightfield.js';
 import { chunkGeo } from './lakeMass.js';
-import { canopyTreeGeo, canopyBushGeo, dabTexture, farTreeGeo } from './lakeCanopy.js';
+import { canopyTreeGeo, canopyBushGeo, meadowBushGeo, dabTexture, farTreeGeo } from './lakeCanopy.js';
 import { cliffWall } from './lakeCliff.js';
 import { createLagoonLife } from './lagoonLife.js';
 import { rippleU, RIPPLE_GLSL } from './ripples.js';
@@ -135,11 +135,29 @@ export function createGrotto(ctx) {
     const s = 0.7 + R() * 0.4;
     rock(u, y, v, s, s * 0.9, s * 1.1);
   }
-  // 洞口拱沿的棱角岩块
+  // 洞口拱沿的棱角岩块与外侧护肩，遮盖洞口左/右侧接缝并自然融入山坡
   for (const v of [CAVE.v0 - 0.1, CAVE.v1 + 0.1]) for (let i = 0; i <= 10; i++) {
     const a = i / 10;
     const [u, y] = archPt(clamp(v, CAVE.v0, CAVE.v1), a, 0.75);
     rock(u, y, v, 0.7 + R() * 0.3, 0.6 + R() * 0.3, 0.7);
+  }
+  // 用圆润有机的岩块自然收拢洞口两侧与拱顶，不留方正块体与裂缝
+  const softRocks = [shoreRockGeo(13, 2), shoreRockGeo(19, 2), cliffRockGeo(7)];
+  const softRock = (u, y, v, sx, sy, sz) => rocks.add(softRocks[Math.floor(R() * softRocks.length)], M4(-u, y, v, sx, sy, sz, R() * 6.28), rc);
+  const entryShoulders = [
+    [-4.3, CAVE.v0 - 1.2, 1.55, 1.25, 1.45, 0.2],
+    [-5.8, CAVE.v0 - 2.1, 1.75, 1.15, 1.6, 0.1],
+    [-7.3, CAVE.v0 - 3.0, 1.65, 1.0, 1.5, 0.0],
+    [-4.6, CAVE.v0 - 0.4, 1.35, 1.15, 1.25, 1.6],
+    [4.2, CAVE.v0 - 1.1, 1.5, 1.15, 1.4, 0.15],
+    [5.6, CAVE.v0 - 2.0, 1.6, 1.05, 1.45, 0.05],
+    [-1.8, CAVE.v0 - 0.15, 1.4, 0.85, 1.15, CAVE.height + 0.65],
+    [0.1, CAVE.v0 - 0.1, 1.5, 0.82, 1.2, CAVE.height + 0.85],
+    [1.9, CAVE.v0 - 0.15, 1.4, 0.85, 1.15, CAVE.height + 0.6],
+  ];
+  for (const [eu, ev, sx, sy, sz, dy] of entryShoulders) {
+    const baseY = dy > 2 ? CAVE.floor + dy : Math.max(hAt(eu, ev), CAVE.floor) + dy;
+    softRock(eu, baseY, ev, sx, sy, sz);
   }
 
   // ---------- 崖壁岩石与瀑布阶梯 ----------
@@ -1274,6 +1292,20 @@ export function createGrotto(ctx) {
     frame.add(instanced(T.trunk, barkM, list, setT, { cast: true }));
     frame.add(instanced(T.leaves, crownM, list, (t, i, m, im) => { setT(t, i, m); tint(im, i); }, { cast: true }));
   });
+  const entryBushes = [
+    [-3.9, CAVE.v0 - 2.2, 1.35, 0], [-5.3, CAVE.v0 - 3.1, 1.65, 0], [-6.8, CAVE.v0 - 3.9, 1.7, 0],
+    [-8.1, CAVE.v0 - 4.4, 1.55, 0], [-4.4, CAVE.v0 - 1.0, 1.35, 1.7], [-5.8, CAVE.v0 - 1.7, 1.5, 1.1],
+    [-2.4, CAVE.v0 - 0.2, 1.3, CAVE.height + 1.1], [0.0, CAVE.v0 - 0.1, 1.45, CAVE.height + 1.35],
+    [2.5, CAVE.v0 - 0.2, 1.3, CAVE.height + 1.05], [4.1, CAVE.v0 - 2.0, 1.4, 0], [5.4, CAVE.v0 - 2.9, 1.45, 0],
+  ];
+  const entryBushPts = entryBushes.map(([eu, ev, es, dy]) => [eu, (dy > 2 ? CAVE.floor + dy : Math.max(hAt(eu, ev), CAVE.floor) + dy) - 0.15, ev, es]);
+  const entryBushM = leafMaterial(wind, { amp: 0.04, key: 'ebush', cards: true, lake: 2, map: dabTexture() });
+  for (let bk = 0; bk < 2; bk++) {
+    const sub = entryBushPts.filter((_, i) => i % 2 === bk);
+    frame.add(instanced(meadowBushGeo(bk, 131 + bk * 17), entryBushM, sub, ([u, y, v, sc0], i, m, im) => {
+      q.setFromAxisAngle(Y, LR() * 6.28); m.compose(p.set(-u, y, v), q, sc.set(sc0 * 1.15, sc0 * 0.9, sc0)); tint(im, i, 0.65);
+    }, { cast: true }));
+  }
   const bushM = leafMaterial(wind, { amp: 0.04, key: 'gbush', cards: true, lake: 2, map: dabTexture() });
   for (let k = 0; k < 4; k++) frame.add(instanced(canopyBushGeo(k, 61 + k), bushM, bushes.filter((_, i) => i % 4 === k), ([u, y, v, s], i, m, im) => {
     q.setFromAxisAngle(Y, LR() * 6.28); m.compose(p.set(-u, y, v), q, sc.set(s * (1.0 + LR() * 0.4), s * (0.8 + LR() * 0.5), s)); tint(im, i, 0.7);

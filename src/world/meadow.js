@@ -1,6 +1,8 @@
 import * as THREE from 'three';
-import { Geo, cragGeo, rockColor, leafMaterial, solidMaterial, instanced } from './natureKit.js';
-import { pineGeo, oakGeo, birchGeo, bushGeo } from './trees.js';
+import { Geo, rockGeo, cragGeo, rockColor, leafMaterial, solidMaterial, instanced } from './natureKit.js';
+import { pineGeo, oakGeo, birchGeo, bushGeo, fernGeo } from './trees.js';
+import { canopyTreeGeo, meadowBushGeo, dabTexture } from './lakeCanopy.js';
+import { shoreRockGeo, cliffRockGeo } from './lakeKit.js';
 import { rng, fbm2, noise2, ss, HILLTOP, MEADOW, GROTTO, CAVE, lakeD, shoreOpen, trailInfo, WORLD_BOUNDS, onDock, lakeA } from './expansionLayout.js';
 import { paintU, PAINT_LIGHT, GOUACHE_GLSL, matte, matteShader } from './painterly.js';
 import { CLOUD_GLSL, baseMask } from './expansionTerrain.js';
@@ -100,16 +102,23 @@ export function createMeadow(ctx) {
     ['birch', -10.4, -15.6, 0.72], ['birch', -9.4, -14.8, 0.62], ['birch', -4.8, -26.2, 0.75],
   ];
   for (const [k, x, z, s] of fixed) addTree(k, x, z, s);
-  const kinds = { pine: pineGeo(), oak: oakGeo(), birch: birchGeo() };
+  const dabOak = canopyTreeGeo(0, 73);
+  const kinds = { pine: pineGeo(), oak: { trunk: dabOak.trunk, leaves: dabOak.leaves, r: 0.34, h: 5.2, dab: true }, birch: birchGeo() };
   const trunkMat = solidMaterial('bark', { strata: 0.6, bark: 1 });
   const birchMat = solidMaterial('birchBark', { strata: 0.3, birch: 1 });
   const leafMat = leafMaterial(wind, { amp: 0.07, key: 'tree', cards: true });
+  const dabTreeMat = leafMaterial(wind, { amp: 0.06, key: 'moak', cards: true, lake: 2, map: dabTexture() });
   const q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0), col = new THREE.Color();
   for (const k of Object.keys(trees)) {
     const G = kinds[k];
-    const set = (t, i, m, im) => { q.setFromAxisAngle(Y, t.ry); m.compose(p.set(t.x, t.y, t.z), q, sc.setScalar(t.s)); };
+    const scaleK = G.dab ? 1.28 : 1.0;
+    const set = (t, i, m, im) => { q.setFromAxisAngle(Y, t.ry); m.compose(p.set(t.x, t.y, t.z), q, sc.setScalar(t.s * scaleK)); };
     out.add(instanced(G.trunk, k === 'birch' ? birchMat : trunkMat, trees[k], set, { cast: true }));
-    out.add(instanced(G.leaves, leafMat, trees[k], (t, i, m, im) => { set(t, i, m, im); im.setColorAt(i, col.setRGB(0.94 + R() * 0.12, 0.95 + R() * 0.1, 0.92 + R() * 0.1)); }, { cast: true }));
+    out.add(instanced(G.leaves, G.dab ? dabTreeMat : leafMat, trees[k], (t, i, m, im) => {
+      set(t, i, m, im);
+      const hv = R() - 0.5;
+      im.setColorAt(i, col.setRGB(1.0 + hv * 0.18, 1.0 + hv * 0.1, 1.0 - hv * 0.16));
+    }, { cast: true }));
     for (const t of trees[k]) {
       colliders.push({ type: 'circle', x: t.x, z: t.z, r: G.r * t.s + 0.05, tag: 'tree' });
       occluders.push({ x: t.x, z: t.z, r: G.r * t.s + 0.15, y0: t.y - 1, y1: t.y + G.h * t.s * 0.5 });
@@ -148,16 +157,107 @@ export function createMeadow(ctx) {
   const rockMat = solidMaterial('meadowRock', { strata: 0.5, rock: 0.3 });
   out.add(instanced(rg.build(), rockMat, rocks, (r, i, m) => { q.setFromAxisAngle(Y, r.ry); m.compose(p.set(r.x, r.y, r.z), q, sc.set(r.s * 1.2, r.s * 0.7, r.s)); }, { cast: true }));
 
-  // 灌木
+  // 手绘叶簇灌木（沿用湖区 Shadeland 叶簇做法，告别纸片/团块感）
   const bushes = [];
-  for (let tries = 0; tries < 1500 && bushes.length < 34; tries++) {
-    const x = MEADOW.x + (R() * 2 - 1) * (MEADOW.rx + 1), z = MEADOW.z + (R() * 2 - 1) * (MEADOW.rz + 1);
-    if (meadowWeight(x, z) < 0.6 || !clearTrail(x, z, 1.0) || nearTree(x, z, 0.8) || ground(x, z) < 2) continue;
-    if (rocks.some((r) => Math.hypot(r.x - x, r.z - z) < r.s * 1.2 + 0.8)) continue;
-    if (bushes.some((b) => Math.hypot(b.x - x, b.z - z) < 1.4) || hitsCollider(colliders, x, z, 0.8)) continue;
-    bushes.push({ x, y: ground(x, z) - 0.08, z, s: 0.7 + R() * 0.7, ry: R() * 6.28 });
+  for (let tries = 0; tries < 1500 && bushes.length < 36; tries++) {
+    const x = MEADOW.x + (R() * 2 - 1) * (MEADOW.rx + 1.5), z = MEADOW.z + (R() * 2 - 1) * (MEADOW.rz + 1.5);
+    if (meadowWeight(x, z) < 0.55 || !clearTrail(x, z, 0.95) || nearTree(x, z, 0.75) || ground(x, z) < 1.8) continue;
+    if (rocks.some((r) => Math.hypot(r.x - x, r.z - z) < r.s * 1.1 + 0.7)) continue;
+    if (bushes.some((b) => Math.hypot(b.x - x, b.z - z) < 1.35) || hitsCollider(colliders, x, z, 0.75)) continue;
+    bushes.push({ x, y: ground(x, z) - 0.1, z, s: 0.85 + R() * 0.8, ry: R() * 6.28, k: bushes.length % 4 });
   }
-  out.add(instanced(bushGeo(), leafMaterial(wind, { amp: 0.04, key: 'bush', cards: true }), bushes, (b, i, m) => { q.setFromAxisAngle(Y, b.ry); m.compose(p.set(b.x, b.y, b.z), q, sc.setScalar(b.s)); }, { cast: true }));
+  // 外海西侧山坡与岬角点缀抗风灌木，让外侧绿坡不再光秃
+  const coastBushPts = [
+    [-11.8, -11.6, 1.15], [-13.4, -13.2, 1.3], [-14.2, -16.0, 1.25], [-13.5, -19.2, 1.1],
+    [-11.2, -14.2, 1.05], [-9.6, -12.6, 1.0], [-14.8, -18.0, 1.2], [-12.2, -22.2, 1.15],
+    [-7.8, -12.2, 0.95], [-5.4, -12.4, 0.9],
+  ];
+  for (const [cx, cz, cs] of coastBushPts) {
+    const cy = ground(cx, cz);
+    if (cy > 1.2 && clearTrail(cx, cz, 0.9) && !hitsCollider(colliders, cx, cz, 0.7)) {
+      bushes.push({ x: cx, y: cy - 0.12, z: cz, s: cs, ry: R() * 6.28, k: bushes.length % 4 });
+    }
+  }
+  const dabBushMat = leafMaterial(wind, { amp: 0.04, key: 'mbush', cards: true, lake: 2, map: dabTexture() });
+  for (let bk = 0; bk < 4; bk++) {
+    const sub = bushes.filter((b) => b.k === bk);
+    if (!sub.length) continue;
+    out.add(instanced(meadowBushGeo(bk, 91 + bk * 13), dabBushMat, sub, (b, i, m, im) => {
+      q.setFromAxisAngle(Y, b.ry);
+      m.compose(p.set(b.x, b.y, b.z), q, sc.set(b.s * (1.0 + (i % 3) * 0.12), b.s * 0.85, b.s));
+      const hv = R() - 0.5;
+      im.setColorAt(i, col.setRGB(1.0 + hv * 0.2, 1.0 + hv * 0.1, 1.0 - hv * 0.18));
+    }, { cast: true }));
+  }
+
+  // 外海西侧海岸与山坡礁石群：有机造型岩块错落嵌入岸脚与半坡，消除光滑土坡感
+  const coastRocks = [];
+  const coastRockPts = [
+    // 水线礁石
+    [-11.6, -7.8, 1.3, 0.82], [-13.2, -9.5, 1.55, 0.92], [-14.7, -11.4, 1.75, 0.96],
+    [-15.7, -14.2, 1.65, 0.9], [-16.3, -17.0, 1.5, 0.85], [-13.9, -8.3, 1.05, 0.58],
+    [-15.8, -12.6, 1.2, 0.65], [-10.4, -8.5, 0.95, 0.68],
+    // 嵌入半坡的露头岩体
+    [-12.2, -10.5, 1.45, 0.95], [-13.6, -12.8, 1.6, 1.0], [-14.4, -15.4, 1.5, 0.95],
+    [-11.5, -12.2, 1.25, 0.85], [-12.8, -14.8, 1.3, 0.88], [-10.2, -10.6, 1.1, 0.78],
+  ];
+  const eul = new THREE.Euler();
+  for (const [rx, rz, rs, ryScale] of coastRockPts) {
+    const ry0 = ground(rx, rz);
+    if (ry0 < -1.0 || hitsCollider(colliders, rx, rz, rs * 0.55)) continue;
+    coastRocks.push({
+      x: rx, y: ry0 - rs * 0.46, z: rz,
+      sx: rs * (1.1 + R() * 0.35), sy: rs * ryScale, sz: rs * (0.95 + R() * 0.3),
+      rx: (R() - 0.5) * 0.35, ry: R() * 6.28, rz: (R() - 0.5) * 0.35,
+      k: coastRocks.length % 2,
+    });
+    colliders.push({ type: 'circle', x: rx, z: rz, r: rs * 0.8, tag: 'coastRock' });
+  }
+  if (coastRocks.length) {
+    const coastRockMat = solidMaterial('coastRock', { strata: 1.05, rock: 0.6 });
+    for (let rk = 0; rk < 2; rk++) {
+      const sub = coastRocks.filter((r) => r.k === rk);
+      if (!sub.length) continue;
+      const crg = new Geo(); crg.add(rk === 0 ? shoreRockGeo(11, 2) : cliffRockGeo(5), new THREE.Matrix4(), rockColor(0xa4927c, 0.42));
+      out.add(instanced(crg.build(), coastRockMat, sub, (r, i, m) => {
+        q.setFromEuler(eul.set(r.rx, r.ry, r.rz));
+        m.compose(p.set(r.x, r.y, r.z), q, sc.set(r.sx, r.sy, r.sz));
+      }, { cast: true }));
+    }
+  }
+
+  // 林间小径踏步石与树根蕨类，增强前景层次与路径引导
+  const stones = [];
+  for (let tries = 0; tries < 900 && stones.length < 28; tries++) {
+    const x = -10 + R() * 17, z = -26 + R() * 15;
+    trailInfo(x, z, ti);
+    if (ti.d > ti.w * 0.72 || ground(x, z) < 1.6) continue;
+    if (stones.some((st) => Math.hypot(st.x - x, st.z - z) < 1.05)) continue;
+    const s = 0.26 + R() * 0.22;
+    stones.push({ x, y: ground(x, z) - s * 0.12, z, s, ry: R() * 6.28 });
+  }
+  if (stones.length) {
+    const stg = new Geo(); stg.add(cragGeo(7), new THREE.Matrix4(), rockColor(0xb6a894, 0.2));
+    out.add(instanced(stg.build(), rockMat, stones, (st, i, m) => {
+      q.setFromAxisAngle(Y, st.ry);
+      m.compose(p.set(st.x, st.y, st.z), q, sc.set(st.s * 1.35, st.s * 0.22, st.s * 1.1));
+    }, { cast: false }));
+  }
+  const ferns = [];
+  for (const t of placed) {
+    for (let k = 0; k < 2; k++) {
+      const a = R() * 6.28, d = 0.7 + R() * 0.85;
+      const fx = t.x + Math.cos(a) * d, fz = t.z + Math.sin(a) * d;
+      if (!clearTrail(fx, fz, 0.5) || ground(fx, fz) < 1.5) continue;
+      ferns.push({ x: fx, y: ground(fx, fz) - 0.04, z: fz, s: 0.65 + R() * 0.45, ry: R() * 6.28 });
+    }
+  }
+  if (ferns.length) {
+    out.add(instanced(fernGeo(83, 1.0), leafMaterial(wind, { amp: 0.05, key: 'mfern', cards: true }), ferns, (f, i, m) => {
+      q.setFromAxisAngle(Y, f.ry);
+      m.compose(p.set(f.x, f.y, f.z), q, sc.setScalar(f.s));
+    }, { cast: false }));
+  }
 
   // 茂密的风吹长草，分块以便视锥剔除
   const chunks = new Map();
@@ -172,12 +272,12 @@ export function createMeadow(ctx) {
     if (inL && !(ld > 0.35 + shoreOpen(lakeA(u, v)) * 1.1 && y < GROTTO.shore + 0.3 && Math.hypot(u + 2, v + 12) < 24 && R() < 0.3)) continue;
     if (!inL && baseMask(px, pz) > 0.95) continue;
     if (inL && (onDock(px, pz, 0.3) || (Math.abs(u) < 3.2 && v < CAVE.v1 + 3.5))) continue;
-    if (terrain.normalY(px, pz, 0.2) < 0.8) continue;
+    if (terrain.normalY(px, pz, 0.2) < 0.72) continue;
     trailInfo(px, pz, ti);
     const edge = ti.d - ti.w + (fbm2(px * 0.9, pz * 0.9, 2) - 0.5) * 1.1 + (noise2(px * 3, pz * 3) - 0.5) * 0.3;
     if (edge < -0.55) continue;
     if (edge < -0.1 && R() < 0.55) continue;
-    const w = inL ? 0.6 : Math.max(meadowWeight(px, pz), 0.3 * ss(-pz, 5, 10) * (1 - ss(px, 8, 16)));
+    const w = inL ? 0.6 : Math.max(meadowWeight(px, pz), 0.58 * ss(-pz, 5, 11) * (1 - ss(px, 8, 16)));
     if (R() > w) continue;
     const bd = Math.hypot(px - benchX, pz - benchZ);
     if (bd < 0.35) continue;

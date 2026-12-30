@@ -13,6 +13,7 @@ import { buildNav, onPath } from './navgrid.js';
 import { createBeach } from './sand.js';
 import { buildGroundAO } from './shore.js';
 import { paintObject, paintShader, paintMaterial } from './painterly.js';
+import { canyonTextures } from './gouache.js';
 import { dressPier } from './pier.js';
 import { createCampfire } from './campfire.js';
 import { findPierPosts, plankHeight, pierSideColliders } from './pier.js';
@@ -142,13 +143,50 @@ export async function createIsland(scene) {
   cabin.holder.position.y = coreTerrain.at(foot.x, foot.z) - 0.1;
   cabin.holder.updateMatrixWorld(true);
   const sc = document.createElement('canvas'); sc.width = 512; sc.height = 256;
-  const sg = sc.getContext('2d'); sg.fillStyle = '#9c8a72'; sg.fillRect(0, 0, 512, 256);
-  for (let r = 0; r < 4; r++) for (let x = -(r % 2) * 40; x < 512; x += 80) {
-    const v = 190 + ((x * 7 + r * 31) % 24);
-    sg.fillStyle = `rgb(${v},${v - 22},${v - 50})`; sg.beginPath(); sg.roundRect(x + 4, r * 64 + 4, 72, 56, 18); sg.fill();
+  const sg = sc.getContext('2d'); sg.fillStyle = '#6f645c'; sg.fillRect(0, 0, 512, 256);
+  let ps = 409;
+  const pr = () => ((ps = (ps * 16807) % 2147483647) / 2147483647);
+  // 不规则干垒毛石墙面，带缝隙阴影、冷暖石色与苔痕
+  const rowH = [52, 62, 56, 60, 44];
+  let ry = 0;
+  for (let r = 0; r < rowH.length; r++) {
+    const h = rowH[r];
+    let rx = -Math.floor(pr() * 32);
+    while (rx < 512) {
+      const w = 44 + Math.floor(pr() * 48);
+      const tone = 148 + Math.floor(pr() * 54), warm = Math.floor((pr() - 0.35) * 26);
+      const cr = Math.min(235, tone + warm), cg = Math.min(225, tone - 8 + warm * 0.4), cb = Math.min(215, tone - 24 - warm * 0.3);
+      sg.fillStyle = `rgb(${cr|0},${cg|0},${cb|0})`;
+      sg.beginPath();
+      const pad = 3.5;
+      const pts = [
+        [rx + pad + pr() * 5, ry + pad + pr() * 4],
+        [rx + w * 0.5, ry + pad + (pr() - 0.5) * 4],
+        [rx + w - pad - pr() * 5, ry + pad + pr() * 5],
+        [rx + w - pad + (pr() - 0.5) * 3, ry + h * 0.52],
+        [rx + w - pad - pr() * 6, ry + h - pad - pr() * 4],
+        [rx + w * 0.48, ry + h - pad + (pr() - 0.5) * 3],
+        [rx + pad + pr() * 5, ry + h - pad - pr() * 5],
+        [rx + pad + (pr() - 0.5) * 3, ry + h * 0.48],
+      ];
+      sg.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) sg.lineTo(pts[i][0], pts[i][1]);
+      sg.closePath(); sg.fill();
+      sg.strokeStyle = 'rgba(48,42,54,0.45)'; sg.lineWidth = 2.5; sg.stroke();
+      // 石面顶部受光亮边
+      sg.fillStyle = 'rgba(255,244,218,0.18)';
+      sg.fillRect(rx + pad + 6, ry + pad + 3, Math.max(8, w - pad * 2 - 12), 5);
+      // 缝隙零星苔藓
+      if (pr() < 0.35) {
+        sg.fillStyle = 'rgba(92,122,52,0.45)';
+        sg.beginPath(); sg.ellipse(rx + w * (0.2 + pr() * 0.6), ry + h - 4, 8 + pr() * 12, 4 + pr() * 3, 0, 0, 7); sg.fill();
+      }
+      rx += w;
+    }
+    ry += h;
   }
-  const st = new THREE.CanvasTexture(sc); st.colorSpace = THREE.SRGBColorSpace; st.wrapS = st.wrapT = THREE.RepeatWrapping; st.repeat.set(3, 1);
-  const plinth = new THREE.Mesh(new THREE.BoxGeometry(3.5 * K, 1.4, 3.62 * K), new THREE.MeshStandardMaterial({ map: st, roughness: 1 }));
+  const st = new THREE.CanvasTexture(sc); st.colorSpace = THREE.SRGBColorSpace; st.wrapS = st.wrapT = THREE.RepeatWrapping; st.repeat.set(3, 1.15);
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(3.5 * K, 1.4, 3.62 * K), new THREE.MeshStandardMaterial({ map: st, bumpMap: canyonTextures().bump, bumpScale: 0.08, roughness: 1 }));
   plinth.position.set(-0.03 * K, -0.66, -0.66 * K);
   plinth.scale.set(0.97, 1, 0.97);
   paintMaterial(plinth.material, 'stone');
@@ -156,7 +194,7 @@ export async function createIsland(scene) {
     paintShader(sh, 'stone');
     sh.fragmentShader = sh.fragmentShader.replace('diffuseColor.rgb = c;', 'c *= mix(vec3(.62, .66, .52), vec3(.9, .88, .84), smoothstep(-.3, .1, vPaintW.y - ' + cabin.holder.position.y.toFixed(3) + '));\ndiffuseColor.rgb = c;');
   };
-  plinth.material.customProgramCacheKey = () => 'plinth-v9';
+  plinth.material.customProgramCacheKey = () => 'plinth-v30';
   plinth.receiveShadow = true;
   cabin.holder.add(plinth);
   const porchPlinth = new THREE.Mesh(new THREE.BoxGeometry(2.6 * K, 1.2, 0.95 * K), plinth.material);

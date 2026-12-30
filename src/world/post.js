@@ -7,21 +7,26 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 
 // 纸纹与冷暖统一的手绘调色
 const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, uRes: { value: new THREE.Vector2(1, 1) } },
+  uniforms: { tDiffuse: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uDusk: { value: 0 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
-  fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 uRes; varying vec2 vUv;
+  fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 uRes; uniform float uDusk; varying vec2 vUv;
     float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
     void main(){
       vec3 c = texture2D(tDiffuse, vUv).rgb;
       float l = dot(c, vec3(.299, .587, .114));
-      c = mix(c, c * vec3(.96, .98, 1.05) + vec3(.012, .012, .022), 1. - smoothstep(.1, .5, l));
-      c *= mix(vec3(1.), vec3(1.03, 1.01, .96), smoothstep(.5, .95, l));
+      vec3 shMul = mix(vec3(.93, .96, 1.07), vec3(.95, .90, 1.08), uDusk);
+      vec3 shAdd = mix(vec3(.012, .014, .026), vec3(.022, .012, .028), uDusk);
+      vec3 hiMul = mix(vec3(1.04, 1.01, .95), vec3(1.06, .99, .92), uDusk);
+      c = mix(c, c * shMul + shAdd, 1. - smoothstep(.08, .48, l));
+      c *= mix(vec3(1.), hiMul, smoothstep(.48, .94, l));
+      float l2 = dot(c, vec3(.299, .587, .114));
+      c = mix(vec3(l2), c, 1.05);
       vec2 px = vUv * uRes;
-      float g = (h(floor(px)) - .5) * .6 + (n(px * .35) - .5) * .8;
-      c += g * .035;
+      float g = (h(floor(px)) - .5) * .45 + (n(px * .32) - .5) * .75;
+      c += g * .024;
       vec2 d = vUv - .5;
-      c *= 1. - smoothstep(.35, .85, length(d)) * .12;
+      c *= 1. - smoothstep(.38, .88, length(d)) * .11;
       gl_FragColor = vec4(c, 1.);
     }`,
 };
@@ -48,6 +53,7 @@ export function createPost(renderer, scene, camera) {
     setTime(k) {
       bloom.strength = k === 'dusk' ? 0.22 : 0.15;
       bloom.threshold = k === 'dusk' ? 0.85 : 0.9;
+      grade.uniforms.uDusk.value = k === 'dusk' ? 1 : 0;
     },
   };
 }
