@@ -273,7 +273,25 @@ export class CharacterController {
           this.position.z = nzPos;
         }
         const surfY = world.surfaceClimbHeight ? world.surfaceClimbHeight(this.position.x, this.position.z) : world.getTerrainHeight(this.position.x, this.position.z);
-        this.position.y = damp(this.position.y, surfY, 16, dt);
+        // 优先用真实可见岩壁网格射线贴合外表面，杜绝角色半身陷入岩石
+        const hit = world.cliffRaycast ? world.cliffRaycast(this.position.x, this.position.y, this.position.z, this.climbNx, this.climbNz) : null;
+        if (hit) {
+          if (hit.normal.y < 0.78) {
+            const outX = hit.point.x + hit.normal.x * 0.34;
+            const outZ = hit.point.z + hit.normal.z * 0.34;
+            this.position.x = damp(this.position.x, outX, 18, dt);
+            this.position.z = damp(this.position.z, outZ, 18, dt);
+          }
+          const wantY = Math.max(surfY, hit.floorY + 0.04);
+          this.position.y = damp(this.position.y, wantY, 18, dt);
+          const hnl = Math.hypot(hit.normal.x, hit.normal.z);
+          if (hnl > 0.2) {
+            this.climbNx = damp(this.climbNx, hit.normal.x / hnl, 10, dt);
+            this.climbNz = damp(this.climbNz, hit.normal.z / hnl, 10, dt);
+          }
+        } else {
+          this.position.y = damp(this.position.y, surfY + 0.04, 16, dt);
+        }
         // 更新岩壁法线
         const e = 0.3;
         const hFn = world.surfaceClimbHeight || world.getTerrainHeight;

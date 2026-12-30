@@ -880,8 +880,8 @@ export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, ba
           ${moss ? `float mn = pNoise(vSW * 1.5) ; c = mix(c, vec3(.2, .32, .08), smoothstep(.5, .9, normalize(vSN).y) * smoothstep(.4, .7, mn) * ${moss.toFixed(2)});` : ''}
           ${rock ? `vec4 rs = ${lake === 2 ? 'shoreRockShade(vSW, normalize(vSN), diffuseColor.rgb)' : (lake ? 'lakeRock' : 'rockShade') + '(vSW, normalize(vSN), diffuseColor.rgb, ' + rock.toFixed(2) + ')'}; c = rs.rgb; rockH = rs.a;` : ''}
           ${bark ? `vec3 bw = triW(normalize(vSN));
-            float gr = triS(uBark, vSW, bw, .9).r;
-            vec3 ridge = c * vec3(1.35, 1.15, .9), groove = c * vec3(.42, .38, .45);
+            float gr = triS(uBark, vSW, bw, ${bark > 1 ? '1.75' : '.9'}).r;
+            vec3 ridge = c * vec3(${bark > 1 ? '1.18, 1.08, .94' : '1.35, 1.15, .9'}), groove = c * vec3(${bark > 1 ? '.62, .56, .52' : '.42, .38, .45'});
             c = mix(groove, ridge, smoothstep(.25, .8, gr));
             float lich = smoothstep(.7, .78, rN(vSW.xz * 3. + vSW.y * 2.));
             c = mix(c, vec3(.3, .32, .2), lich * .2);

@@ -127,14 +127,19 @@ export function createMeadow(ctx) {
     }),
   };
 
-  // 橡树下的木长凳
-  const benchX = hero.x + 1.6, benchZ = hero.z + 1.3;
-  const benchYaw = Math.atan2(0.55, 0.83);
+  // 世界树正前方的观景木长椅（避开外扩板根，带靠背与扶手，面向海面与草坡）
+  const benchX = hero.x + 3.2, benchZ = hero.z + 3.6;
+  const benchYaw = Math.atan2(0.42, 0.91);
   let by = Infinity;
-  for (const [dx, dz] of [[-0.5, 0], [0.5, 0], [0, -0.2], [0, 0.2]]) by = Math.min(by, ground(benchX + dx, benchZ + dz));
+  for (const [dx, dz] of [[-0.6, 0], [0.6, 0], [0, -0.25], [0, 0.25]]) by = Math.min(by, ground(benchX + dx, benchZ + dz));
   const bc = new Craft();
-  bc.box(1.26, 0.07, 0.40, 0x9a6e4a, 0, 0.385, 0);
-  for (const sx of [-0.47, 0.47]) bc.box(0.1, 0.56, 0.34, 0x7a5638, sx, 0.10, 0);
+  bc.box(1.56, 0.08, 0.46, 0xa87a52, 0, 0.42, 0);
+  bc.box(1.56, 0.14, 0.06, 0xa2744c, 0, 0.72, -0.20, -0.14, 0, 0);
+  bc.box(1.56, 0.14, 0.06, 0x9c6e46, 0, 0.90, -0.23, -0.14, 0, 0);
+  for (const sx of [-0.62, 0.62]) {
+    bc.box(0.10, 0.62, 0.40, 0x785436, sx, 0.12, 0);
+    bc.box(0.08, 0.58, 0.08, 0x785436, sx, 0.68, -0.20, -0.14, 0, 0);
+  }
   const bench = new THREE.Group();
   bench.add(woodify(bc.build('wood')));
   bench.position.set(benchX, by, benchZ); bench.rotation.y = benchYaw;
@@ -308,7 +313,7 @@ export function createMeadow(ctx) {
 
     const westLedges = buildCoastalStrip(-23.5, -1.0, -1, -19.5, -6.8, 72, 26);
     const eastLedges = buildCoastalStrip(-10.8, -4.8, 1, 6.8, 14.5, 22, 16);
-    const cliffMat = solidMaterial('outerCoastCliff', { strata: 1.4, rock: 0.92 });
+    const cliffMat = solidMaterial('outerCoastCliff', { strata: 0.45, moss: 0.45, rock: 0.25 });
     const cliffMesh = new THREE.Mesh(cliffG.build(), cliffMat);
     cliffMesh.castShadow = cliffMesh.receiveShadow = true;
     out.add(cliffMesh);
@@ -406,24 +411,24 @@ export function createMeadow(ctx) {
 
   // 茂密的风吹长草，分块以便视锥剔除
   const chunks = new Map();
-  const step = 0.13;
+  const step = 0.155;
   for (let z = WORLD_BOUNDS.z0; z < -4; z += step) for (let x = WORLD_BOUNDS.x0; x < WORLD_BOUNDS.x1; x += step) {
     const px = x + R() * step, pz = z + R() * step;
     const y = ground(px, pz);
     if (y < 1.0 || !terrain.isNew(px, pz)) continue;
     const [u, v] = GROTTO.l(px, pz);
     const ld = lakeD(u, v);
-    const inL = ld < 8;
+    const inL = ld < 2.2;
     if (inL && !(ld > 0.35 + shoreOpen(lakeA(u, v)) * 1.1 && y < GROTTO.shore + 0.3 && Math.hypot(u + 2, v + 12) < 24 && R() < 0.3)) continue;
-    if (!inL && baseMask(px, pz) > 0.95) continue;
+    if (!inL && baseMask(px, pz) > 0.95 && pz > -10) continue;
     if (inL && (onDock(px, pz, 0.3) || (Math.abs(u) < 3.2 && v < CAVE.v1 + 3.5))) continue;
-    if (terrain.normalY(px, pz, 0.2) < 0.50) continue;
+    if (terrain.normalY(px, pz, 0.2) < 0.42) continue;
     trailInfo(px, pz, ti);
     const edge = ti.d - ti.w + (fbm2(px * 0.9, pz * 0.9, 2) - 0.5) * 1.1 + (noise2(px * 3, pz * 3) - 0.5) * 0.3;
     if (edge < -0.55) continue;
     if (edge < -0.1 && R() < 0.55) continue;
     const hillLeft = ss(-pz, 3.5, 9.5) * (1 - ss(px, 8, 16)) * ss(y, 1.0, 2.0);
-    const outerSlope = ss(y, 1.3, 2.4) * (1 - ss(ld, 8, 11)) * 0.0 + ss(y, 1.3, 2.4) * ss(ld, 7.5, 11.5) * 0.72;
+    const outerSlope = ss(y, 1.0, 2.0) * ss(ld, 2.2, 5.0) * 0.85;
     const w = inL ? 0.6 : Math.max(meadowWeight(px, pz), 0.88 * hillLeft, outerSlope);
     if (R() > w) continue;
     const bd = Math.hypot(px - benchX, pz - benchZ);

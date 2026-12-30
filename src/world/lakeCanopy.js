@@ -244,13 +244,13 @@ export function worldTreeGeo(seed = 2026) {
     const m = M[k];
     const isLow = k >= 3 && k <= 12;
     const fT = isLow ? 0.05 + 0.18 * (k % 3) : 0.42 + 0.20 * (k % 3);
-    const from = [lerp(fork[0], top[0], fT), lerp(fork[1], top[1], fT), lerp(fork[2], top[2], fT)];
+    const from = [lerp(fork[0], top[0], fT) * 0.45, lerp(fork[1], top[1], fT), lerp(fork[2], top[2], fT) * 0.45];
     const e = m.c.toArray();
-    // 枝干先水平外伸再优雅上扬，保证在树冠下方清晰可见
-    const p1 = [lerp(from[0], e[0], 0.38), lerp(from[1], e[1], 0.24) + 0.18, lerp(from[2], e[2], 0.38)];
-    const p2 = [lerp(from[0], e[0], 0.74), lerp(from[1], e[1], 0.64) + 0.22, lerp(from[2], e[2], 0.74)];
-    const th = w * clamp(isLow ? 0.42 : 0.30, 0.24, 0.48);
-    T.limb([from, p1, p2, e], th, th * 0.18, wood, 8, 8, bark);
+    const p1 = [lerp(from[0], e[0], 0.36), lerp(from[1], e[1], 0.28) + 0.14, lerp(from[2], e[2], 0.36)];
+    const p2 = [lerp(from[0], e[0], 0.72), lerp(from[1], e[1], 0.66) + 0.20, lerp(from[2], e[2], 0.72)];
+    const th = w * clamp(isLow ? 0.38 : 0.28, 0.22, 0.42);
+    // 枝干基部自然膨大融入主干，消除生硬套管相交感
+    T.limb([from, p1, p2, e], th, th * 0.14, wood, 10, 9, bark, (t) => 1 + Math.max(0, 1 - t * 3.2) ** 2 * 0.45);
     if (k >= 3 && k <= 11) {
       // 枝干顶面精确对齐：枝心 y + 枝条局部半径 * 0.82，确保双脚稳稳踩在粗树枝上绝不悬空
       const rFrom = th * 0.85, rP1 = th * 0.62, rP2 = th * 0.42;
@@ -258,12 +258,14 @@ export function worldTreeGeo(seed = 2026) {
       branches.push({ ax: p1[0], ay: p1[1] + rP1, az: p1[2], bx: p2[0], by: p2[1] + rP2, bz: p2[2], r: Math.max(0.58, th * 1.15), thick: th * 0.72 });
     }
   }
-  // 一条向东南低伸出树冠之外的粗壮观景主枝（位于树冠下方 y≈4.0m，视野完全开阔，双脚稳踩）
-  const hb0 = [0.25, 3.65, 0.18], hb1 = [1.85, 4.05, 1.35], hb2 = [3.35, 4.18, 2.35];
-  T.limb([hb0, hb1, hb2], w * 0.36, w * 0.18, wood, 9, 9, bark);
+  // 一条向东南低伸出的自然收尖观景主枝（基部融入主干、末端优雅收细上翘并带一簇嫩叶，无断桩感）
+  const hb0 = [0.05, 3.55, 0.04], hb1 = [1.85, 4.02, 1.32], hb2 = [3.25, 4.16, 2.28], hb3 = [4.35, 4.62, 3.02];
+  T.limb([hb0, hb1, hb2, hb3], w * 0.34, w * 0.045, wood, 12, 9, bark, (t) => 1 + Math.max(0, 1 - t * 3.5) ** 2 * 0.48);
+  // 枝尖小簇枝叶（不遮挡中段站立视野）
+  crown(L, { flat: 0.62, masses: [[hb3[0] / H, hb3[1] / H, hb3[2] / H, 0.12, 0.08]] }, H, R, 0.55, 16, 0.18, false);
   branches.unshift(
-    { ax: hb0[0], ay: hb0[1] + w * 0.31, az: hb0[2], bx: hb1[0], by: hb1[1] + w * 0.25, bz: hb1[2], r: 0.72, thick: w * 0.32, exposed: true },
-    { ax: hb1[0], ay: hb1[1] + w * 0.25, az: hb1[2], bx: hb2[0], by: hb2[1] + w * 0.19, bz: hb2[2], r: 0.68, thick: w * 0.24, exposed: true }
+    { ax: hb0[0], ay: hb0[1] + w * 0.29, az: hb0[2], bx: hb1[0], by: hb1[1] + w * 0.22, bz: hb1[2], r: 0.72, thick: w * 0.28, exposed: true },
+    { ax: hb1[0], ay: hb1[1] + w * 0.22, az: hb1[2], bx: hb2[0], by: hb2[1] + w * 0.14, bz: hb2[2], r: 0.68, thick: w * 0.18, exposed: true }
   );
   return { trunk: T.build(), leaves: L.build(), trunkR: w * 1.05, topY: H * 0.80, branches };
 }

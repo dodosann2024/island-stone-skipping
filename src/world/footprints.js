@@ -80,7 +80,7 @@ function printTexture() {
 }
 
 export function createFootprints(island) {
-  const geo = new THREE.PlaneGeometry(0.185, 0.34);
+  const geo = new THREE.PlaneGeometry(0.22, 0.39);
   geo.rotateX(-Math.PI / 2);
 
   const aLife = new Float32Array(MAX);
@@ -95,9 +95,9 @@ export function createFootprints(island) {
 
   const uniforms = {
     uMap:     { value: printTexture() },
-    uShadowC: { value: new THREE.Color(0x826a4a) }, // 柔和浅凹阴影色（低对比，贴合干沙）
-    uLitC:    { value: new THREE.Color(0xf7ead2) }, // 受光侧暖沙高光色
-    uWetC:    { value: new THREE.Color(0x614d36) }, // 湿沙浅凹阴影色
+    uShadowC: { value: new THREE.Color(0x6b5336) }, // 柔和浅凹阴影色（低对比，贴合干沙）
+    uLitC:    { value: new THREE.Color(0xfff5e2) }, // 受光侧暖沙高光色
+    uWetC:    { value: new THREE.Color(0x4b3924) }, // 湿沙浅凹阴影色
     uHardC:   { value: new THREE.Color(0x4b4338) }, // 硬地/木栈桥湿脚印水渍色
     uSunXZ:   { value: new THREE.Vector2(0.75, 0.66) },
   };
@@ -107,8 +107,8 @@ export function createFootprints(island) {
     transparent: true,
     depthWrite: false,
     polygonOffset: true,
-    polygonOffsetFactor: -4,
-    polygonOffsetUnits: -8,
+    polygonOffsetFactor: -8,
+    polygonOffsetUnits: -16,
     vertexShader: `
       attribute float aLife;
       attribute vec4 aMeta;
@@ -163,8 +163,8 @@ export function createFootprints(island) {
         vec3 col = mix(baseShadow, uLitC, litMix);
 
         // 极柔和的透明度：沙地为浅凹感，湿沙略明显
-        float dentAlpha = depth * (0.42 + shadowSide * 0.38 + litSide * 0.16 + wet * 0.18);
-        float rimAlpha  = rim * (0.30 + litSide * 0.18) * (1.0 - wet * 0.30);
+        float dentAlpha = depth * (0.62 + shadowSide * 0.32 + litSide * 0.14 + wet * 0.18);
+        float rimAlpha  = rim * (0.38 + litSide * 0.22) * (1.0 - wet * 0.25);
         float a = (dentAlpha + rimAlpha) * vLife;
 
         // 刚上岸在木栈桥/草地/石路上留下的淡淡湿脚印
@@ -176,7 +176,7 @@ export function createFootprints(island) {
         }
 
         if (a < 0.006) discard;
-        gl_FragColor = vec4(col, clamp(a, 0.0, 0.72));
+        gl_FragColor = vec4(col, clamp(a, 0.0, 0.86));
       }
     `,
   });
@@ -224,7 +224,7 @@ export function createFootprints(island) {
     q.setFromUnitVectors(up, n);
     qY.setFromAxisAngle(up, ay);
     q.multiply(qY);
-    p.set(sx, sh + 0.012, sz).addScaledVector(n, 0.008);
+    p.set(sx, sh + 0.026, sz).addScaledVector(n, 0.014);
     sc.set(scale, 1, scale);
     m.compose(p, q, sc);
 
@@ -268,7 +268,7 @@ export function createFootprints(island) {
   function setTime(preset) {
     const P = {
       dawn:    [0x8f7964, 0xf2dfd0, 0x6f5d4b, 0x453d36,  0.85,  0.52],
-      morning: [0x826a4a, 0xfaefd9, 0x614d36, 0x4b4338,  0.76,  0.65],
+      morning: [0x6b5336, 0xfff5e2, 0x4b3924, 0x4b4338,  0.76,  0.65],
       noon:    [0xa28b69, 0xfff5e2, 0x7e694e, 0x4e463a,  0.45,  0.89],
       dusk:    [0x82624c, 0xf2c598, 0x634836, 0x3f342c, -0.82,  0.57],
       night:   [0x3c4352, 0x758298, 0x2b3240, 0x252b36, -0.40,  0.91],
