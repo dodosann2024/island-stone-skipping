@@ -285,11 +285,13 @@ export function puff(G, R, cx, cy, cz, rx, ry, rz, pal, { leaves = 40, leafLen =
 export const palette = (a, b, c) => [new THREE.Color(a), new THREE.Color(b), new THREE.Color(c)];
 
 // 植被材质：双面、柔和明暗、随风摆动
+export const climbFadeU = { value: new THREE.Vector4(0, 0, 0, 0) };
 export function leafMaterial(wind, { amp = 0.06, key = 'leaf', height = 0, side = THREE.DoubleSide, tintMask = false, cards = false, glow = 0, lake = 0, map = null } = {}) {
   const m = matte(new THREE.MeshStandardMaterial({ vertexColors: true, side }));
   if (cards) { m.map = map || leafTexture(); m.alphaTest = 0.42; }
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uWind = wind;
+    sh.uniforms.uClimbFade = climbFadeU;
     Object.assign(sh.uniforms, paintU, { uBrush: { value: brushTexture() } });
     sh.vertexShader = 'uniform float uWind; attribute float aSway; varying vec3 vLW; varying vec3 vInstC;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n#ifdef USE_INSTANCING\nvLW = (modelMatrix * instanceMatrix * vec4(transformed, 1.)).xyz;\n#else\nvLW = (modelMatrix * vec4(transformed, 1.)).xyz;\n#endif').replace('#include <begin_vertex>', `
       #include <begin_vertex>
@@ -314,7 +316,7 @@ export function leafMaterial(wind, { amp = 0.06, key = 'leaf', height = 0, side 
         #ifdef USE_INSTANCING_COLOR
           vColor.xyz *= mix(vec3(1.), instanceColor.xyz, step(.99, color.r) * step(.99, color.g));
         #endif`);
-    sh.fragmentShader = 'uniform vec3 uPaintFill; uniform sampler2D uBrush; varying vec3 vLW; varying vec3 vInstC;\n' + sh.fragmentShader
+    sh.fragmentShader = 'uniform vec4 uClimbFade;\nuniform vec3 uPaintFill; uniform sampler2D uBrush; varying vec3 vLW; varying vec3 vInstC;\n' + sh.fragmentShader
       .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= .88 + .24 * texture2D(uBrush, vLW.xz * 1.3 + vLW.y * .9).r;')
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
       .replace('#include <opaque_fragment>', PAINT_LIGHT + GOUACHE_GLSL + '\n#include <opaque_fragment>');

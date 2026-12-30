@@ -305,7 +305,7 @@ export function createOcean(scene, renderer) {
           c += vec3(1., .5, .2) * exp(-(1.-az)/.03) * .08 * uDusk;
         }
 
-        float alpha = 1. - trans * .5;
+        float alpha = 1. - trans * .66;
         alpha = max(alpha, fres * .9 * smoothstep(0., .3, sd));
         float tg = tongue(p);
         alpha *= smoothstep(-.05, .4, sd + tg * .3);

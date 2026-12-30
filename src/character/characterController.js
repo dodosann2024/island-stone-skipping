@@ -1,3 +1,4 @@
+import { climbFadeU } from '../world/natureKit.js';
 import * as THREE from 'three';
 import { loadModel } from '../world/assets.js';
 import { rippleU } from '../world/ripples.js';
@@ -190,6 +191,8 @@ export class CharacterController {
     if (typeof mode !== 'string') mode = mode ? 'jog' : 'walk';
     const mag = Math.min(1, move.length());
     this.climbCooldown = Math.max(0, this.climbCooldown - dt);
+    const wantFade = (this.climbing || this.mantleT > 0 || this.onBranch) ? 1.0 : 0.0;
+    climbFadeU.value.set(this.position.x, this.position.y + 0.95, this.position.z, damp(climbFadeU.value.w, wantFade, 10, dt));
 
     // 翻越崖顶/树枝过渡动画（0.28s 平滑登顶）
     if (this.mantleT > 0) {
@@ -234,7 +237,9 @@ export class CharacterController {
 
       if (this.climbKind === 'tree' && this.climbTree) {
         const t = this.climbTree;
-        const r = t.r + 0.25;
+        const hFrac = THREE.MathUtils.clamp((this.position.y - t.y) / Math.max(1, t.topY - t.y), 0, 1);
+        const barkR = t.rTop ? THREE.MathUtils.lerp(t.r * 1.02, t.rTop, hFrac) : t.r;
+        const r = barkR + 0.14;
         let ang = Math.atan2(this.position.x - t.x, this.position.z - t.z);
         ang -= (sideDot * cSpd * dt) / Math.max(0.35, r);
         this.climbNx = Math.sin(ang);
@@ -310,8 +315,8 @@ export class CharacterController {
     this.waterY = wInfo ? wInfo.waterY : 0;
     this.isLakeWater = !!(wInfo && wInfo.isLake);
     // 迟滞阈值防止水深边界抖动
-    if (!this.swimming && rawDepth >= 1.04) this.swimming = true;
-    else if (this.swimming && rawDepth < 0.88) this.swimming = false;
+    if (!this.swimming && rawDepth >= 1.08) this.swimming = true;
+    else if (this.swimming && rawDepth < 0.90) this.swimming = false;
     this.wading = !this.swimming && rawDepth > 0.05;
 
     // 涉水湿润追踪：水线下腿部浸湿，上岸后约 20 秒逐渐风干，并留下硬地湿脚印
@@ -370,23 +375,22 @@ export class CharacterController {
     const ox = this.position.x, oz = this.position.z;
     const step = this.speed * dt;
     if (step > 0) this.moveBy(step, world);
-    // 自动附着攀爬：撞到可爬树干或陡峭岩壁时无缝切入攀爬
-    if (!this.swimming && !this.override && this.climbCooldown <= 0 && mag > 0.2 && world.climbTargetAt) {
+    // 自动附着攀爬：正面走近可爬树干或陡峭岩壁时无缝切入攀爬（不被 slideAround 绕开）
+    if (!this.swimming && !this.override && this.climbCooldown <= 0 && mag > 0.25 && world.climbTargetAt) {
       const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
-      if (this.blocked || this.air) {
-        const ct = world.climbTargetAt(this.position.x, this.position.y, this.position.z, fx, fz);
-        if (ct) {
-          this.climbing = true;
-          this.climbKind = ct.kind;
-          this.climbTree = ct.tree || null;
-          this.climbNx = ct.nx;
-          this.climbNz = ct.nz;
-          this.air = false; this.vy = 0; this.windup = 0;
-          this.yaw = Math.atan2(-ct.nx, -ct.nz);
-          this.onBranch = false;
-        }
+      const ct = world.climbTargetAt(this.position.x, this.position.y, this.position.z, fx, fz);
+      if (ct && (this.blocked || this.air || ct.kind === 'tree' || (ct.slope && ct.slope > 0.85))) {
+        this.climbing = true;
+        this.climbKind = ct.kind;
+        this.climbTree = ct.tree || null;
+        this.climbNx = ct.nx;
+        this.climbNz = ct.nz;
+        this.air = false; this.vy = 0; this.windup = 0;
+        this.yaw = Math.atan2(-ct.nx, -ct.nz);
+        this.onBranch = false;
       }
     }
+
     const moved = Math.hypot(this.position.x - ox, this.position.z - oz);
     if (dt > 0) this.velocity.set((this.position.x - ox) / dt, 0, (this.position.z - oz) / dt);
 
@@ -597,10 +601,10 @@ export class CharacterController {
       B.Head.quaternion.multiply(rigQuat([-0.38, 0, 0], _q));
       // 左手与右脚同步上探，右手与左脚蹬推交替
       const reachL = 0.5 + 0.5 * sA, reachR = 0.5 - 0.5 * sA;
-      B.LeftUpperArm.quaternion.multiply(rigQuat([-1.55 - 0.55 * reachL, 0.18, 0.36 + 0.15 * cA], _q));
-      B.LeftForearm.quaternion.multiply(rigQuat([-0.75 + 0.35 * reachL, 0, 0], _q));
-      B.RightUpperArm.quaternion.multiply(rigQuat([-1.55 - 0.55 * reachR, -0.18, -0.36 + 0.15 * cA], _q));
-      B.RightForearm.quaternion.multiply(rigQuat([-0.75 + 0.35 * reachR, 0, 0], _q));
+      B.LeftUpperArm.quaternion.multiply(rigQuat([-2.05 - 0.45 * reachL, -0.22, 0.12 + 0.08 * cA], _q));
+      B.LeftForearm.quaternion.multiply(rigQuat([-0.85 + 0.35 * reachL, 0, -0.22], _q));
+      B.RightUpperArm.quaternion.multiply(rigQuat([-2.05 - 0.45 * reachR, 0.22, -0.12 + 0.08 * cA], _q));
+      B.RightForearm.quaternion.multiply(rigQuat([-0.85 + 0.35 * reachR, 0, 0.22], _q));
       B.LeftUpLeg.quaternion.multiply(rigQuat([-0.55 - 0.45 * reachR, 0, 0.24], _q));
       B.LeftLeg.quaternion.multiply(rigQuat([0.85 + 0.35 * reachR, 0, 0], _q));
       B.RightUpLeg.quaternion.multiply(rigQuat([-0.55 - 0.45 * reachL, 0, -0.24], _q));
@@ -630,15 +634,15 @@ export class CharacterController {
     if (this.swimming && !this.override) {
       const spK = THREE.MathUtils.clamp(this.speed / 1.4, 0, 1);
       const ph = this.swimPhase;
-      const bodyPitch = THREE.MathUtils.lerp(0.16, 0.92, spK);
+      const bodyPitch = THREE.MathUtils.lerp(0.12, 0.68, spK);
       B.Hips.quaternion.premultiply(rigQuat([bodyPitch, 0, Math.sin(ph) * 0.12 * spK], _q));
       B.Spine.quaternion.multiply(rigQuat([0.12 * spK, Math.sin(ph) * 0.15 * spK, 0], _q));
       B.Head.quaternion.multiply(rigQuat([-bodyPitch * 0.82, 0, 0], _q));
       // 蛙泳/自由泳划臂
       const sL = Math.sin(ph), cL = Math.cos(ph);
       const sR = Math.sin(ph + (spK > 0.2 ? 0.0 : Math.PI)), cR = Math.cos(ph + (spK > 0.2 ? 0.0 : Math.PI));
-      B.LeftUpperArm.quaternion.multiply(rigQuat([-0.75 * spK - 0.35 * cL, 0.45 * sL, 0.55 + 0.38 * sL], _q));
-      B.RightUpperArm.quaternion.multiply(rigQuat([-0.75 * spK - 0.35 * cR, -0.45 * sR, -0.55 - 0.38 * sR], _q));
+      B.LeftUpperArm.quaternion.multiply(rigQuat([-1.35 * spK - 0.65 * cL, 0.55 * sL, 0.85 + 0.45 * sL], _q));
+      B.RightUpperArm.quaternion.multiply(rigQuat([-1.35 * spK - 0.65 * cR, -0.55 * sR, -0.85 - 0.45 * sR], _q));
       B.LeftForearm.quaternion.multiply(rigQuat([-0.45 - 0.25 * Math.max(0, sL), 0, 0], _q));
       B.RightForearm.quaternion.multiply(rigQuat([-0.45 - 0.25 * Math.max(0, sR), 0, 0], _q));
       // 交替打水

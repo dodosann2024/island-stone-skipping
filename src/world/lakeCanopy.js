@@ -173,69 +173,90 @@ export function farTreeGeo(kind, seed) {
 }
 
 
-// 山顶世界树：粗壮盘根树干、宽广展枝与层叠治愈树冠，同时返回可攀爬/可站立的枝干信息
+// 山顶世界树：粗壮外扩树干、9条盘根、清晰可见的展伸主枝与高耸层叠不规则树冠
 export function worldTreeGeo(seed = 2026) {
-  const R = rng(seed), H = 8.4;
+  const R = rng(seed), H = 11.4;
   const spec = {
-    trunk: 0.088, fork: 0.42, lean: 0.03, flat: 0.68,
+    trunk: 0.11, fork: 0.44, lean: 0.04, flat: 0.56,
     masses: [
-      [0.00, 1.06, 0.00, 0.42, 0.28],   // 顶部高耸主穹冠
-      [0.46, 0.77, 0.28, 0.38, 0.22],   // 展枝冠 1（向长椅方向遮荫）
-      [-0.48, 0.75, 0.22, 0.37, 0.21],  // 展枝冠 2
-      [0.14, 0.74, -0.50, 0.38, 0.22],  // 展枝冠 3
-      [-0.30, 0.81, -0.40, 0.35, 0.21], // 展枝冠 4
-      [0.54, 0.65, -0.22, 0.32, 0.19],  // 侧下冠 5
-      [-0.12, 0.67, 0.52, 0.33, 0.19],  // 侧下冠 6
-      [0.24, 0.94, 0.16, 0.33, 0.22],   // 中上丰满层
-      [-0.26, 0.92, -0.12, 0.32, 0.22], // 中上丰满层
-      [0.02, 0.72, 0.36, 0.27, 0.17],   // 低垂枝叶
-      [-0.42, 0.64, -0.14, 0.28, 0.17], // 低垂枝叶
+      // 高耸不规则顶冠（错落双峰，打破平顶蘑菇感）
+      [0.06, 1.08, -0.04, 0.34, 0.28],
+      [-0.22, 0.98, 0.14, 0.30, 0.24],
+      [0.28, 0.95, 0.10, 0.29, 0.23],
+      // 中层宽广舒展树冠（层次错落，留出透气缝隙）
+      [0.56, 0.78, 0.26, 0.33, 0.20],
+      [-0.58, 0.74, 0.22, 0.34, 0.20],
+      [0.16, 0.76, -0.56, 0.33, 0.21],
+      [-0.36, 0.82, -0.44, 0.30, 0.20],
+      [0.48, 0.68, -0.34, 0.29, 0.18],
+      [-0.14, 0.72, 0.56, 0.30, 0.18],
+      // 外延低层侧冠（形成多层次远景轮廓，下方露出粗壮主枝）
+      [0.72, 0.58, 0.04, 0.25, 0.15],
+      [-0.70, 0.56, -0.10, 0.26, 0.15],
+      [0.06, 0.60, 0.68, 0.24, 0.15],
+      [-0.34, 0.58, 0.48, 0.24, 0.15],
+      [0.34, 0.88, -0.22, 0.26, 0.20],
+      [-0.10, 0.86, -0.26, 0.27, 0.21],
     ],
   };
   const T = new Geo(), L = new Geo();
-  const M = crown(L, spec, H, R, 0.68, 36, 0.22, false);
-  const wood = new THREE.Color(0x765c47);
-  const bark = (c, t, a, x, y) => c.multiplyScalar(0.84 + 0.22 * (0.5 + 0.5 * Math.sin(a * 6 + y * 1.4 + seed)));
-  const w = 0.74;
-  const fork = [0.12, H * 0.43, 0.06];
-  const top = [0.05, H * 0.82, 0.02];
-  // 粗壮盘结主干，基部自然外展
+  const M = crown(L, spec, H, R, 0.62, 40, 0.24, false);
+  const wood = new THREE.Color(0x6e533e);
+  const bark = (c, t, a, x, y) => c.multiplyScalar(0.80 + 0.26 * (0.5 + 0.5 * Math.sin(a * 7 + y * 1.3 + seed)));
+  const w = 1.24;
+  const fork = [0.16, H * 0.36, 0.08];
+  const midT = [-0.06, H * 0.58, -0.04];
+  const top = [0.06, H * 0.86, -0.02];
+
+  // 粗壮微扭主干 + 基部强烈外扩板根（杜绝细杆感）
   T.limb(
-    [[0, -1.1, 0], [0.04, H * 0.18, 0.03], fork, [0.08, H * 0.64, 0.04], top],
-    w, w * 0.22, wood, 12, 12, bark,
-    (t, a) => 1 + Math.max(0, 1 - t * 3.0) ** 2 * (0.62 + 0.30 * Math.sin(a * 7 + seed))
+    [[0, -1.4, 0], [0.08, H * 0.14, 0.04], fork, midT, top],
+    w, w * 0.24, wood, 14, 14, bark,
+    (t, a) => {
+      const flare = Math.max(0, 1 - t * 2.7) ** 2 * (0.88 + 0.36 * Math.sin(a * 7 + seed));
+      const swell = Math.exp(-((t - 0.36) ** 2) / 0.015) * 0.16;
+      return 1 + flare + swell;
+    }
   );
-  // 7 条粗大抓地盘根，贴合山顶坡面
-  for (let i = 0; i < 7; i++) {
-    const a = (i / 7) * Math.PI * 2 + (R() - 0.5) * 0.35;
-    const r1 = w * (1.55 + R() * 0.35);
-    const r2 = w * (3.2 + R() * 1.4);
+
+  // 9 条粗壮外展抓地盘根，从树干基部蜿蜒扎入草坡
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * Math.PI * 2 + (R() - 0.5) * 0.28;
+    const r1 = w * (1.45 + R() * 0.35);
+    const r2 = w * (3.1 + R() * 1.2);
     const ca = Math.cos(a), sa = Math.sin(a);
+    const bend = (R() - 0.5) * 0.45;
+    const cb = Math.cos(a + bend), sb = Math.sin(a + bend);
     T.limb(
       [
-        [ca * w * 0.42, 0.85, sa * w * 0.42],
-        [ca * r1, 0.24, sa * r1],
-        [ca * (r1 + r2) * 0.55, -0.18, sa * (r1 + r2) * 0.55],
-        [ca * r2, -0.78, sa * r2],
+        [ca * w * 0.45, 1.35, sa * w * 0.45],
+        [ca * r1, 0.42, sa * r1],
+        [cb * (r1 + r2) * 0.56, -0.10, sb * (r1 + r2) * 0.56],
+        [cb * r2, -0.82, sb * r2],
       ],
-      w * 0.42, w * 0.08, wood, 7, 7, bark
+      w * 0.46, w * 0.09, wood, 8, 8, bark
     );
   }
-  // 宽广主枝与可站立枝干列表
+
+  // 清晰外露的粗壮主枝与二级分杈（从树干 3.6m~6.5m 处有力舒展，托起层叠树冠）
   const branches = [];
   for (let k = 1; k < M.length; k++) {
     const m = M[k];
-    const fT = k <= 6 ? 0.08 * (k % 3) : 0.45 + 0.12 * (k % 3);
+    const isLow = k >= 3 && k <= 12;
+    const fT = isLow ? 0.05 + 0.18 * (k % 3) : 0.42 + 0.20 * (k % 3);
     const from = [lerp(fork[0], top[0], fT), lerp(fork[1], top[1], fT), lerp(fork[2], top[2], fT)];
     const e = m.c.toArray();
-    const mid = [lerp(from[0], e[0], 0.46), lerp(from[1], e[1], 0.52) + 0.25, lerp(from[2], e[2], 0.46)];
-    const th = w * clamp(0.24 + 0.72 * m.r.x / H, 0.26, 0.46);
-    T.limb([from, mid, e], th, th * 0.18, wood, 7, 7, bark);
-    if (k <= 6) {
-      // 主枝上半段可站立与行走
-      branches.push({ ax: from[0], ay: from[1] + th * 0.65, az: from[2], bx: mid[0], by: mid[1] + th * 0.55, bz: mid[2], r: Math.max(0.55, th * 1.4) });
-      branches.push({ ax: mid[0], ay: mid[1] + th * 0.55, az: mid[2], bx: e[0] * 0.85, by: e[1] - m.r.y * 0.25, bz: e[2] * 0.85, r: Math.max(0.65, th * 1.3) });
+    // 枝干先水平外伸再优雅上扬，保证在树冠下方清晰可见
+    const p1 = [lerp(from[0], e[0], 0.38), lerp(from[1], e[1], 0.24) + 0.18, lerp(from[2], e[2], 0.38)];
+    const p2 = [lerp(from[0], e[0], 0.74), lerp(from[1], e[1], 0.64) + 0.22, lerp(from[2], e[2], 0.74)];
+    const th = w * clamp(isLow ? 0.42 : 0.30, 0.24, 0.48);
+    T.limb([from, p1, p2, e], th, th * 0.18, wood, 8, 8, bark);
+    if (k >= 3 && k <= 11) {
+      // 枝干顶面精确对齐：枝心 y + 枝条局部半径 * 0.82，确保双脚稳稳踩在粗树枝上绝不悬空
+      const rFrom = th * 0.85, rP1 = th * 0.62, rP2 = th * 0.42;
+      branches.push({ ax: from[0], ay: from[1] + rFrom, az: from[2], bx: p1[0], by: p1[1] + rP1, bz: p1[2], r: Math.max(0.62, th * 1.35), thick: th });
+      branches.push({ ax: p1[0], ay: p1[1] + rP1, az: p1[2], bx: p2[0], by: p2[1] + rP2, bz: p2[2], r: Math.max(0.58, th * 1.15), thick: th * 0.72 });
     }
   }
-  return { trunk: T.build(), leaves: L.build(), trunkR: w * 0.95, topY: H * 0.78, branches };
+  return { trunk: T.build(), leaves: L.build(), trunkR: w * 1.05, topY: H * 0.80, branches };
 }

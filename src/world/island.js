@@ -457,7 +457,9 @@ export async function createIsland(scene) {
       const sd = Math.max(0, (terrain.isNew(x, z) ? beach.shore : beach.coreShore).at(x, z));
       // 缓坡海床：离岸 0~4.5m 从脚踝平滑过渡到齐腰淌水，再进入深水游泳
       const raw = SCALE.sea - h;
-      const depth = raw > 1.3 ? Math.min(raw, Math.max(0.18, sd * 0.25)) : Math.min(raw, Math.max(raw * 0.85, sd * 0.25));
+      // 宽阔平缓的近岸浅水区：离岸 0~9.5m 从脚踝(0.12m)→膝盖(0.36m)→大腿(0.68m)→齐腰(0.95m)平缓过渡，更远处再转入深水游泳
+      const shelf = sd < 9.5 ? (0.08 + Math.pow(sd / 9.5, 1.15) * 0.94) : (1.02 + (sd - 9.5) * 0.22);
+      const depth = Math.min(raw, shelf);
       return { inWater: true, waterY: SCALE.sea, depth, isLake: false };
     }
     return { inWater: false, waterY: SCALE.sea, depth: 0, isLake: false };
@@ -495,10 +497,16 @@ export async function createIsland(scene) {
   const climbTrees = [];
   const wt = expansion.meadow.worldTree;
   if (wt) {
+    // 选最粗、最低且向阳伸展在树冠下方的开阔主枝作为站立落脚点（视野完全不被树叶遮挡，双脚稳踩在粗木枝顶）
+    const sortedBr = [...wt.branches].sort((a, b) => (a.ay + a.by) - (b.ay + b.by));
+    const bestBr = sortedBr.find(b => (b.bx - wt.x) > 1.2 && (b.bz - wt.z) > 0.3) || sortedBr[0];
+    const px = bestBr ? (bestBr.ax * 0.45 + bestBr.bx * 0.55) : wt.x + 1.8;
+    const py = bestBr ? (bestBr.ay * 0.45 + bestBr.by * 0.55) : wt.y + 4.55;
+    const pz = bestBr ? (bestBr.az * 0.45 + bestBr.bz * 0.55) : wt.z + 0.9;
     climbTrees.push({
-      kind: 'worldTree', x: wt.x, y: wt.y, z: wt.z, r: wt.trunkR, topY: wt.y + 4.35,
+      kind: 'worldTree', x: wt.x, y: wt.y, z: wt.z, r: wt.trunkR, rTop: wt.trunkR * 0.64, topY: py - 0.15,
       branches: wt.branches,
-      perch: wt.branches[0] ? { x: wt.branches[0].bx, y: wt.branches[0].by, z: wt.branches[0].bz } : { x: wt.x + 1.0, y: wt.y + 4.4, z: wt.z + 0.6 },
+      perch: { x: px, y: py, z: pz },
     });
   }
   for (const h of palmHolders) {
@@ -584,7 +592,7 @@ export async function createIsland(scene) {
       const gx = Math.max(terrain.at(ax + e, az), rockTop(ax + e, az)) - Math.max(terrain.at(ax - e, az), rockTop(ax - e, az));
       const gz = Math.max(terrain.at(ax, az + e), rockTop(ax, az + e)) - Math.max(terrain.at(ax, az - e), rockTop(ax, az - e));
       const gl = Math.hypot(gx, gz) || 1;
-      return { kind: 'cliff', nx: -gx / gl, nz: -gz / gl, slopeH: h1 };
+      return { kind: 'cliff', nx: -gx / gl, nz: -gz / gl, slopeH: h1, slope };
     }
     return null;
   }

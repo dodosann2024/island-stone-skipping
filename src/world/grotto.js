@@ -1190,6 +1190,8 @@ export function createGrotto(ctx) {
     if (nearCave(u, v, 1.5) || nearFalls(u, v, 4.5) || dockNear(u, v, 1.5)) return false;
     const [x, z] = G.w(u, v);
     if (!terrain.isNew(x, z)) return false;
+    // 保持西侧山坡开阔治愈，不让湖畔树林挤占世界树右侧视野
+    if (x < 6.0 && z > -38.0 && z < -4.0) return false;
     const ti = trailInfo(x, z); if (ti.d < ti.w + 1.2) return false;
     if (grove(u, v) < 0.38) return false;
     return !ctrees.some((t) => Math.hypot(t[0] - u, t[2] - v) < 1.1 * (t[3] + s) + 0.4);

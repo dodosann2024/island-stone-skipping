@@ -185,7 +185,7 @@ export function createMeadow(ctx) {
 
   // 草甸上的浅灰圆石
   const rocks = [];
-  for (let tries = 0; tries < 800 && rocks.length < 16; tries++) {
+  for (let tries = 0; tries < 800 && rocks.length < 2; tries++) {
     const x = MEADOW.x + (R() * 2 - 1) * MEADOW.rx, z = MEADOW.z + (R() * 2 - 1) * MEADOW.rz;
     if (meadowWeight(x, z) < 0.8 || !clearTrail(x, z, 1.4) || nearTree(x, z, 1.5)) continue;
     if (rocks.some((r) => Math.hypot(r.x - x, r.z - z) < 3)) continue;
@@ -212,12 +212,7 @@ export function createMeadow(ctx) {
     bushes.push({ x, y: ground(x, z) - 0.1, z, s: 0.85 + R() * 0.8, ry: R() * 6.28, k: bushes.length % 4 });
   }
   // 外海西侧山坡与岬角点缀抗风灌木，让外侧绿坡不再光秃
-  const coastBushPts = [
-    [-11.2, -5.8, 0.92], [-12.0, -7.8, 1.05], [-10.4, -8.8, 0.95],
-    [-11.8, -11.6, 1.15], [-13.4, -13.2, 1.3], [-14.2, -16.0, 1.25], [-13.5, -19.2, 1.1],
-    [-11.2, -14.2, 1.05], [-9.6, -12.6, 1.0], [-14.8, -18.0, 1.2], [-12.2, -22.2, 1.15],
-    [-7.8, -12.2, 0.95], [-5.4, -12.4, 0.9],
-  ];
+  const coastBushPts = [];
   for (const [cx, cz, cs] of coastBushPts) {
     const cy = ground(cx, cz);
     if (cy > 1.2 && clearTrail(cx, cz, 0.9) && !hitsCollider(colliders, cx, cz, 0.7)) {
@@ -378,7 +373,7 @@ export function createMeadow(ctx) {
 
   // 林间小径踏步石与树根蕨类，增强前景层次与路径引导
   const stones = [];
-  for (let tries = 0; tries < 900 && stones.length < 28; tries++) {
+  for (let tries = 0; tries < 900 && stones.length < 6; tries++) {
     const x = -10 + R() * 17, z = -26 + R() * 15;
     trailInfo(x, z, ti);
     if (ti.d > ti.w * 0.72 || ground(x, z) < 1.6) continue;
@@ -422,12 +417,14 @@ export function createMeadow(ctx) {
     if (inL && !(ld > 0.35 + shoreOpen(lakeA(u, v)) * 1.1 && y < GROTTO.shore + 0.3 && Math.hypot(u + 2, v + 12) < 24 && R() < 0.3)) continue;
     if (!inL && baseMask(px, pz) > 0.95) continue;
     if (inL && (onDock(px, pz, 0.3) || (Math.abs(u) < 3.2 && v < CAVE.v1 + 3.5))) continue;
-    if (terrain.normalY(px, pz, 0.2) < 0.72) continue;
+    if (terrain.normalY(px, pz, 0.2) < 0.50) continue;
     trailInfo(px, pz, ti);
     const edge = ti.d - ti.w + (fbm2(px * 0.9, pz * 0.9, 2) - 0.5) * 1.1 + (noise2(px * 3, pz * 3) - 0.5) * 0.3;
     if (edge < -0.55) continue;
     if (edge < -0.1 && R() < 0.55) continue;
-    const w = inL ? 0.6 : Math.max(meadowWeight(px, pz), 0.58 * ss(-pz, 5, 11) * (1 - ss(px, 8, 16)));
+    const hillLeft = ss(-pz, 3.5, 9.5) * (1 - ss(px, 8, 16)) * ss(y, 1.0, 2.0);
+    const outerSlope = ss(y, 1.3, 2.4) * (1 - ss(ld, 8, 11)) * 0.0 + ss(y, 1.3, 2.4) * ss(ld, 7.5, 11.5) * 0.72;
+    const w = inL ? 0.6 : Math.max(meadowWeight(px, pz), 0.88 * hillLeft, outerSlope);
     if (R() > w) continue;
     const bd = Math.hypot(px - benchX, pz - benchZ);
     if (bd < 0.35) continue;
