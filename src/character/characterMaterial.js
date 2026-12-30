@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { brushTexture } from '../world/gouache.js';
 
+// 角色涉水湿润线：x = 世界空间湿润高度，y = 湿润强度 (0..1)
+export const charWetU = { value: new THREE.Vector2(-10, 0) };
+
 // 角色哑光水粉材质：顶点色 + 柔和包裹光 + 冷紫暗部 + 细微笔触
 export function gouacheCharacter(src, { face = null, key = 'body' } = {}) {
   const m = new THREE.MeshLambertMaterial({ name: src.name, vertexColors: true, side: THREE.DoubleSide });
@@ -54,7 +57,22 @@ export function painterlyCharacter(src) {
   if (m.map) { m.map.colorSpace = THREE.SRGBColorSpace; m.map.anisotropy = 8; }
   if (m.normalMap) { m.normalMap.anisotropy = 4; m.normalScale.set(0.6, 0.6); }
   m.onBeforeCompile = (sh) => {
-    sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+    sh.uniforms.uCharWet = charWetU;
+    sh.vertexShader = 'varying vec3 vCharW;\n' + sh.vertexShader.replace(
+      '#include <worldpos_vertex>',
+      '#include <worldpos_vertex>\nvCharW = (modelMatrix * vec4(transformed, 1.0)).xyz;'
+    );
+    sh.fragmentShader = 'uniform vec2 uCharWet; varying vec3 vCharW;\n' + sh.fragmentShader
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float _wetM = 0.0;
+        if (uCharWet.y > 0.005) {
+          float menis = sin(vCharW.x * 16.0 + vCharW.z * 14.0) * 0.025;
+          _wetM = smoothstep(uCharWet.x + 0.07, uCharWet.x - 0.06, vCharW.y + menis) * uCharWet.y;
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.54, 0.57, 0.62), _wetM * 0.82);
+        }`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, 0.34, _wetM * 0.85);`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
       {
         float lum = dot(reflectedLight.directDiffuse + reflectedLight.indirectDiffuse, vec3(0.299, 0.587, 0.114));
         float alb = max(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)), 0.02);
@@ -62,6 +80,6 @@ export function painterlyCharacter(src) {
         reflectedLight.directDiffuse = mix(reflectedLight.directDiffuse, reflectedLight.directDiffuse * vec3(0.93, 0.91, 1.1), shade * 0.45);
       }`);
   };
-  m.customProgramCacheKey = () => 'botw-hero-painterly-v20';
+  m.customProgramCacheKey = () => 'botw-hero-painterly-v32-wet';
   return m;
 }

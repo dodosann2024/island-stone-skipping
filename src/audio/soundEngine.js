@@ -79,4 +79,23 @@ export class SoundEngine {
     this.seaOut.gain.value += (sea - this.seaOut.gain.value) * Math.min(1, dt * 2);
     if (fire > 0.02 && Math.random() < dt * 9 * fire) this.burst(1500 + Math.random() * 2500, 0.03, 0.05 * fire, 'highpass');
   }
+
+  splash(depth = 0.35) {
+    if (this.muted || !this.ctx || !this.noise) return;
+    const t = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noise;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.setValueAtTime(650 + Math.min(1, depth) * 450, t);
+    f.frequency.exponentialRampToValueAtTime(320, t + 0.18);
+    f.Q.value = 1.2;
+    const g = this.ctx.createGain();
+    const vol = 0.06 + Math.min(1, depth) * 0.09;
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.025);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+    src.connect(f); f.connect(g); g.connect(this.master);
+    src.start(t); src.stop(t + 0.24);
+  }
 }

@@ -443,17 +443,36 @@ export async function createIsland(scene) {
     const [u, v] = GROTTO.l(x, z);
     return lakeD(u, v) < 2 && h < GROTTO.water - 0.06;
   }
-  // 沙滩可行走范围止于冲滩浪最高处之上，栈桥桥面除外
-  const SHORE_MIN = SCALE.sea + 0.14, SHORE_INLAND = 1.15;
+  // 水深与水面查询：支持外海与山洞大湖（木栈桥/木栈道/道具顶面除外）
+  function waterAt(x, z) {
+    if (onPier(x, z) || onDock(x, z)) return { inWater: false, waterY: SCALE.sea, depth: 0, isLake: false };
+    const L = layerAt(x, z);
+    if (L) return { inWater: false, waterY: SCALE.sea, depth: 0, isLake: false };
+    const h = terrain.at(x, z);
+    const [u, v] = GROTTO.l(x, z);
+    if (lakeD(u, v) < 2.8 && h < GROTTO.water) {
+      return { inWater: true, waterY: GROTTO.water, depth: GROTTO.water - h, isLake: true };
+    }
+    if (h < SCALE.sea) {
+      const sd = Math.max(0, (terrain.isNew(x, z) ? beach.shore : beach.coreShore).at(x, z));
+      // 缓坡海床：离岸 0~4.5m 从脚踝平滑过渡到齐腰淌水，再进入深水游泳
+      const raw = SCALE.sea - h;
+      const depth = raw > 1.3 ? Math.min(raw, Math.max(0.18, sd * 0.25)) : Math.min(raw, Math.max(raw * 0.85, sd * 0.25));
+      return { inWater: true, waterY: SCALE.sea, depth, isLake: false };
+    }
+    return { inWater: false, waterY: SCALE.sea, depth: 0, isLake: false };
+  }
+  // 允许自由淌水进入外海与大湖；外海在远离小岛 58m 处设柔和水流边界
+  const OUTER_SWIM_R = 60;
+  function inOuterBounds(x, z) {
+    return Math.hypot(x - 10, z + 18) < OUTER_SWIM_R;
+  }
   function dry(x, z, h = getTerrainHeight(x, z)) {
     if (onPier(x, z)) return h >= 0.03;
     if (onDock(x, z)) return true;
-    if (inLagoon(x, z, h)) return false;
     const L = layerAt(x, z);
     if (L && L.tag === 'pier') return h >= 0.03;
-    if (h < SHORE_MIN) return false;
-    if (h < 0.4 && -(terrain.isNew(x, z) ? beach.shore : beach.coreShore).at(x, z) < SHORE_INLAND) return false;
-    return true;
+    return inOuterBounds(x, z);
   }
   // 身体周围若有高出脚底的礁石或陡坎，不让脚边贴进去
   function rockNear(x, z, h = terrain.at(x, z)) {
@@ -515,7 +534,7 @@ export async function createIsland(scene) {
   }
   const _in = [0, 0];
   function pushOut(x, z, airY) {
-    if (exempt(x, z) || layerAt(x, z)) return null;
+    if (exempt(x, z) || layerAt(x, z) || waterAt(x, z).inWater) return null;
     const y = airY ?? getTerrainHeight(x, z);
     const s = intrusion(x, z, y, _in);
     if (s < 0.02) return null;
@@ -537,7 +556,7 @@ export async function createIsland(scene) {
   function canWalk(fx, fz, x, z) {
     const h0 = getTerrainHeight(fx, fz), h1 = getTerrainHeight(x, z);
     if (inRock(x, z, h1) && !inRock(fx, fz, h0)) return false;
-    if (wallHit(fx, fz, x, z, h0, h1)) return false;
+    if (!waterAt(x, z).inWater && wallHit(fx, fz, x, z, h0, h1)) return false;
     if (!dry(x, z, h1) && (dry(fx, fz, h0) || h1 <= h0)) return false;
     if (solid(x, z)) return false;
     // 桥面上按精确碰撞判定，绕过木桩时不受粗网格限制
@@ -551,9 +570,13 @@ export async function createIsland(scene) {
     // 道具表面只能跳上去
     if (L1 && !L1.walk && (!L0 || L0 !== L1) && dh > 0.05) return false;
     if (blocked(x, z) && !(L0 && L1 === L0) && !(L0 && !L1) && !blocked(fx, fz)) return false;
+    const w1 = waterAt(x, z);
+    if (w1.inWater && inOuterBounds(x, z)) return true;
     if (nav.at(x, z)) return dh > -(path ? 0.55 : 0.3) || ((!!L0 || !nav.at(fx, fz) || nav.climber) && dh > -2.5);
     // 站在攀上的高处：可以在顶面走动，也可以走下去
     const fromNav = nav.at(fx, fz);
+    const w0 = waterAt(fx, fz);
+    if (w0.inWater && dh < 0.55) return true;
     const free = !fromNav || !!L0 || blocked(fx, fz) || nav.climber;
     if (!nav.canStand(x, z)) {
       // 陡峭边缘：允许向下迈过，落到下方可站立处
@@ -579,6 +602,7 @@ export async function createIsland(scene) {
     const h1 = getTerrainHeight(x, z);
     if (onPier(x, z) && onPier(fx, fz) && h1 <= y + 0.15) return true;
     if (!dry(x, z, h1)) return false;
+    if (waterAt(x, z).inWater) return true;
     if (!nav.at(x, z) && !nav.canStand(x, z)) {
       // 空中可以掠过狭窄的陡边
       if (h1 > y + 0.05 || h1 < takeoff - 2.5 || blocked(x, z)) return false;
@@ -685,5 +709,5 @@ export async function createIsland(scene) {
     nav.climber = false;
   }
   const surfaceAt = (x, z) => (onPier(x, z) || onDock(x, z) || layerAt(x, z) ? getTerrainHeight(x, z) : terrain.at(x, z));
-  return { group, base, bushSpots, terrain, expansion, coreTerrain, ext, colorAt, worldBounds: WORLD_BOUNDS, beach, props, palms, palmHolders, isSand, pier, pierRect, pierPosts, deckY, cabinDoor, cabinLocal, campfire, log, bench, lounger, sideTable, lamp, occludes, getTerrainHeight, baseHeight, surfaceAt, pushOut, intrusion, rockField, canWalk, canAir, onLanded, onGround, slideAround, dry, nav, colliders, surfaces, layerAt, solid, gallery, wind, fire, onPier, seaDirection, update };
+  return { group, base, bushSpots, waterAt, inOuterBounds, terrain, expansion, coreTerrain, ext, colorAt, worldBounds: WORLD_BOUNDS, beach, props, palms, palmHolders, isSand, pier, pierRect, pierPosts, deckY, cabinDoor, cabinLocal, campfire, log, bench, lounger, sideTable, lamp, occludes, getTerrainHeight, baseHeight, surfaceAt, pushOut, intrusion, rockField, canWalk, canAir, onLanded, onGround, slideAround, dry, nav, colliders, surfaces, layerAt, solid, gallery, wind, fire, onPier, seaDirection, update };
 }

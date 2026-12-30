@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { loadModel } from '../world/assets.js';
+import { rippleU } from '../world/ripples.js';
 import { Rig, RIG_REST, rigQuat } from './rig.js';
-import { gouacheCharacter, leatherMaterial, painterlyCharacter } from './characterMaterial.js';
+import { gouacheCharacter, leatherMaterial, painterlyCharacter, charWetU } from './characterMaterial.js';
 import { Expressions } from './expressions.js';
 import { Animator } from './animator.js';
 import { GAITS, footGeom, loadMocap } from './clips.js';
@@ -79,6 +80,17 @@ export class CharacterController {
     this.onStep = null;
     this.time = 0;
     this.hatOn = true;
+    this.waterDepth = 0;
+    this.waterY = 0;
+    this.wading = false;
+    this.swimming = false;
+    this.isLakeWater = false;
+    this.wetLevel = 0;
+    this.wetLineY = -10;
+    this.wetSteps = 0;
+    this.swimPhase = 0;
+    this.swimSplashT = 0;
+    this.offshoreWarnT = -10;
     this.resetGait();
     this.resetJump();
   }
@@ -155,8 +167,39 @@ export class CharacterController {
     if (this.locked) return;
     if (typeof mode !== 'string') mode = mode ? 'jog' : 'walk';
     const mag = Math.min(1, move.length());
+    const wInfo = world.waterAt ? world.waterAt(this.position.x, this.position.z) : null;
+    const rawDepth = wInfo && wInfo.inWater ? wInfo.depth : 0;
+    this.waterDepth = rawDepth;
+    this.waterY = wInfo ? wInfo.waterY : 0;
+    this.isLakeWater = !!(wInfo && wInfo.isLake);
+    // 迟滞阈值防止水深边界抖动
+    if (!this.swimming && rawDepth >= 1.04) this.swimming = true;
+    else if (this.swimming && rawDepth < 0.88) this.swimming = false;
+    this.wading = !this.swimming && rawDepth > 0.05;
+
+    // 涉水湿润追踪：水线下腿部浸湿，上岸后约 20 秒逐渐风干，并留下硬地湿脚印
+    if (rawDepth > 0.05) {
+      const wantLine = this.waterY + (this.swimming ? 0.14 : 0.08);
+      this.wetLineY = Math.max(this.wetLineY, wantLine);
+      this.wetLevel = 1.0;
+      this.wetSteps = Math.max(this.wetSteps, this.swimming ? 16 : 12);
+    } else if (this.wetLevel > 0) {
+      this.wetLevel = Math.max(0, this.wetLevel - dt / 20);
+      if (this.wetLevel <= 0.001) this.wetLineY = -10;
+    }
+    charWetU.value.set(this.wetLineY, this.wetLevel);
+    if (rawDepth > 0.04) {
+      rippleU.uWadePos.value.set(this.position.x, this.position.z, this.speed, Math.min(1, rawDepth / 1.1));
+      rippleU.uWadeDir.value.set(Math.sin(this.yaw), Math.cos(this.yaw), this.time, 1);
+    } else {
+      rippleU.uWadeDir.value.w = 0;
+    }
+
     const top = mode === 'sprint' ? GAITS.Sprint.speed : mode === 'jog' ? GAITS.Jog.speed : GAITS.Walk.speed;
-    const target = mag > 0.05 ? top * (mode === 'walk' ? THREE.MathUtils.clamp(mag / 0.5, 0.45, 1) : 1) : 0;
+    let speedMul = 1.0;
+    if (this.swimming) speedMul = mode === 'sprint' ? 0.56 : 0.46;
+    else if (this.wading) speedMul = THREE.MathUtils.lerp(0.92, 0.42, THREE.MathUtils.smoothstep(rawDepth, 0.06, 0.96));
+    const target = mag > 0.05 ? top * speedMul * (mode === 'walk' ? THREE.MathUtils.clamp(mag / 0.5, 0.45, 1) : 1) : 0;
     const prevSpeed = this.speed;
 
     // 转向：步行时限制角速度避免原地陀螺滑步，急转先减速再踩步转身
@@ -203,9 +246,40 @@ export class CharacterController {
       }
     }
 
-    const gy = world.getTerrainHeight(this.position.x, this.position.z);
+    // 外海柔和水流：游得过远时轻轻推回小岛方向
+    if (this.swimming && !this.isLakeWater) {
+      const cx = 10, cz = -18;
+      const dOut = Math.hypot(this.position.x - cx, this.position.z - cz);
+      if (dOut > 52) {
+        const push = Math.min(2.2, (dOut - 52) * 0.55) * dt;
+        this.position.x -= ((this.position.x - cx) / dOut) * push;
+        this.position.z -= ((this.position.z - cz) / dOut) * push;
+        if (this.time - this.offshoreWarnT > 6) {
+          this.offshoreWarnT = this.time;
+          this.onOffshore?.();
+        }
+      }
+    }
+    let gy = world.getTerrainHeight(this.position.x, this.position.z);
+    if (this.wading) gy = Math.max(gy, this.waterY - this.waterDepth);
     this.groundY = gy;
 
+    if (this.swimming) {
+      this.air = false; this.vy = 0; this.windup = 0; this.jumpBuffer = 0;
+      const floatY = this.waterY - 1.06 + Math.sin(this.time * 2.5 + this.swimPhase) * 0.035;
+      this.position.y = damp(this.position.y, Math.max(gy, floatY), 7, dt);
+      this.swimPhase += dt * (1.8 + this.speed * 1.45);
+      this.swimSplashT += dt;
+      if (this.speed > 0.25 && this.swimSplashT > 0.44) {
+        this.swimSplashT = 0;
+        const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
+        this.onWadeStep?.(this.position.x + fx * 0.25, this.position.z + fz * 0.25, this.waterY, this.waterDepth, fx, fz);
+      }
+      this.root.position.copy(this.position);
+      this.root.rotation.set(0, this.yaw, 0);
+      this.animate(dt, moved, prevSpeed, world);
+      return;
+    }
     // 跳跃：先短暂下蹲蓄力再离地
     if (this.jumpBuffer > 0 && !this.air && !this.windup && !this.override) {
       this.windup = 1e-4; this.jumpBuffer = 0;
@@ -356,8 +430,50 @@ export class CharacterController {
     }
     this.applyLook(dt);
 
+    // 淌水步态调整：随水深抬高膝盖、略微展开双臂保持平衡
+    if (this.wading && !this.air && !this.override) {
+      const wk = THREE.MathUtils.smoothstep(this.waterDepth, 0.10, 0.88);
+      const ph = A.phase * Math.PI * 2;
+      const moveK = THREE.MathUtils.clamp(this.gaitAmt, 0, 1);
+      const liftL = Math.max(0, Math.sin(ph)) * wk * moveK;
+      const liftR = Math.max(0, -Math.sin(ph)) * wk * moveK;
+      B.LeftUpLeg.quaternion.multiply(rigQuat([-0.34 * liftL, 0, 0.06 * wk], _q));
+      B.LeftLeg.quaternion.multiply(rigQuat([0.38 * liftL, 0, 0], _q));
+      B.RightUpLeg.quaternion.multiply(rigQuat([-0.34 * liftR, 0, -0.06 * wk], _q));
+      B.RightLeg.quaternion.multiply(rigQuat([0.38 * liftR, 0, 0], _q));
+      // 水深及腰时双臂自然微抬离开水面
+      const armLift = wk * (0.35 + 0.35 * moveK);
+      B.LeftUpperArm.quaternion.multiply(rigQuat([-0.15 * armLift, 0, 0.42 * armLift], _q));
+      B.RightUpperArm.quaternion.multiply(rigQuat([-0.15 * armLift, 0, -0.42 * armLift], _q));
+      B.LeftForearm.quaternion.multiply(rigQuat([-0.25 * armLift, 0, 0], _q));
+      B.RightForearm.quaternion.multiply(rigQuat([-0.25 * armLift, 0, 0], _q));
+    }
+
+    // 游泳动作：前倾俯泳划臂 + 交替打水；静止时直立踩水
+    if (this.swimming && !this.override) {
+      const spK = THREE.MathUtils.clamp(this.speed / 1.4, 0, 1);
+      const ph = this.swimPhase;
+      const bodyPitch = THREE.MathUtils.lerp(0.16, 0.92, spK);
+      B.Hips.quaternion.premultiply(rigQuat([bodyPitch, 0, Math.sin(ph) * 0.12 * spK], _q));
+      B.Spine.quaternion.multiply(rigQuat([0.12 * spK, Math.sin(ph) * 0.15 * spK, 0], _q));
+      B.Head.quaternion.multiply(rigQuat([-bodyPitch * 0.82, 0, 0], _q));
+      // 蛙泳/自由泳划臂
+      const sL = Math.sin(ph), cL = Math.cos(ph);
+      const sR = Math.sin(ph + (spK > 0.2 ? 0.0 : Math.PI)), cR = Math.cos(ph + (spK > 0.2 ? 0.0 : Math.PI));
+      B.LeftUpperArm.quaternion.multiply(rigQuat([-0.75 * spK - 0.35 * cL, 0.45 * sL, 0.55 + 0.38 * sL], _q));
+      B.RightUpperArm.quaternion.multiply(rigQuat([-0.75 * spK - 0.35 * cR, -0.45 * sR, -0.55 - 0.38 * sR], _q));
+      B.LeftForearm.quaternion.multiply(rigQuat([-0.45 - 0.25 * Math.max(0, sL), 0, 0], _q));
+      B.RightForearm.quaternion.multiply(rigQuat([-0.45 - 0.25 * Math.max(0, sR), 0, 0], _q));
+      // 交替打水
+      const kick = Math.sin(ph * 2.0);
+      B.LeftUpLeg.quaternion.multiply(rigQuat([0.22 * spK + 0.28 * kick, 0, 0.08], _q));
+      B.RightUpLeg.quaternion.multiply(rigQuat([0.22 * spK - 0.28 * kick, 0, -0.08], _q));
+      B.LeftLeg.quaternion.multiply(rigQuat([0.32 + 0.22 * Math.max(0, -kick), 0, 0], _q));
+      B.RightLeg.quaternion.multiply(rigQuat([0.32 + 0.22 * Math.max(0, kick), 0, 0], _q));
+    }
+
     this.root.updateMatrixWorld(true);
-    if (!this.air && !this.override) this.footIK(dt, world);
+    if (!this.air && !this.override && !this.swimming) this.footIK(dt, world);
     else { this.hipDrop = damp(this.hipDrop, 0, 10, dt); for (const f of Object.values(this.feet)) f.lock = null; }
 
     if (this.override) {

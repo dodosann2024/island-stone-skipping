@@ -19,6 +19,7 @@ import { gaitPose } from './character/gait.js';
 import { createBeachLife } from './world/beachLife.js';
 import { Exploration } from './gameplay/exploration.js';
 import { onDock, GROTTO } from './world/expansionLayout.js';
+import { rippleU } from './world/ripples.js';
 
 const loading = document.createElement('div');
 loading.className = 'loading';
@@ -103,6 +104,12 @@ async function boot() {
       const sp = boy.sprint > 0.4, wood = island.onPier(o.x, o.z) || onDock(o.x, o.z);
       if (!wood) dust.puff(o.x, o.z, -fx, -fz, sp ? 6 : 3, sp ? 1.3 : 0.7, sp);
     }
+  };
+  boy.onWadeStep = (x, z, waterY, depth, fx, fz) => {
+    skip.fx.wadeSplash(x, z, waterY, fx, fz, Math.min(1.0, 0.35 + depth * 0.7));
+  };
+  boy.onOffshore = () => {
+    hud.toast('外海风浪渐大，顺着海流游回小岛吧');
   };
   boy.onLand = () => {
     const p = boy.position;

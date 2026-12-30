@@ -11,12 +11,14 @@ export const rippleU = {
   uRipBox: { value: new THREE.Vector4(0, 0, 0, 0) },
   uDropN: { value: 0 },
   uDropA: { value: Array.from({ length: DROP_MAX }, () => new THREE.Vector4(0, 0, -100, 0)) },
+  uWadePos: { value: new THREE.Vector4(0, -1000, 0, 0) },
+  uWadeDir: { value: new THREE.Vector4(0, 1, 0, 0) },
 };
 
 export const swellSrc = { glsl: '' };
 
 export const RIPPLE_GLSL = /* glsl */`
-uniform int uRipN, uDropN; uniform float uRipT; uniform vec4 uRipA[${RIPPLE_MAX}], uRipB[${RIPPLE_MAX}], uDropA[${DROP_MAX}]; uniform vec4 uRipBox;
+uniform int uRipN, uDropN; uniform float uRipT; uniform vec4 uRipA[${RIPPLE_MAX}], uRipB[${RIPPLE_MAX}], uDropA[${DROP_MAX}]; uniform vec4 uRipBox; uniform vec4 uWadePos, uWadeDir;
 // 柔和、斑驳的充气白沫
 float ripFoam(vec2 p, float t, float d){
   vec2 q = p + (vec2(sNoise(p * 6. + t), sNoise(p * 6. - t + 4.)) - .5) * .08;
@@ -28,6 +30,43 @@ float ripFoam(vec2 p, float t, float d){
 // 返回 xy 斜率，z 高度，w 泡沫密度；fine 为波长缩放
 vec4 ripplesK(vec2 p, float dist, float fine){
   vec4 acc = vec4(0.);
+  // 人物淌水/游泳：腿周水线白沫环 + 移动 V 形尾迹波
+  if (uWadeDir.w > 0.01) {
+    vec2 wq = p - uWadePos.xy;
+    float wr2 = dot(wq, wq);
+    if (wr2 < 26.0) {
+      float wr = sqrt(wr2);
+      float wt = uWadeDir.z;
+      float wsp = uWadePos.z;
+      float wim = uWadePos.w;
+      vec2 wf = uWadeDir.xy;
+      vec2 ws = vec2(-wf.y, wf.x);
+      float walong = dot(wq, wf);
+      float wacross = dot(wq, ws);
+      // 腿周水线泡沫环与贴身涟漪
+      float collarR = 0.24 + 0.14 * wim;
+      float collarBand = exp(-pow((wr - collarR) / (0.13 + 0.06 * wim), 2.0));
+      float cn = sNoise(p * 11.0 + vec2(wt * 0.9, -wt * 0.7));
+      float ringWave = sin(wr * 28.0 - wt * 6.5 + cn * 2.0) * exp(-wr * 1.45) * smoothstep(0.05, 0.22, wr);
+      vec2 wdir = wq / max(wr, 1e-4);
+      acc.xy += wdir * ringWave * (0.14 + 0.16 * min(1.0, wsp * 0.6)) * uWadeDir.w;
+      acc.w = max(acc.w, collarBand * (0.42 + 0.45 * cn) * (0.55 + 0.45 * min(1.0, wsp * 0.7)) * uWadeDir.w);
+      // 移动时在身后拖出 V 形尾迹与泡沫带
+      if (wsp > 0.08 && walong < 0.25 && walong > -4.5) {
+        float back = max(0.0, -walong);
+        float arm = 0.18 + back * 0.36;
+        float distArm = abs(abs(wacross) - arm);
+        float wakeEnv = exp(-distArm * distArm / (0.04 + back * 0.055)) * exp(-back * 0.55) * smoothstep(0.0, 0.25, back);
+        float wakePh = sin((abs(wacross) - arm) * 18.0 - wt * 5.2 + back * 3.5);
+        float sgn = wacross >= 0.0 ? 1.0 : -1.0;
+        vec2 armN = normalize(ws * sgn - wf * 0.36);
+        float spK = clamp(wsp / 2.4, 0.0, 1.0) * uWadeDir.w;
+        acc.xy += armN * wakePh * wakeEnv * 0.26 * spK;
+        float trailFoam = exp(-(wacross * wacross) / (0.045 + back * 0.035)) * exp(-back * 0.95) * (0.45 + 0.55 * sNoise(p * 14.0 - wf * wt * 1.5));
+        acc.w = max(acc.w, clamp((wakeEnv * 0.52 + trailFoam * 0.58) * spK, 0.0, 0.85));
+      }
+    }
+  }
   if (uRipN + uDropN == 0 || p.x < uRipBox.x || p.y < uRipBox.y || p.x > uRipBox.z || p.y > uRipBox.w) return acc;
   float lod = 1. - smoothstep(16., 40., dist);
   float farK = smoothstep(4., 14., dist);

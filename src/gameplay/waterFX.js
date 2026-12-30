@@ -569,6 +569,36 @@ export class WaterFX {
     this.flush();
   }
 
+  // 人物淌水/游泳步点波纹与水花
+  wadeRipple(x, z, fx, fz, strength = 0.55) {
+    const t = this.now;
+    const len = Math.hypot(fx, fz) || 1;
+    const q = { x, z, t, s: strength, fx: fx / len, fz: fz / len, sink: 1, seed: (x * 7.3 + z * 11.1) % 6.28 };
+    if (this.rips.length >= RIPPLE_MAX) this.rips.shift();
+    this.rips.push(q);
+  }
+
+  wadeSplash(x, z, waterY, fx, fz, strength = 0.6) {
+    const y0 = waterY;
+    const r = () => Math.random();
+    const n = Math.round(5 + strength * 6);
+    for (let i = 0; i < n; i++) {
+      const a = r() * Math.PI * 2;
+      const spd = (0.45 + r() * 0.85) * (0.65 + strength * 0.6);
+      const vx = Math.cos(a) * spd + fx * 0.35;
+      const vz = Math.sin(a) * spd + fz * 0.35;
+      const vy = (0.9 + r() * 1.15) * (0.55 + strength * 0.55);
+      const sz = (0.0022 + r() * 0.0026) * (0.75 + strength * 0.45);
+      this.addDrop(x + Math.cos(a) * 0.08, y0 + 0.03, z + Math.sin(a) * 0.08, vx, vy, vz, sz, r, r() * 0.05, 0, 0.25);
+    }
+    for (let i = 0; i < 2; i++) {
+      const a = r() * Math.PI * 2;
+      this.addMist(x + Math.cos(a) * 0.1, y0 + 0.08, z + Math.sin(a) * 0.1, Math.cos(a) * 0.35, 0.25, Math.sin(a) * 0.35, 0.12 + strength * 0.08, 0.42, 0.14, r());
+    }
+    this.wadeRipple(x, z, fx, fz, 0.42 + strength * 0.35);
+    this.flush();
+  }
+
   flush() {
     this.U.uNow.value = this.now;
     for (const p of this.pools) p.flush(this.now);
