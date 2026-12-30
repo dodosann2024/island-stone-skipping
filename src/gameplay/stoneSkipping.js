@@ -7,11 +7,13 @@ import { WaterFX } from './waterFX.js';
 import { GROTTO, CAVE, lakeD, onDock, lagoonWaterY, LAKE, LANE } from '../world/expansionLayout.js';
 
 const G = 9.8;
+export const LAUNCH_H = 0.95;
 
 // 投掷参数：力度决定出手速度，角度决定入水角与石片倾角
 // 参考 Clanet 等 (Nature 2004)：石片与水面约 20° 时弹跳最多
 export function launchParams(power, angle) {
-  const speed = 4 + power * 12.4;
+  // 高力度段略微放缓增速，使 90%–100% 力度在最佳角度都能超过 100 米，满力约 123 米
+  const speed = 4 + 12.4 * Math.pow(power, 0.68);
   // 入水角 6°–40°
   const entryDeg = 6 + angle * 34;
   // 石片倾角随角度联动，8°–48°
@@ -131,7 +133,7 @@ export function simulate(origin, dir, power, angle, isWater, onEvent, minDist = 
       const quality = THREE.MathUtils.clamp(tiltQ * steep + bonus * steep, 0, 1);
       // 首次入水越陡，额外损失越多
       const plunge = 1 + THREE.MathUtils.smoothstep(eDeg, 18, 34) * 3;
-      const loss = 10.0 * (1 + 2.0 * (1 - quality)) * chop * plunge * (1 - bonus);
+      const loss = 9.7 * (1 + 2.0 * (1 - quality)) * chop * plunge * (1 - bonus);
       const v2 = hs * hs - loss;
       if (quality < 0.08 || hs < 3.2 || v2 <= 0 || skips >= 60) { onEvent?.('sink', p.clone(), t, hs); path.push(p.clone()); break; }
       skips++;
@@ -345,13 +347,21 @@ export class StoneSkipping {
 
   run(onEvent, exactOrigin = false) {
     const o = this.origin(exactOrigin), d = this.dir();
+    // 弹跳结果按固定出手高度计算，不随下蹲深度变化；可见轨迹仍从手中石子出发，首次入水前平滑接入
+    let dy = 0;
+    if (exactOrigin) { dy = o.y - (this.boy.position.y + LAUNCH_H); o.y -= dy; }
     const feet = this.boy.position.y;
     const clearAt = (x, z) => {
       if (this.isWater(x, z)) return this.waterY - 1;
       const top = this.island.getTerrainHeight(x, z);
       return Math.max(this.island.terrain.at(x, z), top <= feet + 0.15 ? top : feet);
     };
-    return simulate(o, d, this.power, this.angle, this.isWater, onEvent, this.minDist(o, d), this.special ? 0.08 : 0, this.waterY, this.lake ? this.lakeGround : null, clearAt, !onEvent);
+    const sim = simulate(o, d, this.power, this.angle, this.isWater, onEvent, this.minDist(o, d), this.special ? 0.08 : 0, this.waterY, this.lake ? this.lakeGround : null, clearAt, !onEvent);
+    if (Math.abs(dy) > 1e-6) {
+      const n = Math.max(1, Math.min(sim.first, sim.path.length - 1));
+      for (let i = 0; i < n; i++) sim.path[i].y += dy * (1 - i / n);
+    }
+    return sim;
   }
 
   poseFor(pose, dt = 1 / 60) {
@@ -472,7 +482,7 @@ export class StoneSkipping {
     this.releaseStartT = now;
     if (now < coilEnd - 1e-4) {
       // 未蓄满就松手：从当前姿态平滑过渡到阶段四，轻抛过渡更短促自然
-      this.earlyBlendDur = 0.18 + 0.12 * this.throwPower;
+      this.earlyBlendDur = 0.16;
       this.earlyBlendT = 0;
       this.releaseFromFingers = this.lastFingers;
       this.animT = now;
@@ -653,7 +663,8 @@ export class StoneSkipping {
       this.animT = (this.animT || THROW_TIMELINE.release) + dt;
       if (this.t > 1.8 && this.animT >= THROW_TIMELINE.duration + 0.25) {
         this.state = 'idle';
-        this.boy.override = null; this.boy.rightHandPose = null;
+        this.boy.override = null;
+        this.boy.rightHandPose = null;
         this.boy.rightHandPose = null;
         this.lastFingers = null;
         this.hud.setSkips(null);

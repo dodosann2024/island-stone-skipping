@@ -29,12 +29,13 @@ export const THROW_TIMELINE = {
 
 // 挥臂速率随力度连续变化：轻抛舒缓、满力爆发甩鞭
 export function throwRate(power = 1, tSec = 1.25) {
-  const pf = smooth(clamp01(power));
+  const pf = clamp01(power);
+  // 轻抛保持正常节奏（不做慢动作），力度越大挥臂越快
   if (tSec >= THROW_TIMELINE.stages.drive[0] - 1e-4 && tSec < THROW_TIMELINE.release) {
-    return mix(0.58, 1.42, pf);
+    return mix(1.0, 2.1, pf);
   }
   if (tSec >= THROW_TIMELINE.release && tSec < THROW_TIMELINE.stages.follow[1]) {
-    return mix(0.72, 1.28, pf);
+    return mix(1.0, 1.6, pf);
   }
   return 1.0;
 }
@@ -70,7 +71,7 @@ const KEYFRAMES_FULL = [
   },
   {
     t: 1.05,
-    knee: 96, hip: -58, chest: -92, lean: 46, side: 26, shift: -0.12, heel: 0.06,
+    knee: 96, hip: -52, chest: -76, lean: 46, side: 26, shift: -0.12, heel: 0.06,
     shR: [0.06, -0.26, 0.20],
     ru: [-0.58, -0.66, -0.64], rf: [-0.48, -0.64, -0.38],
     lu: [0.30, -0.58, 0.76], lf: [0.02, -0.22, 0.97],
@@ -90,7 +91,7 @@ const KEYFRAMES_FULL = [
     t: 1.32,
     knee: 95, hip: 20, chest: -4, lean: 52, side: 35, shift: 0.07, heel: 0.36,
     shR: [0.07, 0.08, 0.29],
-    ru: [-0.52, -0.82, 0.24], rf: [-0.28, -0.66, 0.70],
+    ru: [-0.62, -0.74, 0.20], rf: [-0.50, -0.58, 0.64],
     lu: [0.58, -0.72, -0.08], lf: [0.28, -0.56, 0.74],
     palmR: [0.00, 0.98, 0.05], handDirR: [-0.50, -0.28, 0.82],
     headYaw: 0, headPitch: 0.14,
@@ -99,25 +100,25 @@ const KEYFRAMES_FULL = [
     t: 1.40,
     knee: 90, hip: 26, chest: 20, lean: 48, side: 33, shift: 0.10, heel: 0.44,
     shR: [0.08, 0.20, 0.25],
-    ru: [-0.34, -0.82, 0.46], rf: [-0.02, -0.46, 0.89],
+    ru: [-0.58, -0.74, 0.34], rf: [-0.46, -0.40, 0.79],
     lu: [0.54, -0.76, -0.30], lf: [0.24, -0.60, 0.72],
     palmR: [0.00, 0.99, 0.05], handDirR: [0.16, -0.08, 0.98],
     headYaw: 0, headPitch: 0.12,
   },
   {
     t: 1.56,
-    knee: 64, hip: 36, chest: 48, lean: 30, side: 14, shift: 0.13, heel: 0.58,
+    knee: 64, hip: 32, chest: 36, lean: 30, side: 14, shift: 0.13, heel: 0.58,
     shR: [0.08, 0.28, 0.06],
-    ru: [0.02, -0.56, 0.83], rf: [0.64, -0.18, 0.75],
+    ru: [-0.10, -0.50, 0.86], rf: [0.58, -0.10, 0.81],
     lu: [0.50, -0.80, -0.38], lf: [0.20, -0.64, 0.70],
     palmR: [-0.34, 0.88, 0.22], handDirR: [0.74, 0.08, 0.67],
     headYaw: 0, headPitch: 0.08,
   },
   {
     t: 1.75,
-    knee: 50, hip: 28, chest: 40, lean: 20, side: 5, shift: 0.10, heel: 0.46,
+    knee: 50, hip: 26, chest: 32, lean: 20, side: 5, shift: 0.10, heel: 0.46,
     shR: [0.04, 0.16, 0.02],
-    ru: [0.16, -0.60, 0.78], rf: [0.74, -0.22, 0.63],
+    ru: [0.06, -0.54, 0.84], rf: [0.70, -0.14, 0.70],
     lu: [0.44, -0.84, -0.28], lf: [0.18, -0.72, 0.65],
     palmR: [-0.48, 0.78, 0.26], handDirR: [0.80, -0.08, 0.59],
     headYaw: 0, headPitch: 0.06,
