@@ -497,11 +497,11 @@ export async function createIsland(scene) {
   const climbTrees = [];
   const wt = expansion.meadow.worldTree;
   if (wt) {
-    // 选最粗、最低且向阳伸展在树冠下方的开阔主枝作为站立落脚点（视野完全不被树叶遮挡，双脚稳踩在粗木枝顶）
-    const bestBr = wt.branches.find(b => b.exposed && (b.bx - wt.x) > 2.2) || wt.branches[0];
-    const px = bestBr ? (bestBr.ax * 0.3 + bestBr.bx * 0.7) : wt.x + 2.6;
-    const py = bestBr ? (bestBr.ay * 0.3 + bestBr.by * 0.7) : wt.y + 4.35;
-    const pz = bestBr ? (bestBr.az * 0.3 + bestBr.bz * 0.7) : wt.z + 1.8;
+    // 选观景主枝远离树干的开阔外段作为站立落脚点（距树干中心约 3.1m，双脚稳稳站在枝干正上方）
+    const bestBr = wt.branches.find(b => b.exposed && Math.hypot(b.bx - wt.x, b.bz - wt.z) > 3.0) || wt.branches[1] || wt.branches[0];
+    const px = bestBr ? (bestBr.ax * 0.38 + bestBr.bx * 0.62) : wt.x + 2.6;
+    const py = bestBr ? (bestBr.ay * 0.38 + bestBr.by * 0.62) : wt.y + 4.10;
+    const pz = bestBr ? (bestBr.az * 0.38 + bestBr.bz * 0.62) : wt.z + 1.8;
     climbTrees.push({
       kind: 'worldTree', x: wt.x, y: wt.y, z: wt.z, r: wt.trunkR, rTop: wt.trunkR * 0.64, topY: py - 0.15,
       branches: wt.branches,
@@ -704,6 +704,7 @@ export async function createIsland(scene) {
     if (!inOuterBounds(x, z)) return false;
     if (solidBuilding(x, z) && !layerAt(x, z)) return false;
     const h0 = getTerrainHeight(fx, fz), h1 = getTerrainHeight(x, z);
+    if (Math.hypot(x + 4.2, z - 22.5) < 0.95) return false;
     if (waterAt(x, z).inWater) return true;
     // 树干碰撞（攀爬模式会接管上树）
     for (const t of climbTrees) {
@@ -720,6 +721,7 @@ export async function createIsland(scene) {
   function canAir(fx, fz, x, z, y, takeoff) {
     if (!inOuterBounds(x, z)) return false;
     if (solidBuilding(x, z) && !layerAt(x, z)) return false;
+    if (Math.hypot(x + 4.2, z - 22.5) < 0.95) return false;
     if (waterAt(x, z).inWater) return true;
     const h1 = getTerrainHeight(x, z);
     if (h1 > y + 0.22) return false;

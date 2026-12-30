@@ -123,7 +123,7 @@ export function createMeadow(ctx) {
     x: hero.x, y: hero.y, z: hero.z, trunkR: wt.trunkR, topY: hero.y + wt.topY,
     branches: wt.branches.map((b) => {
       const a = toW(b.ax, b.ay, b.az), e = toW(b.bx, b.by, b.bz);
-      return { ax: a[0], ay: a[1], az: a[2], bx: e[0], by: e[1], bz: e[2], r: b.r };
+      return { ax: a[0], ay: a[1], az: a[2], bx: e[0], by: e[1], bz: e[2], r: b.r, thick: b.thick || 0.26, exposed: !!b.exposed };
     }),
   };
 
@@ -261,13 +261,13 @@ export function createMeadow(ctx) {
         for (let j = 0; j <= NY; j++) {
           const ty = j / NY;
           let y = lerp(-1.45, hTop + 0.15, ty);
-          const ridge = (fbm2(z * 0.14 + 5.3, y * 0.18, 2) - 0.5) * 1.35;
-          const phase = y * 0.72 + fbm2(z * 0.14, xSea * 0.14, 2) * 0.9;
-          const shelf = Math.sin(phase * 3.14159) * 0.18;
-          const buttress = Math.sin(z * 0.45 + fbm2(z * 0.2, y * 0.2, 2) * 1.6) * 0.32;
-          const profile = Math.pow(ty, 0.86);
+          const ridge = (fbm2(z * 0.18 + 5.3, y * 0.24, 3) - 0.5) * 1.8;
+          const phase = y * 1.02 + fbm2(z * 0.18, xSea * 0.18, 2) * 1.25;
+          const shelf = Math.sin(phase * 3.14159) * 0.32 + Math.sin(phase * 6.283) * 0.10;
+          const buttress = Math.sin(z * 0.68 + fbm2(z * 0.26, y * 0.26, 2) * 2.2) * 0.48;
+          const profile = Math.pow(ty, 0.84);
           let x = lerp(xSea + xSide * 0.85, xTop, profile);
-          const bulge = (0.98 + ridge * 0.56 + shelf * 0.45 + buttress * 0.52) * endFade * ss(ty, 0.04, 0.18) * (1 - ss(ty, 0.86, 1.0));
+          const bulge = (1.04 + ridge * 0.70 + shelf * 0.55 + buttress * 0.68) * endFade * ss(ty, 0.04, 0.18) * (1 - ss(ty, 0.86, 1.0));
           x += xSide * Math.max(0.25, bulge);
           const gh = ground(x, z);
           if (ty > 0.84) y = lerp(y, gh - 0.18, ss(ty, 0.84, 1.0));
@@ -280,22 +280,6 @@ export function createMeadow(ctx) {
             else I.push(p0, p1, p0 + 1, p0 + 1, p1, p1 + 1);
           }
         }
-      }
-      // 两轮拉普拉斯网格平滑，彻底消除三角折面与生硬棱角
-      const stride = NY + 1;
-      for (let pass = 0; pass < 2; pass++) {
-        const P2 = P.slice();
-        for (let i = 1; i < NZ; i++) {
-          for (let j = 1; j < NY; j++) {
-            const idx = (i * stride + j) * 3;
-            const iL = ((i - 1) * stride + j) * 3, iR = ((i + 1) * stride + j) * 3;
-            const iD = (i * stride + j - 1) * 3, iU = (i * stride + j + 1) * 3;
-            for (let c = 0; c < 3; c++) {
-              P2[idx + c] = P[idx + c] * 0.44 + (P[iL + c] + P[iR + c] + P[iD + c] + P[iU + c]) * 0.14;
-            }
-          }
-        }
-        for (let k = 0; k < P.length; k++) P[k] = P2[k];
       }
       const bg = new THREE.BufferGeometry();
       bg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
@@ -328,7 +312,7 @@ export function createMeadow(ctx) {
 
     const westLedges = buildCoastalStrip(-23.5, -1.0, -1, -19.5, -6.8, 72, 26);
     const eastLedges = buildCoastalStrip(-10.8, -4.8, 1, 6.8, 14.5, 22, 16);
-    const cliffMat = solidMaterial('outerCoastCliff', { strata: 0.32, moss: 0.42, rock: 0 });
+    const cliffMat = solidMaterial('outerCoastCliff', { strata: 0.55, moss: 0.45, rock: 2 });
     const cliffMesh = new THREE.Mesh(cliffG.build(), cliffMat);
     cliffMesh.castShadow = cliffMesh.receiveShadow = true;
     out.add(cliffMesh);

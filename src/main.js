@@ -353,8 +353,8 @@ async function boot() {
     if (game.space === 'island' && !orbit.fixed && !orbit.dragging && !skip.busy && !furniture.active && !game.camTween) {
       let wantYaw = null, wantPitch = null, rate = 4.2;
       if (boy.climbing) {
-        wantYaw = Math.atan2(boy.climbNx, boy.climbNz) + (boy.climbKind === 'tree' ? 0.36 : 0.30);
-        wantPitch = boy.climbKind === 'tree' ? 0.22 : 0.26;
+        wantYaw = Math.atan2(boy.climbNx, boy.climbNz) + (boy.climbKind === 'tree' ? 0.24 : 0.30);
+        wantPitch = boy.climbKind === 'tree' ? 0.16 : 0.24;
         rate = 4.8;
       } else if (boy.mantleT > 0 || boy.onBranch) {
         let nearT = null, nearD = 8.5;
@@ -363,10 +363,11 @@ async function boot() {
           if (td < nearD) { nearD = td; nearT = t; }
         }
         if (nearT) {
+          // 3/4 侧后方视角：清晰展示人物稳稳站在观景枝上、面向海面远景，且无前景树枝挡镜
           const ox = boy.position.x - nearT.x, oz = boy.position.z - nearT.z;
-          wantYaw = Math.atan2(ox, oz) + 0.42;
-          wantPitch = -0.02;
-          rate = 6.0;
+          wantYaw = Math.atan2(ox, oz) - 0.92;
+          wantPitch = 0.12;
+          rate = 6.2;
         }
       }
       if (wantYaw !== null && dt > 0) {

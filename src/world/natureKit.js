@@ -543,6 +543,29 @@ vec4 rockShade(vec3 P, vec3 N, vec3 base, float mossK){
   c = mix(c, vec3(.16, .27, .06) * (.75 + .5 * mn + (h - .5) * .4), m * .8);
   return vec4(c, h);
 }
+vec4 coastalRockShade(vec3 P, vec3 N, vec3 base, float mossK){
+  vec3 w = triW(N);
+  vec3 tex = triS(uRockTex, P, w, .22);
+  float h = triS(uRockBump, P, w, .22).r;
+  vec3 tex2 = triS(uRockTex, P + 5.7, w, .08);
+  tex = mix(tex, tex2, .35);
+  float l = dot(base, vec3(.299, .587, .114));
+  // 保留丰富手绘岩面肌理与层状明暗，但去除生硬黑裂纹（柔化凹槽对比）
+  vec3 c = tex * (l / .27) * vec3(1.03, .98, .91);
+  c = mix(c, base * 1.06, .34);
+  float softGroove = 1. - smoothstep(.18, .55, h);
+  c = mix(c, c * vec3(.84, .81, .86), softGroove * .26);
+  // 水平岩层笔触感
+  float strata = rN(vec2(P.x * .35 + P.z * .35, P.y * 2.2));
+  c *= .91 + .18 * strata;
+  c *= mix(.84, 1.05, smoothstep(-.5, .35, N.y));
+  vec2 q = vec2(P.x + P.z * .6, P.y);
+  float mn = rN(q * 1.1 + 5.) * .65 + rN(q * 3.8 + P.z) * .35;
+  float ledgeM = smoothstep(.48, .80, N.y) * smoothstep(.35, .56, mn);
+  float m = clamp(ledgeM * (.18 + mossK * 1.35), 0., 1.);
+  c = mix(c, vec3(.19, .31, .08) * (.80 + .42 * mn), m * .78);
+  return vec4(c, .5 + (h - .5) * .45);
+}
 // 泻湖的接触阴影与光影分组
 uniform sampler2D uLakeAO;
 ${LAKE_AO_GLSL}
@@ -900,19 +923,28 @@ export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, ba
           vec3 c = diffuseColor.rgb * (1. + (st - .5) * ${(0.35 * strata).toFixed(3)});
           c *= mix(vec3(1.), uPaintWarm, .3);
           ${moss ? `float mn = pNoise(vSW * 1.5) ; c = mix(c, vec3(.2, .32, .08), smoothstep(.5, .9, normalize(vSN).y) * smoothstep(.4, .7, mn) * ${moss.toFixed(2)});` : ''}
-          ${rock ? `vec4 rs = ${lake === 2 ? 'shoreRockShade(vSW, normalize(vSN), diffuseColor.rgb)' : (lake ? 'lakeRock' : 'rockShade') + '(vSW, normalize(vSN), diffuseColor.rgb, ' + rock.toFixed(2) + ')'}; c = rs.rgb; rockH = rs.a;` : ''}
-          ${bark === 2 ? `// 世界树沿枝干 UV 轴向手绘树皮：均匀尺度、柔和暖棕木纹，无黑色长条纹与浅色斑块
-            vec2 buv = vec2(vSUv.x * 3.2, vSUv.y * 1.15);
-            float warpB = (rN(vec2(buv.x * 0.6, buv.y * 0.8)) - 0.5) * 0.52;
-            float b1 = rN(vec2((buv.x + warpB) * 2.8, buv.y * 0.55));
-            float b2 = rN(vec2((buv.x - warpB * 0.5) * 5.8 + 4.1, buv.y * 1.25));
-            float b3 = rN(vec2(buv.x * 11.5 + 1.7, buv.y * 3.0));
-            float gr = clamp(b1 * 0.52 + b2 * 0.34 + b3 * 0.14, 0.0, 1.0);
-            vec3 groove = c * vec3(0.64, 0.56, 0.50);
-            vec3 ridge  = c * vec3(1.28, 1.16, 1.01);
-            c = mix(groove, ridge, smoothstep(0.26, 0.74, gr));
-            float rootM = (1. - smoothstep(0.0, 0.85, vSY + (rN(vSW.xz * 2.5) - .5) * .4)) * smoothstep(0.25, 0.7, normalize(vSN).y);
-            c = mix(c, vec3(.22, .31, .12), rootM * .42);
+          ${rock ? `vec4 rs = ${lake === 2 ? 'shoreRockShade(vSW, normalize(vSN), diffuseColor.rgb)' : (rock === 2 ? 'coastalRockShade' : (lake ? 'lakeRock' : 'rockShade')) + '(vSW, normalize(vSN), diffuseColor.rgb, ' + (rock === 2 ? '0.45' : rock.toFixed(2)) + ')'}; c = rs.rgb; rockH = rs.a;` : ''}
+          ${bark === 2 ? `// 世界树沿枝干轴向手绘树皮：清晰隆脊与沟壑、暖冷棕色彩变化、缝隙青苔与粗糙树皮边缘
+            vec2 buv = vec2(vSUv.x * 2.6, vSUv.y * 1.05);
+            float warpB = (rN(vec2(buv.x * 0.8, buv.y * 0.65)) - 0.5) * 0.75 + sin(buv.y * 1.9 + buv.x * 1.1) * 0.14;
+            // 主树皮棱脊（沿枝干轴向拉长，带自然弯曲与粗糙边缘）
+            float f1 = abs(rN(vec2((buv.x + warpB) * 3.8, buv.y * 0.52)) * 2.0 - 1.0);
+            float f2 = abs(rN(vec2((buv.x - warpB * 0.65) * 7.5 + 3.7, buv.y * 1.15)) * 2.0 - 1.0);
+            float chip = rN(vec2(buv.x * 15.0 + 1.3, buv.y * 4.2));
+            float plate = rN(vec2(buv.x * 2.2 + 5.1, buv.y * 0.85));
+            float furrow = smoothstep(0.08, 0.68, f1 * 0.64 + f2 * 0.36);
+            float gr = clamp(furrow * 0.78 + chip * 0.22, 0.0, 1.0);
+            // 丰富手绘木色：深冷褐沟壑 -> 暖栗中调 -> 阳光赭棕树皮棱脊
+            vec3 creviceC = c * vec3(0.46, 0.39, 0.36);
+            vec3 midC     = c * mix(vec3(0.92, 0.82, 0.74), vec3(1.12, 0.96, 0.82), plate);
+            vec3 ridgeC   = c * vec3(1.34, 1.18, 0.94);
+            c = mix(creviceC, midC, smoothstep(0.14, 0.52, gr));
+            c = mix(c, ridgeC, smoothstep(0.56, 0.88, gr) * (0.65 + 0.35 * chip));
+            // 树皮沟壑与向阳朝上缝隙中的细腻青苔（无大块浅斑）
+            float mossN = rN(vec2(buv.x * 3.4 + 2.1, buv.y * 1.8));
+            float crevMoss = (1.0 - smoothstep(0.12, 0.42, gr)) * smoothstep(0.48, 0.76, mossN) * (0.28 + 0.55 * smoothstep(-0.1, 0.65, normalize(vSN).y));
+            float rootM = (1. - smoothstep(0.0, 1.4, vSY + (rN(vSW.xz * 2.5) - .5) * .5)) * smoothstep(0.15, 0.65, normalize(vSN).y);
+            c = mix(c, vec3(.22, .35, .13) * (.8 + .35 * chip), clamp(crevMoss * 0.62 + rootM * 0.48, 0.0, 0.75));
             rockH = gr;` : (bark ? `vec3 bw = triW(normalize(vSN));
             float gr = triS(uBark, vSW, bw, .9).r;
             vec3 ridge = c * vec3(1.35, 1.15, .9), groove = c * vec3(.42, .38, .45);
@@ -942,7 +974,7 @@ export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, ba
           diffuseColor.rgb = c;
         }`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + 'roughnessFactor = 1.;')
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + (rock || bark === 1 ? ROCK_BUMP : ''))
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + (bark === 2 ? '{ vec3 _dx = dFdx(vSW), _dy = dFdy(vSW); float _hx = dFdx(rockH), _hy = dFdy(rockH); vec3 _g = normalize(cross(_dy, normal) * _hx + cross(normal, _dx) * _hy + 1e-6); normal = normalize(normal - _g * .34); }' : (rock || bark === 1 ? ROCK_BUMP : '')))
       .replace('#include <opaque_fragment>', PAINT_LIGHT + GOUACHE_GLSL
         + (cave ? '\noutgoingLight += (diffuseColor.rgb * .8 + .1) * mix(uCaveSun, vec3(.7, 1., .9), .35) * caveCaustic(vSW) * .45 * (1. - uCaveDusk * .6);' : '')
         + (dapple ? '\noutgoingLight = caveFloorLight(vSW, diffuseColor.rgb, outgoingLight);' : '')
@@ -950,7 +982,7 @@ export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, ba
         + '\n#include <opaque_fragment>');
     matteShader(sh);
   };
-  m.customProgramCacheKey = () => 'solid-v16-' + key;
+  m.customProgramCacheKey = () => 'solid-v17-' + key;
   return m;
 }
 

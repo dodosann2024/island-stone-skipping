@@ -239,7 +239,7 @@ export class CharacterController {
         const t = this.climbTree;
         const hFrac = THREE.MathUtils.clamp((this.position.y - t.y) / Math.max(1, t.topY - t.y), 0, 1);
         const barkR = t.rTop ? THREE.MathUtils.lerp(t.r * 1.02, t.rTop, hFrac) : t.r;
-        const r = barkR + 0.14;
+        const r = barkR + 0.30;
         let ang = Math.atan2(this.position.x - t.x, this.position.z - t.z);
         ang -= (sideDot * cSpd * dt) / Math.max(0.35, r);
         this.climbNx = Math.sin(ang);
@@ -259,8 +259,11 @@ export class CharacterController {
           this.climbing = false; this.climbKind = null; this.climbTree = null; this.climbCooldown = 0.45;
           this.mantleFrom.copy(this.position);
           this.mantleTo.set(t.perch.x, t.perch.y, t.perch.z);
-          this.mantleT = 0.28;
+          this.mantleT = 0.34;
           this.onBranch = true;
+          // 翻上观景枝后自然转身面向树外海景（不再面朝树干发僵）
+          this.yaw = Math.atan2(t.perch.x - t.x, t.perch.z - t.z);
+          this.speed = 0; this.speedVel = 0;
         }
       } else {
         // 悬崖/陡坡攀爬
