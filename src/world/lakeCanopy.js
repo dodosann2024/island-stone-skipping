@@ -258,5 +258,12 @@ export function worldTreeGeo(seed = 2026) {
       branches.push({ ax: p1[0], ay: p1[1] + rP1, az: p1[2], bx: p2[0], by: p2[1] + rP2, bz: p2[2], r: Math.max(0.58, th * 1.15), thick: th * 0.72 });
     }
   }
+  // 一条向东南低伸出树冠之外的粗壮观景主枝（位于树冠下方 y≈4.0m，视野完全开阔，双脚稳踩）
+  const hb0 = [0.25, 3.65, 0.18], hb1 = [1.85, 4.05, 1.35], hb2 = [3.35, 4.18, 2.35];
+  T.limb([hb0, hb1, hb2], w * 0.36, w * 0.18, wood, 9, 9, bark);
+  branches.unshift(
+    { ax: hb0[0], ay: hb0[1] + w * 0.31, az: hb0[2], bx: hb1[0], by: hb1[1] + w * 0.25, bz: hb1[2], r: 0.72, thick: w * 0.32, exposed: true },
+    { ax: hb1[0], ay: hb1[1] + w * 0.25, az: hb1[2], bx: hb2[0], by: hb2[1] + w * 0.19, bz: hb2[2], r: 0.68, thick: w * 0.24, exposed: true }
+  );
   return { trunk: T.build(), leaves: L.build(), trunkR: w * 1.05, topY: H * 0.80, branches };
 }

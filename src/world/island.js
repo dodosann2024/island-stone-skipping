@@ -498,11 +498,10 @@ export async function createIsland(scene) {
   const wt = expansion.meadow.worldTree;
   if (wt) {
     // 选最粗、最低且向阳伸展在树冠下方的开阔主枝作为站立落脚点（视野完全不被树叶遮挡，双脚稳踩在粗木枝顶）
-    const sortedBr = [...wt.branches].sort((a, b) => (a.ay + a.by) - (b.ay + b.by));
-    const bestBr = sortedBr.find(b => (b.bx - wt.x) > 1.2 && (b.bz - wt.z) > 0.3) || sortedBr[0];
-    const px = bestBr ? (bestBr.ax * 0.45 + bestBr.bx * 0.55) : wt.x + 1.8;
-    const py = bestBr ? (bestBr.ay * 0.45 + bestBr.by * 0.55) : wt.y + 4.55;
-    const pz = bestBr ? (bestBr.az * 0.45 + bestBr.bz * 0.55) : wt.z + 0.9;
+    const bestBr = wt.branches.find(b => b.exposed && (b.bx - wt.x) > 2.2) || wt.branches[0];
+    const px = bestBr ? (bestBr.ax * 0.3 + bestBr.bx * 0.7) : wt.x + 2.6;
+    const py = bestBr ? (bestBr.ay * 0.3 + bestBr.by * 0.7) : wt.y + 4.35;
+    const pz = bestBr ? (bestBr.az * 0.3 + bestBr.bz * 0.7) : wt.z + 1.8;
     climbTrees.push({
       kind: 'worldTree', x: wt.x, y: wt.y, z: wt.z, r: wt.trunkR, rTop: wt.trunkR * 0.64, topY: py - 0.15,
       branches: wt.branches,

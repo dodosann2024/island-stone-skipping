@@ -441,7 +441,7 @@ export function createMeadow(ctx) {
       const clump = fbm2(x * 0.42 + 2.1, z * 0.42 - 1.3, 2);
       const s = (0.62 + R() * 0.58) * k * (0.65 + clump * 0.72);
       q.setFromAxisAngle(Y, R() * 6.28);
-      m.compose(p.set(x, y, z), q, sc.set(s * 1.25, s * (0.45 + clump * 0.95), s * 1.25));
+      m.compose(p.set(x, y, z), q, sc.set(s * 1.48, s * (0.42 + clump * 0.72), s * 1.48));
       const n = fbm2(x * 0.18 + 4, z * 0.18, 2);
       const n2 = fbm2(x * 0.65 + 9, z * 0.65, 2);
       im.setColorAt(i, col.setRGB(0.76 + n * 0.36 + n2 * 0.08, 0.84 + n * 0.20, 0.74 + (1 - n) * 0.18));
