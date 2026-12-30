@@ -64,16 +64,19 @@ function printTexture() {
       d[p4 + 3] = Math.round(rimF[idx] * 255);
     }
   }
-  ctx.putImageData(img, 0, 0);
-  const tex = new THREE.CanvasTexture(c);
+  // 用原始数据纹理保存四个独立通道；Canvas 会按 alpha 预乘，丢失凹坑中心的深度数据
+  const raw = new Uint8Array(W * H * 4);
+  for (let y = 0; y < H; y++) raw.set(d.subarray(y * W * 4, (y + 1) * W * 4), (H - 1 - y) * W * 4);
+  const tex = new THREE.DataTexture(raw, W, H, THREE.RGBAFormat, THREE.UnsignedByteType);
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
   return tex;
 }
 
 export function createFootprints(island) {
-  const geo = new THREE.PlaneGeometry(0.115, 0.25, 6, 10); // 靴子大小：约 0.25 m 长、0.115 m 宽
+  const geo = new THREE.PlaneGeometry(0.145, 0.266, 6, 10); // 靴子大小：可见鞋底约 0.25 m 长、0.105 m 宽
   geo.rotateX(-Math.PI / 2);
 
   const aLife = new Float32Array(MAX);
@@ -114,8 +117,8 @@ export function createFootprints(island) {
     transparent: true,
     depthWrite: false,
     polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -4,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -8,
     vertexShader: `
       attribute float aLife;
       attribute vec4 aMeta;
@@ -149,6 +152,7 @@ export function createFootprints(island) {
       void main() {
         if (vLife <= 0.001) discard;
         vec2 uv = vUv;
+        uv.y = 1.0 - uv.y; // 鞋头朝向人物前进方向（局部 +Z）
         if (vMeta.x > 0.5) uv.x = 1.0 - uv.x;
         vec4 s = texture2D(uMap, uv);
         float depth = s.r;
@@ -160,6 +164,7 @@ export function createFootprints(island) {
 
         // 将凹坑内壁梯度旋至世界 XZ，与太阳方向点乘：迎光内壁柔和受阴，背光内壁与外圈沙埂柔和受光
         vec2 gLoc = (s.gb * 2.0 - 1.0);
+        gLoc.y = -gLoc.y;
         if (vMeta.x > 0.5) gLoc.x = -gLoc.x;
         vec2 fwd = normalize(vDir);
         vec2 right = vec2(fwd.y, -fwd.x);
@@ -215,52 +220,13 @@ export function createFootprints(island) {
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), qY = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0), n = new THREE.Vector3(), p = new THREE.Vector3(), sc = new THREE.Vector3();
 
-  // 草地与岩石：收集草丛实例位置、卵石实例位置和装饰岩石包围盒，脚印不落在上面
-  let blockers = null;
   const lpos = geo.attributes.position;
   const _wv = new THREE.Vector3();
-  function collectBlockers() {
-    const grass = [], rocks = [], boxes = [];
-    const root = island.group;
-    root.updateMatrixWorld(true);
-    root.traverse((o) => {
-      if (o.isInstancedMesh && o.count > 200 && o.geometry?.attributes?.position && !o.geometry.attributes.aLife) {
-        // 草丛：细高叶片；卵石：扁小球
-        o.geometry.computeBoundingBox();
-        const bb = o.geometry.boundingBox;
-        const tall = (bb.max.y - bb.min.y) > 0.15;
-        const arr = tall ? grass : rocks;
-        const mm = new THREE.Matrix4();
-        for (let i = 0; i < o.count; i++) {
-          o.getMatrixAt(i, mm);
-          mm.premultiply(o.matrixWorld);
-          arr.push([mm.elements[12], mm.elements[14], tall ? 0.16 : 0.10 * Math.max(mm.elements[0] ? Math.hypot(mm.elements[0], mm.elements[1], mm.elements[2]) : 1, 1)]);
-        }
-      } else if (o.isMesh && !o.isInstancedMesh && o.material && o.geometry && o !== mesh) {
-        const cnt = o.geometry.attributes.position?.count || 0;
-        if (cnt > 200 && cnt < 60000) {
-          const bb = new THREE.Box3().setFromObject(o);
-          const sz = bb.getSize(new THREE.Vector3());
-          // 沙滩上的装饰石：低矮、尺寸不大、位于沙滩高度
-          if (sz.y < 1.2 && sz.x < 3 && sz.z < 3 && bb.min.y < 0.6 && bb.max.y > 0.02 && bb.max.z > 3.0) boxes.push(bb);
-        }
-      }
-    });
-    blockers = { grass, rocks, boxes };
-  }
-  function onGrassOrRock(x, z) {
-    if (!blockers) collectBlockers();
-    for (const [gx, gz] of blockers.grass) if ((gx - x) ** 2 + (gz - z) ** 2 < 0.15 * 0.15) return true;
-    for (const [rx, rz, rr] of blockers.rocks) if ((rx - x) ** 2 + (rz - z) ** 2 < (rr + 0.08) ** 2) return true;
-    for (const bb of blockers.boxes) if (x > bb.min.x - 0.05 && x < bb.max.x + 0.05 && z > bb.min.z - 0.05 && z < bb.max.z + 0.05) return true;
-    return false;
-  }
 
   function add(x, z, yaw, side = 'L', scale = 1, wetHard = 0) {
     const onSand = island.isSand(x, z);
     const onHard = !onSand && wetHard > 0.05;
     if (!onSand && !onHard) return;
-    if (onSand && onGrassOrRock(x, z)) return;
 
     const e = 0.2;
     const h = island.getTerrainHeight(x, z);
