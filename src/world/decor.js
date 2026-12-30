@@ -198,7 +198,7 @@ export function createDecor(island) {
     // 栈桥边缘生活化细节：甲板平盘麻绳、旧木箱与搭在箱边的渔网和玻璃浮球（紧贴边柱，完全不挡通道与投掷）
     if (sides[1].length >= 2) {
       const pR = sides[1][1];
-      const rx = pR.x - 0.34, rz = pR.z + 0.36;
+      const rx = 0.62, rz = 9.95;
       // 平盘在桥面上的麻绳圈
       for (let turn = 0; turn < 4; turn++) {
         const rr = 0.08 + turn * 0.032;
@@ -212,7 +212,7 @@ export function createDecor(island) {
     }
     if (sides[0].length >= 2) {
       const pL = sides[0][1];
-      const cx = pL.x + 0.34, cz = pL.z + 0.34;
+      const cx = -0.66, cz = 9.85;
       // 靠左柱外缘的旧木箱
       c.box(0.42, 0.28, 0.32, 0x9b744e, cx, deck + 0.14, cz, 0, 0.18, 0);
       c.box(0.44, 0.036, 0.34, 0x825f3e, cx, deck + 0.285, cz, 0, 0.18, 0);
@@ -269,48 +269,24 @@ export function createDecor(island) {
     // 1. 篝火区：对侧浮木坐凳、劈柴堆、沙滩浮木与海边细石（不移动原有交互物体）
     const fx = island.campfire.x, fz = island.campfire.z;
     const slx = fx + 1.48, slz = fz - 0.72, sly = gt(slx, slz);
-    // 少量自然微弯、日晒浅灰褐的风化浮木（纵向木纹、无周期环肋、半埋沙中）
-    const driftG = new Geo();
-    const dPale = new THREE.Color(0xc8bca6), dWarm = new THREE.Color(0xb8aa94);
-    const driftColor = (c, t, a) => {
-      const grain = fbm2(a * 2.5 + 1.4, t * 0.35 + 0.7, 2);
-      const endWear = 0.94 + 0.10 * Math.sin(t * Math.PI);
-      c.multiplyScalar((0.86 + grain * 0.24) * endWear);
-    };
-    const driftR = (t, a) => {
-      const oval = 1 + 0.09 * Math.cos(a * 2 + 0.6);
-      const organic = (fbm2(t * 0.9 + 3.1, a * 0.6 + 1.2, 2) - 0.5) * 0.09;
-      return oval + organic;
-    };
-    driftG.limb([
-      [slx - 0.78, sly + 0.02, slz - 0.44],
-      [slx - 0.26, sly + 0.11, slz - 0.14],
-      [slx + 0.28, sly + 0.10, slz + 0.16],
-      [slx + 0.80, sly + 0.02, slz + 0.48],
-    ], 0.21, 0.15, dPale, 14, 10, driftColor, driftR);
-    driftG.limb([
-      [slx + 0.26, sly + 0.08, slz + 0.14],
-      [slx + 0.58, sly + 0.05, slz - 0.12],
-      [slx + 0.88, sly - 0.01, slz - 0.28],
-    ], 0.10, 0.06, dWarm, 9, 8, driftColor, driftR);
-    island.colliders.push({ type: 'circle', x: slx, z: slz, r: 0.42, tag: 'driftSeat' });
-
-    // 沙滩上两段半埋沙中的日晒风化浮木
-    for (const [bx, bz, dx, dz, r0, r1, col] of [
-      [-6.55, 8.65, 0.68, -0.36, 0.17, 0.12, dPale],
-      [-5.25, 11.45, 0.76, 0.24, 0.16, 0.11, dWarm],
-    ]) {
-      const pts = [[0, 0], [0.34, 0.07], [0.68, -0.05], [1, 0.02]].map(([t, bend]) => {
-        const px = bx + dx * (t - 0.5) * 2 - dz * bend;
-        const pz = bz + dz * (t - 0.5) * 2 + dx * bend;
-        const r = THREE.MathUtils.lerp(r0, r1, t);
-        return [px, gt(px, pz) + r * 0.24, pz];
-      });
-      driftG.limb(pts, r0, r1, col, 10, 9, driftColor, driftR);
+    // 浮木：直接复用篝火原木模型 campfire_log（带树皮与木纹），缩放、旋转并半埋沙中
+    {
+      const src = island.log.holder;
+      const place = (x, z, yaw, sx, sy, sz, sink) => {
+        const c = src.clone(true);
+        c.position.set(x, gt(x, z) - sink, z);
+        c.rotation.y = yaw;
+        c.scale.set(sx, sy, sz);
+        c.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+        dress.add(c);
+      };
+      // 篝火旁的坐木（沿用原碰撞体）
+      place(slx, slz, 0.62, 1.05, 0.95, 1.0, 0.07);
+      island.colliders.push({ type: 'circle', x: slx, z: slz, r: 0.42, tag: 'driftSeat' });
+      // 沙滩上的两段浮木
+      place(-6.55, 8.65, -0.5, 0.8, 0.7, 0.75, 0.08);
+      place(-5.25, 11.45, 0.3, 0.72, 0.62, 0.7, 0.07);
     }
-    const driftMesh = new THREE.Mesh(driftG.build(), solidMaterial('driftWood', { strata: 0, rock: 0.06 }));
-    driftMesh.castShadow = driftMesh.receiveShadow = true;
-    dress.add(driftMesh);
 
     // 2. 木屋前院：门廊台阶侧的旧木箱与陶罐
     const cratePos = island.cabinLocal(1.42 * K, 0, 2.05 * K);
@@ -443,7 +419,6 @@ export function createDecor(island) {
     const fCenters = [
       [4.6, 3.6, 0xf2d048], [6.4, 3.3, 0xfff6dc], [3.6, 3.2, 0xea947e], [7.3, 2.5, 0xa8b8e8],
       [2.6, -5.6, 0xf2d048], [3.5, -6.3, 0xfff6dc], [-0.4, -6.2, 0xf0cc50], [-3.4, -7.1, 0xa8b8e8],
-      [2.65, -2.55, 0xf2d048], [3.25, -2.95, 0xfff6dc], [2.05, -3.05, 0xea947e], [3.55, -3.55, 0xa8b8e8],
     ];
     for (const [cx, cz, colHex] of fCenters) {
       for (let k = 0; k < 6; k++) {
@@ -452,38 +427,6 @@ export function createDecor(island) {
         const y = gt(x, z);
         if (y > 0.6) fPts.push([x, y - 0.02, z, colHex]);
       }
-    }
-    // 灯塔前景坡面浓密草簇（遮盖近景粗三角面，自然柔化前景草坡）
-    {
-      const gGeo = new Geo();
-      const g0 = new THREE.Color(0x4a7828), g1 = new THREE.Color(0x88b242), g2 = new THREE.Color(0xa6c456);
-      const bo = new THREE.Vector3(), bd = new THREE.Vector3(), bs = new THREE.Vector3(), bn = new THREE.Vector3(), bc = new THREE.Color();
-      for (let b = 0; b < 11; b++) {
-        const a = (b / 11) * Math.PI * 2 + (b % 3) * 0.25;
-        const r = 0.025 + (b % 4) * 0.038;
-        const h = 0.13 + (b % 5) * 0.022;
-        bo.set(Math.cos(a) * r, -0.025, Math.sin(a) * r);
-        bd.set(Math.cos(a) * 0.42, 1, Math.sin(a) * 0.42).normalize();
-        bs.set(-Math.sin(a), 0, Math.cos(a));
-        bn.set(Math.cos(a) * 0.2, 0.98, Math.sin(a) * 0.2).normalize();
-        bc.copy(g1).lerp(g2, (b % 3) * 0.45);
-        gGeo.leaf(bo, bd, bs, h, 0.024, g0, bc, bn, 0.75);
-      }
-      const gPts = [];
-      for (let gx = 1.20; gx <= 4.10; gx += 0.27) {
-        for (let gz = -3.95; gz <= -1.45; gz += 0.27) {
-          const jx = gx + (fbm2(gx * 2.1, gz * 2.1, 2) - 0.5) * 0.18;
-          const jz = gz + (fbm2(gx * 2.1 + 5, gz * 2.1 + 3, 2) - 0.5) * 0.18;
-          const gy = gt(jx, jz);
-          if (gy > 1.8) gPts.push([jx, gy - 0.015, jz, 0.80 + ((Math.abs(Math.floor(jx * 7 + jz * 11)) % 5) * 0.08)]);
-        }
-      }
-      const gMat = leafMaterial(island.wind, { amp: 0.07, key: 'lhGrass', height: 0.32 });
-      dress.add(instanced(gGeo.build(), gMat, gPts, ([x, y, z, sc], i, m, im) => {
-        q0.setFromAxisAngle(Y0, i * 1.618);
-        m.compose(p0.set(x, y, z), q0, sc0.set(sc * 1.15, sc, sc * 1.15));
-        im.setColorAt(i, c0.setRGB(0.92 + (i % 3) * 0.06, 0.98 + (i % 2) * 0.04, 0.86));
-      }, { cast: false }));
     }
     const fMat = leafMaterial(island.wind, { amp: 0.1, key: 'dflower', tintMask: true });
     dress.add(instanced(flowerCluster('wild', { seed: 11, h: 0.36, pr: 0.048, n: 2, spread: 0.13 }), fMat, fPts, ([x, y, z, h], i, m, im) => {
