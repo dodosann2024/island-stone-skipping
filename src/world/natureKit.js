@@ -848,7 +848,7 @@ export const lakeRockPaint = (k, P = 'vSW', Nn = 'vSN', moss = 0.6) => `
 export const LAKE_HAZE = `
 {
   float hd = length(vViewPosition);
-  float hz = smoothstep(22., 60., hd) * .10 + smoothstep(55., 220., hd) * .42;
+  float hz = smoothstep(22., 60., hd) * .06 + smoothstep(60., 300., hd) * .2;
   outgoingLight = mix(outgoingLight, mix(vec3(.62, .72, .76), vec3(.7, .5, .45), uCaveDusk), hz);
 }`;
 

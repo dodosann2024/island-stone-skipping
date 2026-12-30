@@ -161,7 +161,7 @@ vec3 triCore(sampler2D t, vec3 p, vec3 n, float sc){
             float rz = triCore(uRockBump, vSandW + vec3(0., 0., eR), rN0, .24).r;
             vec3 rGrad = vec3(rx - r0, ry - r0, rz - r0) * (1.45 * (.4 + .6 * sNear));
             vec3 rn = normalize(rN0 - rGrad);
-            normal = normalize(mix(normal, normalize((viewMatrix * vec4(rn, 0.)).xyz), rockMask * (1. - grassM) * .58));
+            normal = normalize(mix(normal, normalize((viewMatrix * vec4(rn, 0.)).xyz), rockMask * (1. - grassM) * .35));
           }
         }
       `)

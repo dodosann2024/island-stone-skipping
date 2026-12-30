@@ -33,6 +33,7 @@ float fbm(vec2 p){ float s=0., a=.5; for(int i=0;i<5;i++){ s+=a*noise(p); p=p*2.
 `;
 
 let currentTime = null;
+const _hemiG = new THREE.Color();
 export function createOcean(scene, renderer) {
   const U = {
     uTime: { value: 0 },
@@ -409,12 +410,22 @@ export function createOcean(scene, renderer) {
     const lakeLook = THREE.MathUtils.smoothstep(lk, 0.35, 0.8);
     paintU.uLakeLook.value = lakeLook;
     const t = currentTime;
-    const v29sun = t.dusk ? 2.5 : (t.sunI > 2.52 && !t.dusk ? 2.4 : 2.35);
+    const v29sun = t.dusk ? 2.5 : (t.label === '正午' ? 2.4 : 2.35);
     const v29hemi = t.dusk ? 1.2 : (t.label === '正午' ? 1.45 : 1.4);
-    sun.intensity = THREE.MathUtils.lerp(t.sunI, t.dusk ? 2.5 : t.label === '正午' ? 2.4 : 2.35, lakeLook);
+    const v29exp = t.dusk ? 1.05 : (t.label === '正午' ? 1.02 : 1.0);
+    const v29ground = t.dusk ? 0x8a6a70 : (t.label === '正午' ? 0xb6a27e : 0xb39a78);
+    const v29fill = t.dusk ? [0.05, 0.035, 0.05] : (t.label === '正午' ? [0.03, 0.05, 0.065] : [0.035, 0.05, 0.07]);
+    sun.intensity = THREE.MathUtils.lerp(t.sunI, v29sun, lakeLook);
     hemi.intensity = THREE.MathUtils.lerp(t.hemiI, v29hemi, lakeLook);
+    hemi.groundColor.set(t.hemiGround).lerp(_hemiG.set(v29ground), lakeLook);
     sun.shadow.intensity = THREE.MathUtils.lerp(0.78, 0.9, lakeLook);
     bounce.intensity = THREE.MathUtils.lerp(t.dusk ? 0.22 : 0.28, t.dusk ? 0.25 : 0.3, lakeLook);
+    renderer.toneMappingExposure = THREE.MathUtils.lerp(t.exposure, v29exp, lakeLook);
+    paintU.uPaintFill.value.setRGB(
+      THREE.MathUtils.lerp(t.fill[0], v29fill[0], lakeLook),
+      THREE.MathUtils.lerp(t.fill[1], v29fill[1], lakeLook),
+      THREE.MathUtils.lerp(t.fill[2], v29fill[2], lakeLook)
+    );
     scene.fog.near = THREE.MathUtils.lerp(42, 50, lakeLook) + THREE.MathUtils.lerp(78, 70, lakeLook) * lk;
     scene.fog.far = THREE.MathUtils.lerp(220, 260, lakeLook) + THREE.MathUtils.lerp(380, 340, lakeLook) * lk;
     // 56m 阴影范围覆盖整座主岛与草甸林区，并按纹素对齐避免闪烁

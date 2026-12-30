@@ -438,7 +438,8 @@ export function terrainMaterial() {
         float outerG = smoothstep(18., 28., vLD);
         float slopeAmt = 1. - N0.y;
         float slopeN = sNoise(sp * .65 + vTW.y * .4) * .6 + sNoise(sp * 2.1 + 3.) * .4;
-        float autoRock = (1. - step(.5, vT.w)) * smoothstep(.19, .36, slopeAmt + (slopeN - .5) * .11) * smoothstep(.25, 1.15, vTW.y);
+        float caveClear = 1. - (1. - smoothstep(2.8, 5.4, abs(lp.x))) * smoothstep(-28., -24., lp.y) * (1. - smoothstep(-16., -13., lp.y));
+        float autoRock = smoothstep(.55, .10, vT.w) * caveClear * smoothstep(.19, .36, slopeAmt + (slopeN - .5) * .11) * smoothstep(.25, 1.15, vTW.y);
         float rockW = max(vT.x, autoRock);
         vec3 rBase = paintGrade(mix(c, vec3(.68, .58, .46), autoRock * .92), vec3(.60, .50, .40), .38, .05, .92);
         vec3 rC = rBase;

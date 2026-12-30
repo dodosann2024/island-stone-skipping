@@ -327,7 +327,7 @@ export function createMeadow(ctx) {
     };
 
     const westLedges = buildCoastalStrip(-23.5, -1.0, -1, -19.5, -6.8, 72, 26);
-    const eastLedges = buildCoastalStrip(-18.5, -4.8, 1, 6.8, 16.0, 32, 16);
+    const eastLedges = buildCoastalStrip(-10.8, -4.8, 1, 6.8, 14.5, 22, 16);
     const cliffMat = solidMaterial('outerCoastCliff', { strata: 1.4, rock: 0.92 });
     const cliffMesh = new THREE.Mesh(cliffG.build(), cliffMat);
     cliffMesh.castShadow = cliffMesh.receiveShadow = true;
@@ -353,7 +353,7 @@ export function createMeadow(ctx) {
     for (const [cx, cz, cs] of [
       [-10.8, -2.6, 1.45], [-11.8, -5.0, 1.6], [-13.2, -7.8, 1.75], [-14.8, -10.8, 1.85],
       [-16.0, -13.8, 1.8], [-17.0, -17.0, 1.75], [-17.4, -20.0, 1.6],
-      [10.4, -7.5, 1.4], [11.8, -10.8, 1.55], [12.6, -14.2, 1.5],
+      [10.4, -7.5, 1.4], [11.8, -10.8, 1.55],
     ]) {
       const cy = ground(cx, cz);
       if (cy < -1.5) continue;
