@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { blendPose } from '../character/rig.js';
 import { glowTexture } from '../world/island.js';
-import { THROW_TIMELINE, sampleThrowClip, applyThrowRightHand, stoneGripTransform, STONE_THICKNESS } from '../character/throwPose.js';
+import { THROW_TIMELINE, sampleThrowClip, applyThrowRightHand, stoneGripTransform, STONE_THICKNESS, throwRate } from '../character/throwPose.js';
 import { createPebble } from './pebble.js';
 import { WaterFX } from './waterFX.js';
 import { GROTTO, CAVE, lakeD, onDock, lagoonWaterY, LAKE, LANE } from '../world/expansionLayout.js';
@@ -11,7 +11,7 @@ const G = 9.8;
 // 投掷参数：力度决定出手速度，角度决定入水角与石片倾角
 // 参考 Clanet 等 (Nature 2004)：石片与水面约 20° 时弹跳最多
 export function launchParams(power, angle) {
-  const speed = 4 + power * 13.5;
+  const speed = 4 + power * 12.4;
   // 入水角 6°–40°
   const entryDeg = 6 + angle * 34;
   // 石片倾角随角度联动，8°–48°
@@ -131,7 +131,7 @@ export function simulate(origin, dir, power, angle, isWater, onEvent, minDist = 
       const quality = THREE.MathUtils.clamp(tiltQ * steep + bonus * steep, 0, 1);
       // 首次入水越陡，额外损失越多
       const plunge = 1 + THREE.MathUtils.smoothstep(eDeg, 18, 34) * 3;
-      const loss = 9.8 * (1 + 2.0 * (1 - quality)) * chop * plunge * (1 - bonus);
+      const loss = 10.0 * (1 + 2.0 * (1 - quality)) * chop * plunge * (1 - bonus);
       const v2 = hs * hs - loss;
       if (quality < 0.08 || hs < 3.2 || v2 <= 0 || skips >= 60) { onEvent?.('sink', p.clone(), t, hs); path.push(p.clone()); break; }
       skips++;
@@ -304,6 +304,7 @@ export class StoneSkipping {
     this.releaseFromFingers = null;
     this.lastFingers = null;
     this.power = 0;
+    this.throwPower = 0;
     this.boy.yaw = this.baseYaw;
     this.boy.speed = 0;
     this.boy.override = (pose, dt) => this.poseFor(pose, dt);
@@ -356,7 +357,8 @@ export class StoneSkipping {
   poseFor(pose, dt = 1 / 60) {
     this.boy.grip = this.state === 'charge' || this.state === 'throw';
     const dur = THROW_TIMELINE.duration;
-    const sample = sampleThrowClip(Math.min(this.animT || 0, dur));
+    const animPower = this.state === 'charge' ? this.power : (this.throwPower || this.power);
+    const sample = sampleThrowClip(Math.min(this.animT || 0, dur), animPower);
     this.lastFingers = sample.fingers;
     if (this.state === 'charge') {
       // 平滑从 Idle 过渡进入阶段一准备姿态，避免切入跳变
@@ -367,8 +369,8 @@ export class StoneSkipping {
       if (this.earlyBlendDur > 0 && this.earlyBlendT < this.earlyBlendDur) {
         const u = Math.min(1, Math.max(0, this.earlyBlendT / this.earlyBlendDur));
         const w = u * u * (3 - 2 * u);
-        const from = sampleThrowClip(this.releaseFromT || 0);
-        const to = sampleThrowClip(THROW_TIMELINE.stages.coil[1]);
+        const from = sampleThrowClip(this.releaseFromT || 0, animPower);
+        const to = sampleThrowClip(THROW_TIMELINE.stages.coil[1], animPower);
         this.lastFingers = blendFingers(from.fingers, to.fingers, w);
         return blendPose(from.dict, to.dict, w);
       }
@@ -387,8 +389,11 @@ export class StoneSkipping {
     return pose;
   }
 
-  // 松手后需完整走完阶段四(1.05-1.20s 下肢腰胯发力) + 阶段五(1.20-1.40s 低位侧手横扫) 至阶段六(1.40s 释放)
-  get throwTime() { return Math.max(0.28, THROW_TIMELINE.release - (this.releaseStartT ?? 1.05)); }
+  // 松手后需完整走完阶段四(1.05-1.20s 下肢腰胯发力) + 阶段五(1.20-1.40s 低位侧手横扫) 至阶段六(1.40s 释放)，时长随力度缩放
+  get throwTime() {
+    const rate = throwRate(this.throwPower || this.power || 1, 1.25);
+    return Math.max(0.22, (THROW_TIMELINE.release - (this.releaseStartT ?? 1.05)) / rate);
+  }
 
   // 卵石固定在右手局部空间的握持位置，蓄力与横扫全程不滑动
   holdStone() {
@@ -460,13 +465,14 @@ export class StoneSkipping {
   release() {
     if (this.state !== 'charge') return;
     this.power = Math.max(0.08, this.power);
+    this.throwPower = this.power;
     const coilEnd = THROW_TIMELINE.stages.coil[1];
     const now = this.animT || 0;
     this.releaseFromT = now;
     this.releaseStartT = now;
     if (now < coilEnd - 1e-4) {
-      // 未蓄满就松手：从当前姿态平滑过渡到阶段四，而不是把 animT 直接跳到 1.05s
-      this.earlyBlendDur = 0.34;
+      // 未蓄满就松手：从当前姿态平滑过渡到阶段四，轻抛过渡更短促自然
+      this.earlyBlendDur = 0.18 + 0.12 * this.throwPower;
       this.earlyBlendT = 0;
       this.releaseFromFingers = this.lastFingers;
       this.animT = now;
@@ -554,12 +560,14 @@ export class StoneSkipping {
         }
         this.holdStone();
       } else {
-        this.animT = Math.min(THROW_TIMELINE.release, (this.animT || THROW_TIMELINE.stages.coil[1]) + dt);
+        const rate = throwRate(this.throwPower, this.animT || THROW_TIMELINE.stages.coil[1]);
+        this.animT = Math.min(THROW_TIMELINE.release, (this.animT || THROW_TIMELINE.stages.coil[1]) + dt * rate);
         this.holdStone();
         if (this.animT >= THROW_TIMELINE.release - 1e-4) this.launch();
       }
     } else if (this.state === 'fly') {
-      this.animT = (this.animT || THROW_TIMELINE.release) + dt;
+      const rate = throwRate(this.throwPower, this.animT || THROW_TIMELINE.release);
+      this.animT = (this.animT || THROW_TIMELINE.release) + dt * rate;
       const maxI = this.sim.path.length - 1;
       const fIdx = Math.min(maxI, this.t * 120);
       const i = Math.floor(fIdx);

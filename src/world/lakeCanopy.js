@@ -143,12 +143,22 @@ export function canopyBushGeo(kind, seed) {
   return L.build();
 }
 
-// 远处树林用的低面数树
+// 远处树林用的低面数树（6 种不同树形、树高与叶团，避免远岸成排雷同、毛刺或粗大树干）
+const FAR_PROFILES = [
+  { t: 0, h: 4.3, m: 4, card: 0.96, tone: 0.16, lean: 0.04 }, // 宽冠乔木
+  { t: 1, h: 4.7, m: 4, card: 0.86, tone: 0.34, lean: 0.03 }, // 修长挺拔
+  { t: 2, h: 3.6, m: 4, card: 0.92, tone: 0.56, lean: 0.07 }, // 低矮展冠
+  { t: 3, h: 4.0, m: 4, card: 0.90, tone: 0.44, lean: -0.05 }, // 偏斜错落
+  { t: 4, h: 4.5, m: 4, card: 0.98, tone: 0.24, lean: 0.06 }, // 厚实主冠
+  { t: 1, h: 3.2, m: 3, card: 0.84, tone: 0.68, lean: -0.04 }, // 矮冠小树
+];
 export function farTreeGeo(kind, seed) {
-  const R = rng(seed), spec = TREES[(kind * 2) % 5], H = 4.2;
+  const R = rng(seed), P = FAR_PROFILES[kind % FAR_PROFILES.length];
+  const spec = TREES[P.t], H = P.h;
   const T = new Geo(), L = new Geo();
-  const M = crown(L, { ...spec, masses: spec.masses.slice(0, 4) }, H, R, 1.15, 9, [0.2, 0.45, 0.65][kind % 3], true);
-  const wood = new THREE.Color(0x7a624e), w = spec.trunk * H;
-  T.limb([[0, -0.8, 0], [0, spec.fork * H, 0.04], M[0].c.toArray()], w, w * 0.2, wood, 5, 2);
+  const M = crown(L, { ...spec, lean: P.lean, masses: spec.masses.slice(0, P.m) }, H, R, P.card, 10, P.tone, true);
+  const wood = new THREE.Color(0x7a624e), w = spec.trunk * Math.min(H, 4.1) * 0.84;
+  const leanX = P.lean * H;
+  T.limb([[0, -0.8, 0], [leanX * 0.35, spec.fork * H, 0.04], M[0].c.toArray()], w, w * 0.2, wood, 5, 2);
   return { trunk: T.build(), leaves: L.build() };
 }

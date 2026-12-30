@@ -84,14 +84,19 @@ export function cliffTopAt(u, v, x, z) {
   const home = 1 - ss(Math.hypot(u + 2, v + 14), 18, 40);
   const nearF = 1 - ss(promD(u, v), 0, 30);
   let top = (6.0 + 8.0 * far + 2.0 * Math.sin(a * 2.3 + 0.7) + 1.0 * Math.sin(a * 5.1)) * S + wob * 3.0 * S + big * 14 * (S - 1);
-  // 远处的崖壁高低起伏
+  // 远处的崖壁自然山脊起伏（多频峰谷，消除平顶感）
   const ca = Math.cos(a), sa = Math.sin(a);
-  const roll = fbm2(ca * 2.2 + 7.3, sa * 2.2 - 1.9, 2);
-  const roll2 = noise2(ca * 5.5 + 3.1, sa * 5.5 + 8.4);
-  const peak = 0.62 + 0.55 * ss(roll, 0.3, 0.7) + 0.12 * (roll2 - 0.5);
-  const farTop = (6.0 + 8.0 * far) * S * peak + big * 8 * (S - 1) + wob * 1.2 * S;
+  const roll = fbm2(ca * 2.4 + 7.3, sa * 2.4 - 1.9, 3);
+  const roll2 = fbm2(ca * 5.8 + 3.1, sa * 5.8 + 8.4, 2);
+  const ridge = Math.sin(a * 3.0 + 0.6) * 0.14 + Math.sin(a * 7.0 - 1.2) * 0.11 + Math.cos(a * 11.0 + 2.1) * 0.06;
+  const crag = (fbm2(x * 0.055 + 1.7, z * 0.055 - 2.3, 3) - 0.5) * 0.34;
+  const peak = 0.54 + 0.68 * roll + 0.22 * (roll2 - 0.5) + ridge + crag;
+  const farTop = (6.0 + 8.0 * far) * S * Math.max(0.42, peak) + big * 9 * (S - 1) + wob * 1.8 * S;
   top = lerp(farTop, top, home);
-  top = lerp(top, FALLS.y(FALL_TIERS[0][1]) + 1.5 + wob * 3, nearF);
+  const [fu] = FALLS.q(u, v);
+  const chuteKeep = 1 - ss(Math.abs(fu), 2.4, 7.5);
+  const fallsRim = FALLS.y(FALL_TIERS[0][1]) + 1.5 + wob * 3.2 + (1 - chuteKeep) * (Math.sin(fu * 0.26 + 0.4) * 1.9 + (roll2 - 0.5) * 3.4);
+  top = lerp(top, fallsRim, nearF);
   return top;
 }
 export function grottoH(u, v, x, z) {

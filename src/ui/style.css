@@ -66,8 +66,14 @@ body.touch .desk-throw { display: none; }
   .toast { top: 30%; white-space: nowrap; font-size: 13px; }
 }
 @media (max-height: 500px) {
-  body.touch .bottom { bottom: 16px; }
-  body.touch .charge { width: 230px; }
+  .tools { right: calc(8px + env(safe-area-inset-right)); top: calc(6px + env(safe-area-inset-top)); padding: 3px 4px; gap: 2px; border-radius: 10px; background: rgba(255, 250, 240, .68); }
+  .tools button { font-size: 11px; padding: 3px 7px; border-radius: 7px; }
+  .title { left: calc(8px + env(safe-area-inset-left)); top: calc(6px + env(safe-area-inset-top)); padding: 5px 9px; border-radius: 10px; }
+  .title h1 { font-size: 13px; }
+  .title p { font-size: 10px; margin-top: 1px; }
+  .collect { left: calc(8px + env(safe-area-inset-left)); top: calc(52px + env(safe-area-inset-top)); font-size: 11px; padding: 3px 8px 3px 5px; }
+  body.touch .bottom { bottom: 14px; }
+  body.touch .charge { width: 225px; }
 }
 
 .collect { position: absolute; left: 18px; top: 92px; display: flex; align-items: center; gap: 6px; padding: 5px 13px 5px 8px; border: 0; border-radius: 999px; font: inherit; font-size: 13px; color: var(--ink); pointer-events: auto; cursor: pointer; }

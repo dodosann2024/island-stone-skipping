@@ -433,8 +433,12 @@ export function createGrotto(ctx) {
           float ia = atan(iq.y, iq.x);
           float ik = 1. + .16 * sin(2. * ia + .7) + .1 * sin(3. * ia + 2.1) + .05 * sin(5. * ia);
           float id = length(iq * vec2(.8, 1.15)) - ${ISLET.r.toFixed(2)} * ik;
-          vd0 = min(vd0, mix(.88, .02, smoothstep(-7., 0., -id)) - max(-id, 0.));
-          ld0 = max(ld0, mix(-max(id, 0.) * 2.5, -60., smoothstep(15., 40., id)));
+          // 小岛水下浅滩不对称且带沙舌扰动，打破规则光环感
+          float shN = (sNoise(lp * .13 + vec2(3.7, -2.1)) - .5) * 6.8 + (sNoise(lp * .31 + vec2(-5.2, 4.4)) - .5) * 3.0;
+          float asym = .46 + .82 * smoothstep(-.55, .75, sin(ia - .85) + .42 * cos(2. * ia + 1.25));
+          float sid = id / asym + shN * smoothstep(0., 4.5, id);
+          vd0 = min(vd0, mix(.88, .02, smoothstep(-5.2, .35, -sid)) - max(-id, 0.));
+          ld0 = max(ld0, mix(-max(sid, 0.) * 3.0, -60., smoothstep(9., 32., sid)));
         }
         vec2 pq0 = lp - vec2(${FALLS.u.toFixed(2)}, ${FALLS.v.toFixed(2)});
         if (dot(pq0, pq0) < 4900.) {
@@ -1046,8 +1050,10 @@ export function createGrotto(ctx) {
         const dd = prevD < 0 ? d : Math.min(prevD, d);
         if (prevD >= 0 && d - dd > 0.5) break;
         prevD = dd;
-        let fd = dd - 0.07;
-        for (let k = 0; k < 6; k++) { const [qu, qv] = lakePt(sa, fd); if (surf(qu, qv) < y) break; fd -= 0.06; }
+        let fd = dd - 0.09;
+        for (let k = 0; k < 14; k++) { const [qu, qv] = lakePt(sa, fd); if (surf(qu, qv) < y - 0.05) break; fd -= 0.07; }
+        const [cu2, cv2] = lakePt(sa, fd);
+        if (surf(cu2, cv2) >= y - 0.02) break;
         pts.push([fd, y]);
       }
       if (pts.length < 4) continue;
@@ -1273,7 +1279,7 @@ export function createGrotto(ctx) {
     q.setFromAxisAngle(Y, LR() * 6.28); m.compose(p.set(-u, y, v), q, sc.set(s * (1.0 + LR() * 0.4), s * (0.8 + LR() * 0.5), s)); tint(im, i, 0.7);
   }, { cast: true }));
 
-  // 远岸的树林：低面数树冠，保持真实尺度
+  // 远岸的树林：多树形、错落成团、非均匀缩放与丰富色相变化
   const FR = rng(2828);
   for (let i = 0, n = 0; i < 20000 && n < 560; i++) {
     const a = FR() * 6.283 - Math.PI;
@@ -1283,37 +1289,53 @@ export function createGrotto(ctx) {
     if (isHome(pu, pv, 36)) continue;
     const S = cliffScale(pu, pv);
     const low = rimCliff(a) < 0.6;
-    const [cu, cv] = lakePt(a, low ? d0 + 0.5 + FR() * 16 : d0 + 2.5 * S + FR() * 10 * S);
-    if (grove(cu * 0.4, cv * 0.4) < 0.4) continue;
-    for (let k = 0; k < 5; k++) {
-      const u = cu + (FR() - 0.5) * 9, v = cv + (FR() - 0.5) * 9;
-      if (nearFalls(u, v, 3.2) || nearCave(u, v, 2) || lakeD(u, v) < 1.5 + 4 * rimBeach(a)) continue;
+    const [cu, cv] = lakePt(a, low ? d0 + 0.6 + FR() * 20 : d0 + 2.5 * S + FR() * 11 * S);
+    if (grove(cu * 0.36, cv * 0.36) < 0.38) continue;
+    const clusterN = 2 + Math.floor(FR() * 6);
+    const spread = 5.5 + FR() * 7.5;
+    for (let k = 0; k < clusterN && n < 560; k++) {
+      const u = cu + (FR() - 0.5) * spread, v = cv + (FR() - 0.5) * spread;
+      if (nearFalls(u, v, 3.2) || nearCave(u, v, 2) || lakeD(u, v) < 1.6 + 4 * rimBeach(a)) continue;
       const [x, z] = G.w(u, v);
       if (!terrain.isNew(x, z)) continue;
       const y = surf(u, v);
-      if (y < G.shore + 0.5 || terrain.normalY(x, z, 1.0) < 0.6) continue;
-      if (farTrees.some((t) => Math.abs(t[0] - u) < 3 && Math.hypot(t[0] - u, t[2] - v) < 2.6)) continue;
-      farTrees.push([u, y - 0.3, v, 1.0 + FR() * 0.9]); n++;
+      if (y < G.shore + 0.5 || terrain.normalY(x, z, 1.0) < 0.58) continue;
+      const s = 0.75 + Math.pow(FR(), 1.2) * 0.78;
+      const minGap = 2.0 + s * 0.65;
+      if (farTrees.some((t) => Math.abs(t[0] - u) < minGap && Math.hypot(t[0] - u, t[2] - v) < minGap)) continue;
+      farTrees.push([u, y - 0.32, v, s]); n++;
     }
   }
-  // 远岸崖脚的树
+  // 远岸崖脚的树（错落疏密，不排成一列）
   for (let i = 0, n = 0; i < 3000 && n < 70; i++) {
     const a = FR() * 6.283 - Math.PI;
     const d0 = cliffFoot(a, 0.6);
     if (d0 < 1.5) continue;
-    const [u, v] = lakePt(a, d0 - 0.8);
-    if (isHome(u, v, 36) || nearFalls(u, v, 4.5)) continue;
+    const [u, v] = lakePt(a, d0 - 0.5 - FR() * 1.2);
+    if (isHome(u, v, 36) || nearFalls(u, v, 4.5) || lakeD(u, v) < 0.9) continue;
+    if (grove(u * 0.5 + 3, v * 0.5 - 2) < 0.42) continue;
     const y = surf(u, v);
-    if (y > G.shore + 0.8) continue;
-    farTrees.push([u, y - 0.2, v, 1.1 + FR() * 0.8]); n++;
+    if (y > G.shore + 0.9) continue;
+    if (farTrees.some((t) => Math.hypot(t[0] - u, t[2] - v) < 2.2)) continue;
+    farTrees.push([u, y - 0.25, v, 0.76 + FR() * 0.68]); n++;
   }
-  for (let k = 0; k < 3; k++) {
-    const T = farTreeGeo(k, 90 + k);
-    const list = farTrees.filter((_, i) => i % 3 === k);
+  const farEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  for (let k = 0; k < 6; k++) {
+    const T = farTreeGeo(k, 90 + k * 7);
+    const list = farTrees.filter((_, i) => (i * 5 + k) % 6 === 0);
     const ry = list.map(() => FR() * 6.28);
-    const setT = ([u, y, v, s], i, m) => { q.setFromAxisAngle(Y, ry[i]); m.compose(p.set(-u, y, v), q, sc.setScalar(s)); };
+    const tx = list.map(() => (FR() - 0.5) * 0.08);
+    const tz = list.map(() => (FR() - 0.5) * 0.08);
+    const sx = list.map(() => 0.88 + FR() * 0.26);
+    const sy = list.map(() => 0.84 + FR() * 0.34);
+    const sz = list.map(() => 0.88 + FR() * 0.26);
+    const setT = ([u, y, v, s], i, m) => {
+      farEuler.set(tx[i], ry[i], tz[i]);
+      q.setFromEuler(farEuler);
+      m.compose(p.set(-u, y, v), q, sc.set(s * sx[i], s * sy[i], s * sz[i]));
+    };
     frame.add(instanced(T.trunk, barkM, list, setT));
-    frame.add(instanced(T.leaves, crownM, list, (t, i, m, im) => { setT(t, i, m); tint(im, i); }));
+    frame.add(instanced(T.leaves, crownM, list, (t, i, m, im) => { setT(t, i, m); tint(im, i, 1.45); }));
   }
 
   // 洞壁脚下与岸边的蕨类

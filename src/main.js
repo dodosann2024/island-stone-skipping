@@ -289,11 +289,13 @@ async function boot() {
     if (skip.busy && !orbit.fixed) {
       // 打水漂时镜头转到身后侧上方，看清出手与水面
       const d = skip.state === 'fly' || skip.state === 'done' ? skip.flyDir : skip.dir();
-      const want = Math.atan2(-d.x, -d.z) + (camera.aspect < 1 ? 0.25 : 0.55);
+      const chargeSide = skip.lake ? (camera.aspect < 1 ? 0.16 : 0.26) : (camera.aspect < 1 ? 0.25 : 0.55);
+      const want = Math.atan2(-d.x, -d.z) + chargeSide;
       const dy = Math.atan2(Math.sin(want - orbit.yaw), Math.cos(want - orbit.yaw));
       if (skip.state === 'charge' || skip.state === 'throw') {
+        const chargePitch = skip.lake ? (camera.aspect > 1.85 ? 0.08 : 0.14) : 0.38;
         orbit.yaw += dy * Math.min(1, dt * 4);
-        orbit.pitch += ((skip.lake ? 0.2 : 0.38) - orbit.pitch) * Math.min(1, dt * 3);
+        orbit.pitch += (chargePitch - orbit.pitch) * Math.min(1, dt * 3);
         orbit.dist += (4.6 - orbit.dist) * Math.min(1, dt * 3);
       }
       focus.addScaledVector(d, 0.8);
@@ -317,7 +319,9 @@ async function boot() {
     if (dockOn && !game.onDockCam && !skip.busy && !furniture.active) {
       const want = GROTTO.yaw + Math.PI;
       const yaw = orbit.yaw + Math.atan2(Math.sin(want - orbit.yaw), Math.cos(want - orbit.yaw));
-      game.camTween = { from: { yaw: orbit.yaw, dist: orbit.dist, pitch: orbit.pitch }, to: { yaw, dist: 4.6, pitch: 0.11 }, t: 0 };
+      const dockPitch = camera.aspect > 1.85 ? 0.05 : 0.11;
+      const dockDist = camera.aspect > 1.85 ? 4.85 : 4.6;
+      game.camTween = { from: { yaw: orbit.yaw, dist: orbit.dist, pitch: orbit.pitch }, to: { yaw, dist: dockDist, pitch: dockPitch }, t: 0 };
     }
     game.onDockCam = dockOn;
     const baseFov = camera.aspect < 1 ? 68 : 50;
