@@ -47,12 +47,12 @@ function printTexture() {
       sdf = Math.max(sdf, archCarve * 0.85);
 
       // 清晰但柔和的浅凹边缘（告别模糊椭圆污渍）
-      const bowl = ss(-0.02, 0.11, -sdf);
+      const bowl = ss(-0.01, 0.08, -sdf);
       const heelDeep = Math.exp(-((v - 0.56) * (v - 0.56)) / 0.09) * 0.28;
       const ballDeep = Math.exp(-((v + 0.34) * (v + 0.34)) / 0.11) * 0.26;
       const archShallow = 1 - Math.exp(-((v - 0.16) * (v - 0.16)) / 0.05) * 0.32;
       const depth = Math.min(1, bowl * (0.68 + heelDeep + ballDeep) * archShallow);
-      const rim = Math.exp(-((sdf - 0.055) * (sdf - 0.055)) / 0.008) * (1 - bowl * 0.9);
+      const rim = Math.exp(-((sdf - 0.07) * (sdf - 0.07)) / 0.014) * (1 - bowl * 0.95) * 0.65;
       const idx = py * W + px;
       depthF[idx] = depth;
       rimF[idx] = rim;
@@ -84,7 +84,7 @@ function printTexture() {
 }
 
 export function createFootprints(island) {
-  const geo = new THREE.PlaneGeometry(0.25, 0.44);
+  const geo = new THREE.PlaneGeometry(0.36, 0.60);
   geo.rotateX(-Math.PI / 2);
 
   const aLife = new Float32Array(MAX);
@@ -99,9 +99,9 @@ export function createFootprints(island) {
 
   const uniforms = {
     uMap:     { value: printTexture() },
-    uShadowC: { value: new THREE.Color(0x563f24) }, // 柔和浅凹阴影色（低对比，贴合干沙）
-    uLitC:    { value: new THREE.Color(0xfff9ea) }, // 受光侧暖沙高光色
-    uWetC:    { value: new THREE.Color(0x4b3924) }, // 湿沙浅凹阴影色
+    uShadowC: { value: new THREE.Color(0x8a6e4e) }, // 浅凹底：比干沙略深的暖褐，非黑贴纸
+    uLitC:    { value: new THREE.Color(0xe8d4b0) }, // 沙埂仅略亮，避免白描边贴纸感
+    uWetC:    { value: new THREE.Color(0x5a4530) }, // 湿沙浅凹
     uHardC:   { value: new THREE.Color(0x4b4338) }, // 硬地/木栈桥湿脚印水渍色
     uSunXZ:   { value: new THREE.Vector2(0.75, 0.66) },
   };
@@ -111,8 +111,8 @@ export function createFootprints(island) {
     transparent: true,
     depthWrite: false,
     polygonOffset: true,
-    polygonOffsetFactor: -8,
-    polygonOffsetUnits: -16,
+    polygonOffsetFactor: -18,
+    polygonOffsetUnits: -36,
     vertexShader: `
       attribute float aLife;
       attribute vec4 aMeta;
@@ -157,19 +157,22 @@ export function createFootprints(island) {
         vec2 gW = right * gLoc.x - fwd * gLoc.y;
         float sunSlope = dot(gW, normalize(uSunXZ));
 
-        // 柔和低对比的浅凹明暗：无硬边、无贴纸感
+        // 浅凹立体：碗底压暗 + 内壁明暗，沙埂极淡，无白边贴纸
         float shadowSide = clamp(-sunSlope, 0.0, 1.0);
         float litSide    = clamp( sunSlope, 0.0, 1.0);
 
         vec3 baseShadow = mix(uShadowC, uWetC, wet);
-        // 凹坑底部轻微压暗，迎光内壁带阴影，背光内壁与外沙埂带暖色受光
-        float litMix = clamp(litSide * 0.72 + rim * 0.65, 0.0, 1.0);
-        vec3 col = mix(baseShadow, uLitC, litMix);
+        // 底部更深一点，边缘过渡柔和；沙埂只轻微提亮
+        float bowlShade = clamp(depth * (0.55 + shadowSide * 0.45), 0.0, 1.0);
+        float litMix = clamp(litSide * 0.40 + rim * 0.28, 0.0, 1.0);
+        vec3 col = mix(baseShadow * 0.88, baseShadow, 1.0 - bowlShade);
+        col = mix(col, uLitC, litMix * 0.55);
 
-        // 极柔和的透明度：沙地为浅凹感，湿沙略明显
-        float dentAlpha = depth * (0.76 + shadowSide * 0.34 + litSide * 0.16 + wet * 0.18);
-        float rimAlpha  = rim * (0.38 + litSide * 0.22) * (1.0 - wet * 0.25);
+        // 可读浅凹：主要靠碗底 alpha，rim 很弱避免描边
+        float dentAlpha = depth * (0.92 + shadowSide * 0.28 + wet * 0.18);
+        float rimAlpha  = rim * (0.12 + litSide * 0.10) * (1.0 - wet * 0.2);
         float a = (dentAlpha + rimAlpha) * vLife;
+        a = pow(clamp(a, 0.0, 1.0), 0.82);
 
         // 刚上岸在木栈桥/草地/石路上留下的淡淡湿脚印
         if (hard > 0.01) {
@@ -179,8 +182,8 @@ export function createFootprints(island) {
           a = mix(a, ha, hard);
         }
 
-        if (a < 0.006) discard;
-        gl_FragColor = vec4(col, clamp(a, 0.0, 0.86));
+        if (a < 0.004) discard;
+        gl_FragColor = vec4(col, clamp(a, 0.0, 0.78));
       }
     `,
   });
@@ -191,6 +194,7 @@ export function createFootprints(island) {
   const zero = new THREE.Matrix4().makeScale(0, 0, 0);
   for (let i = 0; i < MAX; i++) mesh.setMatrixAt(i, zero);
   mesh.instanceMatrix.needsUpdate = true;
+  island.group.add(mesh);
 
   const born = new Float32Array(MAX).fill(-999);
   const pxArr = new Float32Array(MAX);
@@ -228,7 +232,7 @@ export function createFootprints(island) {
     q.setFromUnitVectors(up, n);
     qY.setFromAxisAngle(up, ay);
     q.multiply(qY);
-    p.set(sx, sh + 0.026, sz).addScaledVector(n, 0.014);
+    p.set(sx, sh + 0.048, sz).addScaledVector(n, 0.028);
     sc.set(scale, 1, scale);
     m.compose(p, q, sc);
 
