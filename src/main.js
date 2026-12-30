@@ -78,13 +78,26 @@ async function boot() {
   const foot = new THREE.Vector3();
   boy.onStep = (side) => {
     const lay = island.layerAt(boy.position.x, boy.position.z);
-    audio.step(game.space !== 'island' || island.onPier(boy.position.x, boy.position.z) || onDock(boy.position.x, boy.position.z) || !!lay);
-    if (game.space !== 'island' || boy.gaitAmt < 0.3 || lay) return;
+    const inWater = (boy.waterDepth || 0) > 0.05;
+    if (inWater) {
+      audio.splash?.(boy.waterDepth);
+    } else {
+      audio.step(game.space !== 'island' || island.onPier(boy.position.x, boy.position.z) || onDock(boy.position.x, boy.position.z) || !!lay);
+    }
+    if (game.space !== 'island' || boy.gaitAmt < 0.25) return;
     const fx = Math.sin(boy.yaw), fz = Math.cos(boy.yaw);
     boy.root.updateMatrixWorld(true);
     boy.rig.bonePos('Foot' + side, foot);
-    prints.add(foot.x + fx * 0.05, foot.z + fz * 0.05, boy.yaw, side);
-    if (boy.jog > 0.45) {
+    if (inWater) {
+      boy.onWadeStep?.(foot.x, foot.z, boy.waterY, boy.waterDepth, fx, fz);
+      return;
+    }
+    const wetHard = boy.wetSteps > 0 ? Math.min(1, boy.wetSteps / 12) : 0;
+    if (wetHard > 0) boy.wetSteps = Math.max(0, boy.wetSteps - 1);
+    if (!lay || wetHard > 0 || island.onPier(foot.x, foot.z) || onDock(foot.x, foot.z)) {
+      prints.add(foot.x + fx * 0.04, foot.z + fz * 0.04, boy.yaw, side, 1, wetHard);
+    }
+    if (boy.jog > 0.45 && !lay) {
       // 蹬地的后脚扬起细沙，冲刺时更明显
       const o = boy.rig.bonePos('Foot' + (side === 'L' ? 'R' : 'L'));
       const sp = boy.sprint > 0.4, wood = island.onPier(o.x, o.z) || onDock(o.x, o.z);
