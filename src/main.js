@@ -58,7 +58,7 @@ async function boot() {
     times: TIME_PRESETS,
     onTime: (k) => game.setTime(k),
     onMute: (m) => audio.setMuted(m),
-    onAction: () => game.action(),
+    onAction: () => { if (boy.climbing) boy.dropClimb(); else game.action(); },
     onSkipToggle: () => (game.skip.forced = !game.skip.forced),
     onThrowStart: () => { audio.init(); game.throwStart(); },
     onThrowEnd: () => game.skip.release(),
@@ -359,7 +359,7 @@ async function boot() {
     const canT = skip.state === 'charge' || game.canThrow();
     hud.setThrow(canT, skip.state === 'charge');
     hud.setTune(canT && skip.state !== 'charge', skip.angle, launchParams(1, skip.angle));
-    touch.update(c?.key === 'E', canT, c?.key === 'E' ? c.text : '', game.canJump());
+    touch.update(boy.climbing || c?.key === 'E', canT, boy.climbing ? '松手' : (c?.key === 'E' ? c.text : ''), game.canJump() || boy.climbing);
     const fd = Math.hypot(boy.position.x - island.campfire.x, boy.position.z - island.campfire.z);
     audio.update(dt, game.space === 'cabin' ? 0.35 : 1, game.space === 'cabin' ? 0 : Math.max(0, 1 - fd / 6) * (1 + island.fire.boost));
   };

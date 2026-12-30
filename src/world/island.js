@@ -490,6 +490,108 @@ export async function createIsland(scene) {
   // 泻湖岩块的实体高度场：身体胶囊不能穿进这些装饰岩石
   const rockField = new Heightfield(expansion.grotto.rockMesh, { cell: 0.1, floor: -5, maxY: GROTTO.water + 3.2, bounds: WORLD_BOUNDS });
   const rockTop = (x, z) => rockField.at(x, z);
+
+  // 可攀爬树木注册表：山顶世界树（含可站立枝干）、核心岛椰子树、湖畔乔木
+  const climbTrees = [];
+  const wt = expansion.meadow.worldTree;
+  if (wt) {
+    climbTrees.push({
+      kind: 'worldTree', x: wt.x, y: wt.y, z: wt.z, r: wt.trunkR, topY: wt.y + 4.35,
+      branches: wt.branches,
+      perch: wt.branches[0] ? { x: wt.branches[0].bx, y: wt.branches[0].by, z: wt.branches[0].bz } : { x: wt.x + 1.0, y: wt.y + 4.4, z: wt.z + 0.6 },
+    });
+  }
+  for (const h of palmHolders) {
+    const px = h.position.x, pz = h.position.z, py = terrain.at(px, pz);
+    climbTrees.push({
+      kind: 'palm', x: px, y: py, z: pz, r: 0.28, topY: py + 4.8,
+      branches: [{ ax: px - 0.35, ay: py + 4.85, az: pz, bx: px + 0.35, by: py + 4.85, bz: pz, r: 0.72 }],
+      perch: { x: px, y: py + 4.85, z: pz },
+    });
+  }
+  if (expansion.grotto?.layout?.ctrees) {
+    for (const ct of expansion.grotto.layout.ctrees) {
+      const [wx, wz] = GROTTO.w(ct[0], ct[2]);
+      const wy = ct[1], sc = ct[3];
+      climbTrees.push({
+        kind: 'lakeTree', x: wx, y: wy, z: wz, r: 0.24 * sc + 0.08, topY: wy + 3.2 * sc,
+        branches: [{ ax: wx - 0.4 * sc, ay: wy + 3.25 * sc, az: wz, bx: wx + 0.4 * sc, by: wy + 3.25 * sc, bz: wz, r: 0.85 * sc }],
+        perch: { x: wx, y: wy + 3.25 * sc, z: wz },
+      });
+    }
+  }
+
+  // 查询角色脚下是否踩在可站立树枝/树冠平台上
+  function branchSurfaceAt(x, y, z) {
+    let best = null;
+    for (const t of climbTrees) {
+      if (Math.abs(x - t.x) > 8.5 || Math.abs(z - t.z) > 8.5) continue;
+      for (const b of t.branches) {
+        const dx = b.bx - b.ax, dz = b.bz - b.az;
+        const l2 = dx * dx + dz * dz || 1e-4;
+        const u = Math.max(0, Math.min(1, ((x - b.ax) * dx + (z - b.az) * dz) / l2));
+        const cx = b.ax + dx * u, cy = b.ay + (b.by - b.ay) * u, cz = b.az + dz * u;
+        const d = Math.hypot(x - cx, z - cz);
+        if (d <= b.r && y >= cy - 0.65 && y <= cy + 0.75) {
+          if (!best || cy > best.y) best = { y: cy, tree: t };
+        }
+      }
+    }
+    return best;
+  }
+
+  // 实体建筑判定：木屋墙体、灯塔塔身、篝火坑、木栈桥立柱等不可穿入，其余岩石/山崖/树木皆可攀爬
+  const SOLID_BUILDING_TAGS = new Set(['cabin', 'lighthouse', 'fire', 'pierPost', 'oakBench', 'bench', 'lounger', 'table']);
+  function solidBuilding(x, z) {
+    for (const c of colliders) {
+      if (!SOLID_BUILDING_TAGS.has(c.tag)) continue;
+      if (c.type === 'circle') {
+        if (Math.hypot(x - c.x, z - c.z) < c.r + 0.14) return true;
+      } else if (c.type === 'box') {
+        const dx = x - c.x, dz = z - c.z;
+        const ca = Math.cos(-(c.yaw || 0)), sa = Math.sin(-(c.yaw || 0));
+        const lx = dx * ca - dz * sa - (c.ox || 0);
+        const lz = dx * sa + dz * ca - (c.oz || 0);
+        if (Math.abs(lx) < c.hx + 0.14 && Math.abs(lz) < c.hz + 0.14) return true;
+      }
+    }
+    return false;
+  }
+
+  // 判断前方是否存在可攀爬的树干或陡峭山崖/岩石
+  function climbTargetAt(x, y, z, fx, fz) {
+    // 1. 优先检测可攀爬树干
+    for (const t of climbTrees) {
+      const dx = x - t.x, dz = z - t.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < t.r + 0.48 && y < t.topY - 0.15) {
+        const nx = dx / (dist || 1), nz = dz / (dist || 1);
+        // 面向树干移动时才附着
+        if (fx * (-nx) + fz * (-nz) > 0.25) {
+          return { kind: 'tree', tree: t, nx, nz, maxY: t.topY };
+        }
+      }
+    }
+    // 2. 检测陡峭山坡/悬崖/大岩块
+    const step = 0.48;
+    const ax = x + fx * step, az = z + fz * step;
+    if (!inOuterBounds(ax, az) || solidBuilding(ax, az)) return null;
+    const h0 = Math.max(terrain.at(x, z), rockTop(x, z));
+    const h1 = Math.max(terrain.at(ax, az), rockTop(ax, az));
+    const slope = (h1 - h0) / step;
+    if (slope > 0.68 || h1 > y + 0.34) {
+      const e = 0.25;
+      const gx = Math.max(terrain.at(ax + e, az), rockTop(ax + e, az)) - Math.max(terrain.at(ax - e, az), rockTop(ax - e, az));
+      const gz = Math.max(terrain.at(ax, az + e), rockTop(ax, az + e)) - Math.max(terrain.at(ax, az - e), rockTop(ax, az - e));
+      const gl = Math.hypot(gx, gz) || 1;
+      return { kind: 'cliff', nx: -gx / gl, nz: -gz / gl, slopeH: h1 };
+    }
+    return null;
+  }
+
+  function surfaceClimbHeight(x, z) {
+    return Math.max(getTerrainHeight(x, z), rockTop(x, z));
+  }
   const inRock = (x, z, h = getTerrainHeight(x, z)) => {
     if (x < rockField.x0 || z < rockField.z0 || x > rockField.x0 + rockField.nx * rockField.cell || z > rockField.z0 + rockField.nz * rockField.cell) return false;
     return rockTop(x, z) > h + 0.22;
@@ -554,67 +656,28 @@ export async function createIsland(scene) {
     return a > intrusion(fx, fz, y0) + 0.005;
   }
   function canWalk(fx, fz, x, z) {
+    if (!inOuterBounds(x, z)) return false;
+    if (solidBuilding(x, z) && !layerAt(x, z)) return false;
     const h0 = getTerrainHeight(fx, fz), h1 = getTerrainHeight(x, z);
-    if (inRock(x, z, h1) && !inRock(fx, fz, h0)) return false;
-    if (!waterAt(x, z).inWater && wallHit(fx, fz, x, z, h0, h1)) return false;
-    if (!dry(x, z, h1) && (dry(fx, fz, h0) || h1 <= h0)) return false;
-    if (solid(x, z)) return false;
-    // 桥面上按精确碰撞判定，绕过木桩时不受粗网格限制
-    if (onPier(x, z) && onPier(fx, fz) && Math.abs(h1 - h0) < 0.15) return true;
-    const stairs = onStairs(x, z) || onStairs(fx, fz);
-    const path = onPath(x, z) || onPath(fx, fz) || stairs;
-    const dh = h1 - h0;
-    const stepUp = stairs ? 0.26 : path ? 0.55 : SCALE.step + 0.06;
-    if (dh > stepUp) return false;
-    const L1 = layerAt(x, z), L0 = layerAt(fx, fz);
-    // 道具表面只能跳上去
-    if (L1 && !L1.walk && (!L0 || L0 !== L1) && dh > 0.05) return false;
-    if (blocked(x, z) && !(L0 && L1 === L0) && !(L0 && !L1) && !blocked(fx, fz)) return false;
-    const w1 = waterAt(x, z);
-    if (w1.inWater && inOuterBounds(x, z)) return true;
-    if (nav.at(x, z)) return dh > -(path ? 0.55 : 0.3) || ((!!L0 || !nav.at(fx, fz) || nav.climber) && dh > -2.5);
-    // 站在攀上的高处：可以在顶面走动，也可以走下去
-    const fromNav = nav.at(fx, fz);
-    const w0 = waterAt(fx, fz);
-    if (w0.inWater && dh < 0.55) return true;
-    const free = !fromNav || !!L0 || blocked(fx, fz) || nav.climber;
-    if (!nav.canStand(x, z)) {
-      // 陡峭边缘：允许向下迈过，落到下方可站立处
-      if (!free) return false;
-      if (!nav.canStand(fx, fz) && nav.nearStand(x, z) && dh < 0.1) return true;
-      if (dh > 0.04 || dh < -2.5) return false;
-      const dx = x - fx, dz = z - fz, l = Math.hypot(dx, dz) || 1;
-      for (const t of [0.1, 0.2, 0.3, 0.4, 0.5]) {
-        const ax = x + dx / l * t, az = z + dz / l * t;
-        if (solid(ax, az)) return false;
-        if (nav.canStand(ax, az)) { const ah = getTerrainHeight(ax, az); return dry(ax, az, ah) && ah <= h0 + 0.2 && ah > h0 - 2.5; }
-      }
-      return false;
-    }
-    if (!free && !stairs) return false;
-    return dh > -2.5;
-  }
-  // 空中移动：可越过不高于脚底 +0.15 的障碍，并落在合理的高处
-  function canAir(fx, fz, x, z, y, takeoff) {
-    if (solid(x, z)) return false;
-    if (inRock(x, z, y) && !inRock(fx, fz, y)) return false;
-    if (wallHit(fx, fz, x, z, y, y)) return false;
-    const h1 = getTerrainHeight(x, z);
-    if (onPier(x, z) && onPier(fx, fz) && h1 <= y + 0.15) return true;
-    if (!dry(x, z, h1)) return false;
     if (waterAt(x, z).inWater) return true;
-    if (!nav.at(x, z) && !nav.canStand(x, z)) {
-      // 空中可以掠过狭窄的陡边
-      if (h1 > y + 0.05 || h1 < takeoff - 2.5 || blocked(x, z)) return false;
-      return nav.nearStand(x, z);
+    // 树干碰撞（攀爬模式会接管上树）
+    for (const t of climbTrees) {
+      if (Math.hypot(x - t.x, z - t.z) < t.r + 0.14 && h0 < t.topY - 0.5) return false;
     }
-    if (h1 > y + 0.15) return false;
-    if (h1 > takeoff + REACH) return false;
-    // 道具碰撞盒边缘：身体不能擦进道具
-    if (blocked(x, z) && footTop(x, z) > y + 0.15) return false;
-    if (h1 < takeoff - (nav.climber ? 2.5 : 1.6)) return false;
-    // 道具碰撞盒内部若没有可站立的面，不允许穿进去
-    if (blocked(x, z, 0) && !layerAt(x, z) && !blocked(fx, fz, 0)) return false;
+    if (onPier(x, z) && onPier(fx, fz) && Math.abs(h1 - h0) < 0.2) return true;
+    if (onDock(x, z) && onDock(fx, fz) && Math.abs(h1 - h0) < 0.25) return true;
+    const dh = h1 - h0;
+    // 允许自然步行上 40° 左右山坡；更陡的悬崖交由自动攀爬接管，无空气墙
+    if (dh > 0.46) return false;
+    return true;
+  }
+  // 空中移动：全岛自由跳跃与下落，仅阻挡实体建筑与高于脚底的墙体
+  function canAir(fx, fz, x, z, y, takeoff) {
+    if (!inOuterBounds(x, z)) return false;
+    if (solidBuilding(x, z) && !layerAt(x, z)) return false;
+    if (waterAt(x, z).inWater) return true;
+    const h1 = getTerrainHeight(x, z);
+    if (h1 > y + 0.22) return false;
     return true;
   }
 
@@ -709,5 +772,5 @@ export async function createIsland(scene) {
     nav.climber = false;
   }
   const surfaceAt = (x, z) => (onPier(x, z) || onDock(x, z) || layerAt(x, z) ? getTerrainHeight(x, z) : terrain.at(x, z));
-  return { group, base, bushSpots, waterAt, inOuterBounds, terrain, expansion, coreTerrain, ext, colorAt, worldBounds: WORLD_BOUNDS, beach, props, palms, palmHolders, isSand, pier, pierRect, pierPosts, deckY, cabinDoor, cabinLocal, campfire, log, bench, lounger, sideTable, lamp, occludes, getTerrainHeight, baseHeight, surfaceAt, pushOut, intrusion, rockField, canWalk, canAir, onLanded, onGround, slideAround, dry, nav, colliders, surfaces, layerAt, solid, gallery, wind, fire, onPier, seaDirection, update };
+  return { group, base, bushSpots, waterAt, inOuterBounds, climbTrees, branchSurfaceAt, climbTargetAt, surfaceClimbHeight, solidBuilding, terrain, expansion, coreTerrain, ext, colorAt, worldBounds: WORLD_BOUNDS, beach, props, palms, palmHolders, isSand, pier, pierRect, pierPosts, deckY, cabinDoor, cabinLocal, campfire, log, bench, lounger, sideTable, lamp, occludes, getTerrainHeight, baseHeight, surfaceAt, pushOut, intrusion, rockField, canWalk, canAir, onLanded, onGround, slideAround, dry, nav, colliders, surfaces, layerAt, solid, gallery, wind, fire, onPier, seaDirection, update };
 }

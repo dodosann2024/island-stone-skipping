@@ -91,6 +91,17 @@ export class CharacterController {
     this.swimPhase = 0;
     this.swimSplashT = 0;
     this.offshoreWarnT = -10;
+    this.climbing = false;
+    this.climbKind = null;
+    this.climbTree = null;
+    this.climbNx = 0;
+    this.climbNz = 1;
+    this.climbPhase = 0;
+    this.climbCooldown = 0;
+    this.mantleT = 0;
+    this.mantleFrom = new THREE.Vector3();
+    this.mantleTo = new THREE.Vector3();
+    this.onBranch = false;
     this.resetGait();
     this.resetJump();
   }
@@ -158,6 +169,17 @@ export class CharacterController {
   }
 
   jump() { if (!this.locked) this.jumpBuffer = 0.12; }
+  dropClimb() {
+    if (!this.climbing) return;
+    this.climbing = false;
+    this.climbKind = null;
+    this.climbTree = null;
+    this.climbCooldown = 0.45;
+    this.air = true;
+    this.vy = 0;
+    this.airT = 0.08;
+    this.takeoff = this.position.y;
+  }
   get airborne() { return this.air || this.windup > 0; }
   resetJump() { this.air = false; this.vy = 0; this.airT = 0; this.landT = 1; this.jumpBuffer = 0; this.coyote = 0.1; this.windup = 0; this.groundY = this.position.y; this.takeoff = this.position.y; }
 
@@ -167,6 +189,121 @@ export class CharacterController {
     if (this.locked) return;
     if (typeof mode !== 'string') mode = mode ? 'jog' : 'walk';
     const mag = Math.min(1, move.length());
+    this.climbCooldown = Math.max(0, this.climbCooldown - dt);
+
+    // 翻越崖顶/树枝过渡动画（0.28s 平滑登顶）
+    if (this.mantleT > 0) {
+      this.mantleT = Math.max(0, this.mantleT - dt);
+      const u = 1 - this.mantleT / 0.28;
+      const su = u * u * (3 - 2 * u);
+      this.position.lerpVectors(this.mantleFrom, this.mantleTo, su);
+      this.position.y += Math.sin(u * Math.PI) * 0.16;
+      this.root.position.copy(this.position);
+      this.root.rotation.set(0, this.yaw, 0);
+      this.climbPhase += dt * 4;
+      this.animate(dt, 0.02, 0, world);
+      return;
+    }
+
+    // BotW 风格攀爬状态（陡坡/悬崖/大树）
+    if (this.climbing) {
+      const nx = this.climbNx, nz = this.climbNz;
+      // 将世界移动向量投影到“朝向岩壁/树干（上爬）”与“沿岩壁横向（左右横移）”
+      const upDot = mag > 0.05 ? -(move.x * nx + move.z * nz) : 0;
+      const sideDot = mag > 0.05 ? (move.x * (-nz) + move.z * nx) : 0;
+      const cSpd = mode === 'sprint' ? 2.65 : 1.95;
+
+      // 跳跃键：向上攀跳，或向后拉摇杆时蹬壁跳离
+      if (this.jumpBuffer > 0) {
+        this.jumpBuffer = 0;
+        if (upDot < -0.35) {
+          this.dropClimb();
+          this.vy = 3.6;
+          this.position.x += nx * 0.35;
+          this.position.z += nz * 0.35;
+          return;
+        }
+        // 向上攀跳一大步
+        this.position.y += 0.72;
+        if (this.climbKind === 'cliff') {
+          this.position.x -= nx * 0.36;
+          this.position.z -= nz * 0.36;
+        }
+        this.climbPhase += 1.4;
+      }
+
+      if (this.climbKind === 'tree' && this.climbTree) {
+        const t = this.climbTree;
+        const r = t.r + 0.25;
+        let ang = Math.atan2(this.position.x - t.x, this.position.z - t.z);
+        ang -= (sideDot * cSpd * dt) / Math.max(0.35, r);
+        this.climbNx = Math.sin(ang);
+        this.climbNz = Math.cos(ang);
+        this.position.x = t.x + this.climbNx * r;
+        this.position.z = t.z + this.climbNz * r;
+        this.position.y += upDot * cSpd * dt;
+        this.yaw = Math.atan2(-this.climbNx, -this.climbNz);
+        this.climbPhase += Math.hypot(upDot, sideDot) * cSpd * dt * 3.1;
+
+        const gHere = world.getTerrainHeight(this.position.x, this.position.z);
+        if (upDot < -0.15 && this.position.y <= gHere + 0.14) {
+          this.position.y = gHere;
+          this.climbing = false; this.climbKind = null; this.climbTree = null; this.climbCooldown = 0.35;
+        } else if (this.position.y >= t.topY - 0.12 && upDot >= 0) {
+          // 登顶翻上枝干/树冠平台
+          this.climbing = false; this.climbKind = null; this.climbTree = null; this.climbCooldown = 0.45;
+          this.mantleFrom.copy(this.position);
+          this.mantleTo.set(t.perch.x, t.perch.y, t.perch.z);
+          this.mantleT = 0.28;
+          this.onBranch = true;
+        }
+      } else {
+        // 悬崖/陡坡攀爬
+        const tx = -nz, tz = nx;
+        const dx = (-nx * upDot * 0.95 + tx * sideDot * 1.15) * cSpd * dt;
+        const dz = (-nz * upDot * 0.95 + tz * sideDot * 1.15) * cSpd * dt;
+        const nxPos = this.position.x + dx, nzPos = this.position.z + dz;
+        if (world.inOuterBounds?.(nxPos, nzPos) && !world.solidBuilding?.(nxPos, nzPos)) {
+          this.position.x = nxPos;
+          this.position.z = nzPos;
+        }
+        const surfY = world.surfaceClimbHeight ? world.surfaceClimbHeight(this.position.x, this.position.z) : world.getTerrainHeight(this.position.x, this.position.z);
+        this.position.y = damp(this.position.y, surfY, 16, dt);
+        // 更新岩壁法线
+        const e = 0.3;
+        const hFn = world.surfaceClimbHeight || world.getTerrainHeight;
+        const gx = hFn(this.position.x + e, this.position.z) - hFn(this.position.x - e, this.position.z);
+        const gz = hFn(this.position.x, this.position.z + e) - hFn(this.position.x, this.position.z - e);
+        const gl = Math.hypot(gx, gz);
+        if (gl > 0.08) {
+          this.climbNx = damp(this.climbNx, -gx / gl, 10, dt);
+          this.climbNz = damp(this.climbNz, -gz / gl, 10, dt);
+          const nl = Math.hypot(this.climbNx, this.climbNz) || 1;
+          this.climbNx /= nl; this.climbNz /= nl;
+        }
+        this.yaw = Math.atan2(-this.climbNx, -this.climbNz);
+        this.climbPhase += Math.hypot(upDot, sideDot) * cSpd * dt * 3.2;
+
+        // 检测是否已爬到缓坡/崖顶，自动翻越上平台
+        const aheadX = this.position.x - this.climbNx * 0.65;
+        const aheadZ = this.position.z - this.climbNz * 0.65;
+        const aheadY = hFn(aheadX, aheadZ);
+        const localSlope = gl / (2 * e);
+        if (upDot > 0.15 && localSlope < 0.52 && (aheadY - surfY) / 0.65 < 0.48) {
+          this.climbing = false; this.climbKind = null; this.climbCooldown = 0.4;
+          this.mantleFrom.copy(this.position);
+          this.mantleTo.set(aheadX, aheadY, aheadZ);
+          this.mantleT = 0.28;
+        } else if (upDot < -0.25 && localSlope < 0.45) {
+          this.climbing = false; this.climbKind = null; this.climbCooldown = 0.35;
+        }
+      }
+      this.speed = mag * cSpd;
+      this.root.position.copy(this.position);
+      this.root.rotation.set(0, this.yaw, 0);
+      this.animate(dt, mag * cSpd * dt, this.speed, world);
+      return;
+    }
     const wInfo = world.waterAt ? world.waterAt(this.position.x, this.position.z) : null;
     const rawDepth = wInfo && wInfo.inWater ? wInfo.depth : 0;
     this.waterDepth = rawDepth;
@@ -233,6 +370,23 @@ export class CharacterController {
     const ox = this.position.x, oz = this.position.z;
     const step = this.speed * dt;
     if (step > 0) this.moveBy(step, world);
+    // 自动附着攀爬：撞到可爬树干或陡峭岩壁时无缝切入攀爬
+    if (!this.swimming && !this.override && this.climbCooldown <= 0 && mag > 0.2 && world.climbTargetAt) {
+      const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
+      if (this.blocked || this.air) {
+        const ct = world.climbTargetAt(this.position.x, this.position.y, this.position.z, fx, fz);
+        if (ct) {
+          this.climbing = true;
+          this.climbKind = ct.kind;
+          this.climbTree = ct.tree || null;
+          this.climbNx = ct.nx;
+          this.climbNz = ct.nz;
+          this.air = false; this.vy = 0; this.windup = 0;
+          this.yaw = Math.atan2(-ct.nx, -ct.nz);
+          this.onBranch = false;
+        }
+      }
+    }
     const moved = Math.hypot(this.position.x - ox, this.position.z - oz);
     if (dt > 0) this.velocity.set((this.position.x - ox) / dt, 0, (this.position.z - oz) / dt);
 
@@ -261,6 +415,9 @@ export class CharacterController {
       }
     }
     let gy = world.getTerrainHeight(this.position.x, this.position.z);
+    const br = world.branchSurfaceAt ? world.branchSurfaceAt(this.position.x, this.position.y, this.position.z) : null;
+    this.onBranch = !!br;
+    if (br) gy = Math.max(gy, br.y);
     if (this.wading) gy = Math.max(gy, this.waterY - this.waterDepth);
     this.groundY = gy;
 
@@ -430,6 +587,26 @@ export class CharacterController {
     }
     this.applyLook(dt);
 
+    // BotW 风格四肢交替攀爬动作
+    if ((this.climbing || this.mantleT > 0) && !this.override) {
+      const ph = this.climbPhase;
+      const sA = Math.sin(ph), cA = Math.cos(ph);
+      // 身体紧贴崖壁/树干，抬头望向上方落手点
+      B.Hips.quaternion.premultiply(rigQuat([-0.14, 0, sA * 0.08], _q));
+      B.Spine.quaternion.multiply(rigQuat([0.16, -sA * 0.12, 0], _q));
+      B.Head.quaternion.multiply(rigQuat([-0.38, 0, 0], _q));
+      // 左手与右脚同步上探，右手与左脚蹬推交替
+      const reachL = 0.5 + 0.5 * sA, reachR = 0.5 - 0.5 * sA;
+      B.LeftUpperArm.quaternion.multiply(rigQuat([-1.55 - 0.55 * reachL, 0.18, 0.36 + 0.15 * cA], _q));
+      B.LeftForearm.quaternion.multiply(rigQuat([-0.75 + 0.35 * reachL, 0, 0], _q));
+      B.RightUpperArm.quaternion.multiply(rigQuat([-1.55 - 0.55 * reachR, -0.18, -0.36 + 0.15 * cA], _q));
+      B.RightForearm.quaternion.multiply(rigQuat([-0.75 + 0.35 * reachR, 0, 0], _q));
+      B.LeftUpLeg.quaternion.multiply(rigQuat([-0.55 - 0.45 * reachR, 0, 0.24], _q));
+      B.LeftLeg.quaternion.multiply(rigQuat([0.85 + 0.35 * reachR, 0, 0], _q));
+      B.RightUpLeg.quaternion.multiply(rigQuat([-0.55 - 0.45 * reachL, 0, -0.24], _q));
+      B.RightLeg.quaternion.multiply(rigQuat([0.85 + 0.35 * reachL, 0, 0], _q));
+    }
+
     // 淌水步态调整：随水深抬高膝盖、略微展开双臂保持平衡
     if (this.wading && !this.air && !this.override) {
       const wk = THREE.MathUtils.smoothstep(this.waterDepth, 0.10, 0.88);
@@ -473,7 +650,7 @@ export class CharacterController {
     }
 
     this.root.updateMatrixWorld(true);
-    if (!this.air && !this.override && !this.swimming) this.footIK(dt, world);
+    if (!this.air && !this.override && !this.swimming && !this.climbing && this.mantleT <= 0) this.footIK(dt, world);
     else { this.hipDrop = damp(this.hipDrop, 0, 10, dt); for (const f of Object.values(this.feet)) f.lock = null; }
 
     if (this.override) {

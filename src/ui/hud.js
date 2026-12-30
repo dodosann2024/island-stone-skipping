@@ -42,7 +42,7 @@ export class Hud {
     this.skips = el('div', 'skips hidden');
     this.pops = el('div', 'pops');
     this.toastEl = el('div', 'toast panel hidden');
-    this.help = el('div', 'help panel', 'WASD 慢跑 · Shift 冲刺 · C 慢走 · 空格 跳跃 · E 互动 · 长按F/投掷 打水漂<br><span class="help-sub">拖动 环视 · 滚轮 缩放 · 水边按住鼠标左键也可蓄力</span>');
+    this.help = el('div', 'help panel', 'WASD 移动/攀爬 · Shift 冲刺 · C 慢走/松手 · 空格 跳跃/攀跳 · E 互动 · 长按F 打水漂<br><span class="help-sub">拖动 环视 · 滚轮 缩放 · 水边按住鼠标左键也可蓄力</span>');
     this.throwBtn = el('button', 'desk-throw hidden', '投掷');
     let held = null;
     this.throwBtn.addEventListener('pointerdown', (e) => {
