@@ -330,7 +330,8 @@ async function boot() {
     if (!orbit.fixed && Math.abs(camera.fov - fov) > 0.01 && (chaseK > 0 || game.fovChase)) { camera.fov = fov; camera.updateProjectionMatrix(); }
     game.fovChase = chaseK > 0;
     orbit.follow(focus, dt, false, !furniture.active && !skip.busy ? boy.velocity : null);
-    ocean.update(game.time, camera, boy.position);
+    const shadowFocus = (orbit.fixed && (orbit.fixed.target || orbit.fixed.look)) || boy.position;
+  ocean.update(game.time, camera, shadowFocus);
     atmo.horizon.update(game.time, camera);
     const c = game.context();
     const shown = touch.active && c?.key === 'F' ? null : c;

@@ -145,10 +145,10 @@ export function canopyBushGeo(kind, seed) {
   return L.build();
 }
 
-// 近景灌木（草甸、海岸、洞口）：更细碎的叶簇贴片与深色内芯，近看无折面纸片感
+// 近景灌木（草甸、海岸、洞口）：保留深色阴影内芯 + 细密小叶簇，近看饱满立体、无纸片感
 export function meadowBushGeo(kind, seed) {
   const R = rng(seed), L = new Geo();
-  crown(L, BUSHES[kind % 4], 0.78, R, 0.34, 28, [0.52, 0.68, 0.44, 0.76][kind % 4], false, true);
+  crown(L, BUSHES[kind % 4], 0.82, R, 0.21, 16, [0.22, 0.34, 0.16, 0.44][kind % 4], false, false);
   return L.build();
 }
 

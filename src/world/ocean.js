@@ -6,20 +6,20 @@ import { GROTTO, lakeD } from './expansionLayout.js';
 
 export const TIME_PRESETS = {
   morning: {
-    label: '清晨', sun: [-0.62, 0.38, 0.72], sunColor: 0xffe0b8, sunI: 2.35,
-    hemiSky: 0xcfe4fa, hemiGround: 0xb39a78, hemiI: 1.4,
+    label: '清晨', sun: [-0.62, 0.38, 0.72], sunColor: 0xffe0b8, sunI: 2.75,
+    hemiSky: 0xc8e2fc, hemiGround: 0x8a7860, hemiI: 0.98,
     top: 0x3f8fd2, horizon: 0xeedfcf, cloud: 0xfff4e4, cloudShade: 0xa9b8d8,
-    shallow: 0x62d6c4, mid: 0x26aec0, deep: 0x1f68a8, exposure: 1.0, fill: [0.035, 0.05, 0.07],
+    shallow: 0x62d6c4, mid: 0x26aec0, deep: 0x1f68a8, exposure: 1.02, fill: [0.028, 0.042, 0.062],
   },
   noon: {
-    label: '正午', sun: [-0.35, 0.8, 0.5], sunColor: 0xfff3dc, sunI: 2.4,
-    hemiSky: 0xc8e6ff, hemiGround: 0xb6a27e, hemiI: 1.45,
+    label: '正午', sun: [-0.35, 0.8, 0.5], sunColor: 0xfff3dc, sunI: 2.8,
+    hemiSky: 0xc2e2ff, hemiGround: 0x8e7c64, hemiI: 1.02,
     top: 0x3b8fd8, horizon: 0xd6ecf4, cloud: 0xffffff, cloudShade: 0xaec4e4,
     shallow: 0x6ae4d2, mid: 0x26bccb, deep: 0x1f6cb0, exposure: 1.02, fill: [0.03, 0.05, 0.065],
   },
   dusk: {
-    label: '黄昏', sun: [-0.98, 0.12, -0.18], sunColor: 0xffa060, sunI: 2.5,
-    hemiSky: 0xe8b0b4, hemiGround: 0x8a6a70, hemiI: 1.2,
+    label: '黄昏', sun: [-0.98, 0.12, -0.18], sunColor: 0xffa060, sunI: 2.85,
+    hemiSky: 0xe4a8b0, hemiGround: 0x684e58, hemiI: 0.84,
     top: 0x3e4c8e, horizon: 0xf6a474, cloud: 0xffb890, cloudShade: 0x8a6a9a,
     shallow: 0x6e8e9c, mid: 0x4a6a92, deep: 0x2c3e70, exposure: 1.05, dusk: 1, fill: [0.05, 0.035, 0.05],
   },
@@ -350,15 +350,15 @@ export function createOcean(scene, renderer) {
   const sun = new THREE.DirectionalLight(0xffffff, 2.5);
   sun.castShadow = true;
   const isMobile = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && innerWidth < 1024);
-  const sm = isMobile ? 1024 : 1536;
+  const sm = isMobile ? 1024 : 2048;
   sun.shadow.mapSize.set(sm, sm);
   const sc = sun.shadow.camera;
-  const SH = 14;
-  sc.left = -SH; sc.right = SH; sc.top = SH; sc.bottom = -SH; sc.near = 1; sc.far = 90;
-  sun.shadow.bias = -0.0004;
-  sun.shadow.normalBias = 0.025;
-  sun.shadow.radius = 1.5;
-  sun.shadow.intensity = 0.9;
+  const SH = 28;
+  sc.left = -SH; sc.right = SH; sc.top = SH; sc.bottom = -SH; sc.near = 1; sc.far = 120;
+  sun.shadow.bias = -0.00035;
+  sun.shadow.normalBias = 0.032;
+  sun.shadow.radius = 2.0;
+  sun.shadow.intensity = 1.0;
   scene.add(sun, sun.target);
   const hemi = new THREE.HemisphereLight(0xffffff, 0x888888, 1.2);
   scene.add(hemi);
@@ -389,7 +389,7 @@ export function createOcean(scene, renderer) {
     sun.color.set(t.sunColor); sun.intensity = t.sunI;
     hemi.color.set(t.hemiSky); hemi.groundColor.set(t.hemiGround); hemi.intensity = t.hemiI;
     scene.fog.color.set(t.horizon);
-    bounce.color.set(t.hemiSky); bounce.intensity = t.dusk ? 0.25 : 0.3;
+    bounce.color.set(t.hemiSky); bounce.intensity = t.dusk ? 0.16 : 0.20;
     bounce.position.set(-t.sun[0] * 20, 12, -t.sun[2] * 20);
     renderer.toneMappingExposure = t.exposure;
   }
@@ -403,16 +403,13 @@ export function createOcean(scene, renderer) {
     const [lu, lv] = GROTTO.l(camera.position.x, camera.position.z);
     const lakeAway = THREE.MathUtils.smoothstep(Math.hypot(camera.position.x + 4, Math.min(0, camera.position.z + 6)), 30, 45);
     const lk = (1 - THREE.MathUtils.smoothstep(lakeD(lu, lv), 45, 80)) * Math.max(lakeAway, THREE.MathUtils.smoothstep(lv, -24, -12));
-    scene.fog.near = 50 + 70 * lk; scene.fog.far = 260 + 340 * lk;
-    // 阴影范围贴合整座小岛，并按纹素对齐避免闪烁
-    const texel = (2 * SH) / 2048;
-    const ox = THREE.MathUtils.clamp(focus.x * 0.35, -2.5, 2.5), oz = THREE.MathUtils.clamp(3 + (focus.z - 3) * 0.3, 0.5, 5.5);
-    // 走出原岛后，阴影范围平滑地跟随角色
-    const away = THREE.MathUtils.smoothstep(Math.max(-focus.z - 6, Math.abs(focus.x) - 8), 0, 8);
-    const fx = THREE.MathUtils.lerp(ox, focus.x, away), fz = THREE.MathUtils.lerp(oz, focus.z, away);
-    const fy = THREE.MathUtils.lerp(0, Math.max(0, focus.y), away);
+    scene.fog.near = 42 + 78 * lk; scene.fog.far = 220 + 380 * lk;
+    // 56m 阴影范围覆盖整座主岛与草甸林区，并按纹素对齐避免闪烁
+    const texel = (2 * SH) / sm;
+    const fx = focus.x, fz = focus.z;
+    const fy = Math.max(0, focus.y || 0) * 0.5;
     sun.target.position.set(Math.round(fx / texel) * texel, Math.round(fy * 4) / 4, Math.round(fz / texel) * texel);
-    sun.position.copy(sun.target.position).addScaledVector(U.uSun.value, 45);
+    sun.position.copy(sun.target.position).addScaledVector(U.uSun.value, 55);
   }
 
   return { water, sky, sun, hemi, setTime, update, get time() { return preset; } };

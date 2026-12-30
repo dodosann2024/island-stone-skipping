@@ -37,10 +37,10 @@ export const GOUACHE_GLSL = /* glsl */`
   float gk = gl0 / ga0;
   float gLit = smoothstep(.22, .92, gk);
   // 柔和的分段明暗与冷暖分离（暗部偏冷紫蓝、亮部偏暖金）
-  float gBand = .45 * smoothstep(.18, .42, gk) + .55 * smoothstep(.54, .84, gk);
-  float gNew = mix(gk, mix(.34, max(gk, .92), gBand), .24 * smoothstep(.08, .28, gk));
-  outgoingLight *= clamp(gNew / max(gk, .05), .78, 1.28);
-  outgoingLight *= mix(vec3(.84, .88, 1.16), vec3(1.07, 1.02, .91), gLit);
+  float gBand = .42 * smoothstep(.16, .42, gk) + .58 * smoothstep(.54, .86, gk);
+  float gNew = mix(gk, mix(.21, max(gk, .95), gBand), .26 * smoothstep(.06, .26, gk));
+  outgoingLight *= clamp(gNew / max(gk, .05), .74, 1.30);
+  outgoingLight *= mix(vec3(.78, .85, 1.18), vec3(1.08, 1.02, .90), gLit);
   // 柔和天光边缘轮廓与地面暖反射，消除模型感
   float gRim = pow(1. - clamp(abs(dot(normalize(normal), normalize(geometryViewDir))), 0., 1.), 2.8);
   outgoingLight += diffuseColor.rgb * mix(vec3(.07, .09, .14), vec3(.14, .12, .08), gLit) * gRim * (.45 + .55 * gLit);
@@ -67,7 +67,7 @@ const PRESETS = {
   wood: { tint: 0xb88a62, tintK: 0.22, lift: 0.045, sat: 1.0, blur: 0.7 },
   drift: { tint: 0xb48c66, tintK: 0.25, lift: 0.04, sat: 1.0, blur: 0.6 },
   stone: { tint: 0xcbb89a, tintK: 0.22, lift: 0.045, sat: 1.0, blur: 0.6 },
-  palm: { tint: 0xb59a6a, tintK: 0.1, lift: 0.035, sat: 0.95, blur: 0.5 },
+  palm: { tint: 0xbca676, tintK: 0.18, lift: 0.025, sat: 0.72, blur: 0.55 },
   chair: { tint: 0xe0c8a8, tintK: 0.14, lift: 0.04, sat: 0.9, blur: 0.5 },
   soft: { tint: 0xd8c0a0, tintK: 0.15, lift: 0.05, sat: 0.95, blur: 0.8 },
 };
@@ -78,10 +78,12 @@ export function paintShader(sh, kind) {
     uTint: { value: new THREE.Color(P.tint) },
     uGrade: { value: new THREE.Vector4(P.tintK, P.lift, P.sat, P.blur) },
   });
-  sh.vertexShader = 'varying vec3 vPaintW;\n' + sh.vertexShader.replace('#include <project_vertex>', `
+  sh.vertexShader = 'varying vec3 vPaintW; varying vec3 vPaintL; varying float vPaintSeed;\n' + sh.vertexShader.replace('#include <project_vertex>', `
     #include <project_vertex>
-    vPaintW = (modelMatrix * vec4(transformed, 1.)).xyz;`);
-  sh.fragmentShader = 'varying vec3 vPaintW; uniform vec3 uTint; uniform vec4 uGrade;\n' + PAINT_GLSL + sh.fragmentShader
+    vPaintL = position;
+    vPaintW = (modelMatrix * vec4(transformed, 1.)).xyz;
+    vPaintSeed = fract(sin(dot(floor(modelMatrix[3].xz * 2. + .5), vec2(127.1, 311.7))) * 43758.5453);`);
+  sh.fragmentShader = 'varying vec3 vPaintW; varying vec3 vPaintL; varying float vPaintSeed; uniform vec3 uTint; uniform vec4 uGrade;\n' + PAINT_GLSL + sh.fragmentShader
     .replace('#include <map_fragment>', `
       #ifdef USE_MAP
         vec4 sampledDiffuseColor = texture2D(map, vMapUv, uGrade.w);
@@ -93,10 +95,21 @@ export function paintShader(sh, kind) {
         c *= .93 + .14 * br;
         c *= mix(vec3(1.), uPaintWarm, .35);
         ${kind === 'wood' ? 'float grey = 1. - smoothstep(.02, .12, c.r - c.b); c = mix(c, c * vec3(1.12, 1.02, .86), grey * .8);' : ''}
+        ${kind === 'palm' ? `float isFrond = smoothstep(.02, .12, diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) * smoothstep(2.8, 4.4, vPaintL.y);
+          float tipK = smoothstep(.6, 2.2, length(vPaintL.xz - vec2(.45, .39)));
+          vec3 olive = mix(vec3(.38, .48, .22), vec3(.56, .58, .28), vPaintSeed * .7 + tipK * .3);
+          c = mix(c, mix(c * vec3(.95, .86, .74), olive, .38), isFrond);
+          c *= mix(1., .76 + .32 * tipK, isFrond);
+          c *= mix(1., .92 + .18 * vPaintSeed, isFrond);` : ''}
         diffuseColor.rgb = c;
       }
     `)
-    .replace('#include <opaque_fragment>', PAINT_LIGHT + GOUACHE_GLSL + '\n#include <opaque_fragment>');
+    .replace('#include <opaque_fragment>', (kind === 'palm' ? `{
+      float isF = smoothstep(.02, .12, diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) * smoothstep(2.8, 4.4, vPaintL.y);
+      float tip = smoothstep(.5, 2.1, length(vPaintL.xz - vec2(.45, .39)));
+      float back = pow(clamp(1. - abs(dot(normalize(normal), normalize(geometryViewDir))), 0., 1.), 1.6);
+      outgoingLight += diffuseColor.rgb * vec3(1.18, 1.12, .52) * (.16 + .28 * back) * (.45 + .55 * tip) * isF;
+    }\n` : '') + PAINT_LIGHT + GOUACHE_GLSL + '\n#include <opaque_fragment>');
   matteShader(sh);
 }
 

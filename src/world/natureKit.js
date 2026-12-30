@@ -291,7 +291,7 @@ export function leafMaterial(wind, { amp = 0.06, key = 'leaf', height = 0, side 
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uWind = wind;
     Object.assign(sh.uniforms, paintU, { uBrush: { value: brushTexture() } });
-    sh.vertexShader = 'uniform float uWind; attribute float aSway; varying vec3 vLW;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n#ifdef USE_INSTANCING\nvLW = (modelMatrix * instanceMatrix * vec4(transformed, 1.)).xyz;\n#else\nvLW = (modelMatrix * vec4(transformed, 1.)).xyz;\n#endif').replace('#include <begin_vertex>', `
+    sh.vertexShader = 'uniform float uWind; attribute float aSway; varying vec3 vLW; varying vec3 vInstC;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n#ifdef USE_INSTANCING\nvLW = (modelMatrix * instanceMatrix * vec4(transformed, 1.)).xyz;\n#else\nvLW = (modelMatrix * vec4(transformed, 1.)).xyz;\n#endif').replace('#include <begin_vertex>', `
       #include <begin_vertex>
       #ifdef USE_INSTANCING
         mat3 fim = mat3(instanceMatrix);
@@ -306,14 +306,15 @@ export function leafMaterial(wind, { amp = 0.06, key = 'leaf', height = 0, side 
       ${height ? `sw *= clamp(position.y / ${height.toFixed(2)}, 0., 1.); sw *= sw;` : ''}
       vec3 wv = vec3(.8, .15 * sin(uWind * 3. + position.z * 2.), .6) * gust * ${amp.toFixed(3)} * sw;
       transformed += (transpose(fim) * wv) / max(dot(fim[0], fim[0]), 1e-4);`);
-    if (lake === 2) sh.vertexShader = sh.vertexShader.replace('#include <color_vertex>', 'vColor = color;');
+    if (lake === 2 || lake === 3) sh.vertexShader = sh.vertexShader.replace('#include <color_vertex>', 'vColor = color;\n#ifdef USE_INSTANCING_COLOR\nvInstC = instanceColor.xyz;\n#else\nvInstC = vec3(1.);\n#endif');
+    else sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvInstC = vec3(1.);');
     if (tintMask) sh.vertexShader = sh.vertexShader.replace('#include <color_vertex>', `
         vColor = vec3(1.);
         vColor *= color;
         #ifdef USE_INSTANCING_COLOR
           vColor.xyz *= mix(vec3(1.), instanceColor.xyz, step(.99, color.r) * step(.99, color.g));
         #endif`);
-    sh.fragmentShader = 'uniform vec3 uPaintFill; uniform sampler2D uBrush; varying vec3 vLW;\n' + sh.fragmentShader
+    sh.fragmentShader = 'uniform vec3 uPaintFill; uniform sampler2D uBrush; varying vec3 vLW; varying vec3 vInstC;\n' + sh.fragmentShader
       .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= .88 + .24 * texture2D(uBrush, vLW.xz * 1.3 + vLW.y * .9).r;')
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
       .replace('#include <opaque_fragment>', PAINT_LIGHT + GOUACHE_GLSL + '\n#include <opaque_fragment>');
@@ -323,7 +324,7 @@ export function leafMaterial(wind, { amp = 0.06, key = 'leaf', height = 0, side 
         vec4 lc = texture2D(map, vMapUv);
         vec2 tdx = dFdx(vMapUv * vec2(2048., 512.)), tdy = dFdy(vMapUv * vec2(2048., 512.));
         float lod = max(0., .5 * log2(max(max(dot(tdx, tdx), dot(tdy, tdy)), 1e-6)));
-        ${lake === 2 ? 'diffuseColor.rgb = vec3(.12, .25, .06);' : ''}
+        ${(lake === 2 || lake === 3) ? 'diffuseColor.rgb = vec3(.12, .25, .06);' : ''}
         diffuseColor.rgb *= mix(vec3(1.), lc.rgb * 1.2, .7);
         diffuseColor.a *= min(1., lc.a * (1. + lod * .22));
         ${lake ? `if (vMapUv.x < .01) { vec2 cu = vec2(vLW.x + vLW.z * .7, vLW.y + vLW.z * .4) * 1.6; vec4 cc = texture2D(map, vec2(.02 + fract(cu.x) * .22, .01 + fract(cu.y) * .98)); diffuseColor.rgb *= .8 + .35 * cc.a; diffuseColor.a = mix(1., cc.a, .5); }` : ''}`)
@@ -378,10 +379,43 @@ export function leafMaterial(wind, { amp = 0.06, key = 'leaf', height = 0, side 
             fc = clamp(mix(vec3(dot(fc, vec3(.3, .59, .11))), fc, 1.35) * vec3(.97, 1., .93), 0., 1.);
             outgoingLight = mix(outgoingLight, lakeLin(fc), 1. - uCaveDusk * .85);
           }` : ''}
+          ${lake === 3 ? `{
+            // 林间与草甸立体叶簇：深邃冷青底影 + 柔和自然暖绿受光 + 真实接收树木投影 + 单株色相差异
+            vec3 Nw = inverseTransformDirection(normal, viewMatrix);
+            vec3 Lw = inverseTransformDirection(L, viewMatrix);
+            float open = vColor.r, hs = vColor.g, hu = vColor.b;
+            float lf = texture2D(map, vMapUv).b;
+            if (vMapUv.x < .01) lf = texture2D(map, vec2(.03 + fract(vLW.x * .8 + vLW.z * .5) * .2, fract(vLW.y * .8))).b;
+            float side = dot(Nw, Lw);
+            float shadowK = smoothstep(.12, .78, sh2);
+            float upK = Nw.y * .5 + .5;
+            // 底部与背光面明显压暗，形成立体冠层体积感
+            float v = (clamp(side * .55 + .45, 0., 1.) * mix(.42, 1.0, shadowK) * .72 + upK * .28) * mix(.38, 1.02, smoothstep(.10, .75, open));
+            float dr = lf, dg = fract(lf * 7.31 + hs * 3.1);
+            float vv = clamp(v + (dr - .5) * .22 + (hs - .5) * .08, 0., 1.);
+            vec3 cDeep = vec3(.11, .23, .20);
+            vec3 cShade = vec3(.18, .35, .25);
+            vec3 cMid = vec3(.25, .44, .21);
+            vec3 cLit = vec3(.48, .58, .28);
+            vec3 fc = mix(cDeep, cShade, smoothstep(.14, .34, vv));
+            fc = mix(fc, cMid, smoothstep(.36, .58, vv));
+            fc = mix(fc, cLit, smoothstep(.62, .84, vv));
+            // 背光与底面补冷蓝青色阴影
+            float cool = (1. - smoothstep(.15, .62, vv)) * (1. - upK * .55);
+            fc = mix(fc, vec3(.11, .24, .27), cool * .48);
+            fc *= vInstC * (.92 + .16 * dr);
+            // 轻微受主光颜色影响（黄昏偏暖）
+            vec3 lcN2 = LC / max(max(max(LC.r, LC.g), LC.b), 1e-3);
+            fc *= mix(vec3(1.), lcN2, .45);
+            outgoingLight = mix(outgoingLight, fc * fc, 1. - uCaveDusk * .55);
+          }` : ''}
           ${glow ? 'float back = pow(max(dot(-geometryViewDir, L), 0.), 2.);\n          outgoingLight += diffuseColor.rgb * lcN * (' + glow.toFixed(2) + ' * (.6 + back)) * li;' : ''}
         }
         #include <opaque_fragment>`);
-    if (lake) {
+    if (lake === 3) {
+      Object.assign(sh.uniforms, { uCaveDusk: caveU.uCaveDusk });
+      sh.fragmentShader = 'uniform float uCaveDusk;\n' + sh.fragmentShader;
+    } else if (lake) {
       Object.assign(sh.uniforms, { uCaveDusk: caveU.uCaveDusk, uCaveC: caveU.uCaveC, uCaveR: caveU.uCaveR, uCaveF: caveU.uCaveF, uLakeAO: { value: lakeAOTex }, uLakeFar: { value: lakeFarTex } });
       sh.fragmentShader = 'uniform float uCaveDusk; uniform vec2 uCaveC, uCaveR, uCaveF; uniform sampler2D uLakeAO;\nvec2 caveL(vec3 P){ vec2 d = P.xz - uCaveC; return vec2(dot(d, uCaveR), dot(d, uCaveF)); }\n' + LAKE_AO_GLSL + '\nvec4 lakeAO(vec3 P){ return lakeAOAt(caveL(P)); }\n' + (lake === 2 ? LAKE_LIN + '\nvec3 lGreen(float h, vec3 a, vec3 b, vec3 c){ return h < .5 ? mix(a, b, h * 2.) : mix(b, c, h * 2. - 1.); }\n' : '') + sh.fragmentShader.replace('#include <opaque_fragment>', (lake === 2 ? '' : lakeLight('vLW', 0.6, 0.25)) + LAKE_HAZE + '\n#include <opaque_fragment>');
     }

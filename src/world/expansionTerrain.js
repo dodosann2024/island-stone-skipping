@@ -521,7 +521,11 @@ export function terrainMaterial() {
           bed2 = mix(bed2, stC, stoneB);
           outC = mix(outC, bed2, bedK);
         }
-        outC *= .92 + .16 * texture2D(uBrush, sp * .35).r;
+        float hillVar = sNoise(sp * .14 + vec2(3.1, -2.4)) * .65 + sNoise(sp * .34 - vec2(1.7, 4.2)) * .35;
+        float grassArea = (1. - vT.w) * (1. - vT.x) * (1. - vT.y) * smoothstep(1.2, 2.6, vTW.y);
+        vec3 hillTint = mix(vec3(.78, .90, .80), vec3(1.14, 1.04, .82), smoothstep(.25, .75, hillVar));
+        outC *= mix(vec3(1.), hillTint, grassArea * .62);
+        outC *= .90 + .20 * texture2D(uBrush, sp * .35).r;
         diffuseColor.rgb = outC;
       `)
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + ROCK_BUMP)

@@ -114,7 +114,8 @@ export function createGrotto(ctx) {
   const rc = rockColor(0x9a8a7a, 0.45);
   const rock = (u, y, v, sx, sy, sz, ry = R() * 6.28) => sx < 0.3 ? rocks.add(small[Math.floor(R() * 2)], M4(-u, y, v, sx * 1.25, sy * 1.25, sz * 1.25, ry), rc) : rocks.add(rg[Math.floor(R() * rg.length)], M4(-u, y, v, sx * 1.15, sy * 1.1, sz * 1.15, ry), rc);
   for (const sg of [-1, 1]) {
-    for (let v = CAVE.v0 - 0.6; v <= CAVE.v1 + 0.6; v += 1.1) {
+    // 仅在洞内与临湖侧保留支撑岩，草甸入口侧改为整体层理岩体，不再堆砌方块
+    for (let v = CAVE.v0 + 1.1; v <= CAVE.v1 + 0.6; v += 1.1) {
       rock(sg * (CAVE.half + 1.7), CAVE.floor + 0.6 + R() * 0.8, v, 1.3, 1.6 + R() * 0.8, 1.2);
       rock(sg * (CAVE.half + 1.3), CAVE.floor + 2.8 + R() * 0.5, v + 0.4, 1.0, 1.1, 1.0);
     }
@@ -123,41 +124,146 @@ export function createGrotto(ctx) {
       colliders.push({ type: 'circle', x, z, r: 0.75, tag: 'caveWall' });
     }
     // 洞内墙脚的岩块
-    for (let v = CAVE.v0 + 0.3; v < CAVE.v1; v += 1.3 + R() * 0.6) {
+    for (let v = CAVE.v0 + 0.6; v < CAVE.v1; v += 1.3 + R() * 0.6) {
       rock(sg * (CAVE.half + 0.35), CAVE.floor + 0.3 + R() * 0.4, v, 0.55, 0.7 + R() * 0.5, 0.7);
     }
   }
-  for (let v = CAVE.v0; v <= CAVE.v1; v += 1.2) rock((R() - 0.5) * 2, CAVE.floor + CAVE.height + 1.5, v, 2.2, 0.9, 1.3);
-  // 洞内壁嵌出的凿刻岩板
-  for (let i = 0; i < 18; i++) {
-    const v = lerp(CAVE.v0, CAVE.v1, R()), a = R() < 0.5 ? 0.05 + R() * 0.2 : 0.75 + R() * 0.2;
+  for (let v = CAVE.v0 + 1.2; v <= CAVE.v1; v += 1.2) rock((R() - 0.5) * 2, CAVE.floor + CAVE.height + 1.5, v, 2.2, 0.9, 1.3);
+  // 洞内壁嵌出的岩块（仅洞内中后段）
+  for (let i = 0; i < 14; i++) {
+    const v = lerp(CAVE.v0 + 1.0, CAVE.v1, R()), a = R() < 0.5 ? 0.05 + R() * 0.2 : 0.75 + R() * 0.2;
     const [u, y] = archPt(v, a, 0.7);
     const s = 0.7 + R() * 0.4;
     rock(u, y, v, s, s * 0.9, s * 1.1);
   }
-  // 洞口拱沿的棱角岩块与外侧护肩，遮盖洞口左/右侧接缝并自然融入山坡
-  for (const v of [CAVE.v0 - 0.1, CAVE.v1 + 0.1]) for (let i = 0; i <= 10; i++) {
+  // 仅在临湖侧拱沿保留岩块
+  for (let i = 0; i <= 10; i++) {
     const a = i / 10;
-    const [u, y] = archPt(clamp(v, CAVE.v0, CAVE.v1), a, 0.75);
-    rock(u, y, v, 0.7 + R() * 0.3, 0.6 + R() * 0.3, 0.7);
+    const [u, y] = archPt(CAVE.v1, a, 0.75);
+    rock(u, y, CAVE.v1 + 0.1, 0.7 + R() * 0.3, 0.6 + R() * 0.3, 0.7);
   }
-  // 用圆润有机的岩块自然收拢洞口两侧与拱顶，不留方正块体与裂缝
-  const softRocks = [shoreRockGeo(13, 2), shoreRockGeo(19, 2), cliffRockGeo(7)];
-  const softRock = (u, y, v, sx, sy, sz) => rocks.add(softRocks[Math.floor(R() * softRocks.length)], M4(-u, y, v, sx, sy, sz, R() * 6.28), rc);
-  const entryShoulders = [
-    [-4.3, CAVE.v0 - 1.2, 1.55, 1.25, 1.45, 0.2],
-    [-5.8, CAVE.v0 - 2.1, 1.75, 1.15, 1.6, 0.1],
-    [-7.3, CAVE.v0 - 3.0, 1.65, 1.0, 1.5, 0.0],
-    [-4.6, CAVE.v0 - 0.4, 1.35, 1.15, 1.25, 1.6],
-    [4.2, CAVE.v0 - 1.1, 1.5, 1.15, 1.4, 0.15],
-    [5.6, CAVE.v0 - 2.0, 1.6, 1.05, 1.45, 0.05],
-    [-1.8, CAVE.v0 - 0.15, 1.4, 0.85, 1.15, CAVE.height + 0.65],
-    [0.1, CAVE.v0 - 0.1, 1.5, 0.82, 1.2, CAVE.height + 0.85],
-    [1.9, CAVE.v0 - 0.15, 1.4, 0.85, 1.15, CAVE.height + 0.6],
-  ];
-  for (const [eu, ev, sx, sy, sz, dy] of entryShoulders) {
-    const baseY = dy > 2 ? CAVE.floor + dy : Math.max(hAt(eu, ev), CAVE.floor) + dy;
-    softRock(eu, baseY, ev, sx, sy, sz);
+
+  // ---------- 洞口外侧连续有机岩体（平滑一体雕刻 + 非对称天然洞口 + 垂落灌木，零硬边零堆块） ----------
+  {
+    const NU = 76, NS = 34;
+    const oP = [], oI = [];
+    const lipBase = CAVE.v0;
+    for (let j = 0; j <= NS; j++) {
+      const s = j / NS;
+      for (let i = 0; i <= NU; i++) {
+        const t = i / NU; // 0 = 右脚, 0.5 = 洞顶, 1 = 左脚（严格 0..PI，绝不横穿洞底）
+        const ang = lerp(0, Math.PI, t);
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        const [iu, iy] = archPt(lipBase, t, 0.02);
+        // 强烈但自然的非对称洞口雕刻：左侧厚重低垂岩眉向洞内微微探入，右侧岩肩较高斜削
+        const leftLobe = Math.exp(-Math.pow((t - 0.72) / 0.18, 2));
+        const rightLobe = Math.exp(-Math.pow((t - 0.24) / 0.18, 2));
+        const asymY = (-0.52 * leftLobe + 0.36 * rightLobe) * ss(s, 0.02, 0.28) * (1 - ss(s, 0.75, 1.0));
+        const asymU = (0.38 * leftLobe - 0.22 * rightLobe) * ss(s, 0.02, 0.28) * (1 - ss(s, 0.75, 1.0));
+        const sideW = ca < 0 ? 7.6 : 7.8;
+        const topH = 2.8 + 0.85 * Math.sin(t * Math.PI) + 0.45 * leftLobe;
+        const radial = Math.pow(s, 0.84);
+        let u = iu + asymU - ca * sideW * radial;
+        let y = iy + asymY + Math.max(sa, 0) * topH * radial;
+        // 沿通道方向从 lipBase 向前自然隆起厚重岩体，再平滑收进山坡（绝不向洞内突出斜杠）
+        const brow = Math.sin(Math.min(1, s * 1.28) * Math.PI) * (1.25 + 0.75 * sa + 0.55 * leftLobe);
+        const wingBack = Math.abs(ca) * 2.6 * s * s;
+        let v = lipBase - brow - wingBack;
+        // 平滑连续的天然岩壁起伏与圆润巨岩凸包（无硬折面）
+        const phase = y * 1.05 + fbm2(u * 0.20, v * 0.20, 2) * 1.5;
+        const strataWave = Math.sin(phase * 3.14159) * 0.22 + Math.sin(phase * 6.283) * 0.07;
+        const swell = (fbm2(u * 0.22 + 4.1, y * 0.25 + v * 0.16, 3) - 0.5) * 1.55;
+        const buttress = Math.sin(u * 0.85 + fbm2(u * 0.3, y * 0.3, 2) * 2.2) * 0.28;
+        const relief = (swell + strataWave + buttress) * ss(s, 0.04, 0.24) * (1 - ss(s, 0.80, 1.0));
+        v -= relief * 0.72;
+        u += -ca * relief * 0.38;
+        y += sa * relief * 0.24;
+        const gY = hAt(u, v);
+        const skirt = ss(s, 0.70, 1.0);
+        // 底部两脚（t 靠近 0 或 1）顺滑埋入地面，绝不横切通道底面
+        const footDrop = 1 - ss(sa, 0.04, 0.32);
+        if (footDrop > 0.01) {
+          y = lerp(y, gY - 0.52, Math.max(skirt, footDrop * ss(s, 0.18, 0.65)));
+        } else {
+          y = lerp(y, Math.max(gY - 0.28, CAVE.floor + CAVE.height + 0.75), skirt * 0.88);
+        }
+        if (s < 0.08) { u = iu; y = iy; v = lipBase; }
+        oP.push(-u, y, v);
+        if (i < NU && j < NS) {
+          const p0 = j * (NU + 1) + i, p1 = p0 + NU + 1;
+          oI.push(p0, p0 + 1, p1, p0 + 1, p1 + 1, p1);
+        }
+      }
+    }
+    const og = new THREE.BufferGeometry();
+    og.setAttribute('position', new THREE.Float32BufferAttribute(oP, 3));
+    og.setIndex(oI);
+    og.computeVertexNormals();
+    const oN = og.attributes.normal;
+    let nzSum = 0;
+    for (let k = 0; k < oN.count; k += 5) nzSum += oN.getZ(k);
+    if (nzSum > 0) {
+      for (let k = 0; k < oI.length; k += 3) { const tmp = oI[k + 1]; oI[k + 1] = oI[k + 2]; oI[k + 2] = tmp; }
+      og.setIndex(oI); og.computeVertexNormals();
+    }
+    const oNN = og.attributes.normal;
+    const oBase = rocks.p.length / 3;
+    const oc = new THREE.Color(), warmR = C(0xb89f82), coolR = C(0x82786e), mossR = C(0x446a2c), dampR = C(0x524a42);
+    for (let k = 0; k < oP.length / 3; k++) {
+      const px = oP[k * 3], py = oP[k * 3 + 1], pz = oP[k * 3 + 2];
+      const nx = oNN.getX(k), ny = oNN.getY(k), nz = oNN.getZ(k);
+      const strata = fbm2(px * 0.42 + 2, py * 1.1, 2);
+      const blotch = fbm2(px * 0.25 - 3, pz * 0.25 + py * 0.2, 2);
+      oc.copy(coolR).lerp(warmR, clamp(0.30 + strata * 0.52 + blotch * 0.24, 0, 1));
+      const mossK = ss(ny + (blotch - 0.5) * 0.35, 0.36, 0.74) * ss(py, CAVE.floor + 0.4, CAVE.floor + 2.0);
+      oc.lerp(mossR, mossK * 0.85);
+      const groundAO = 1 - ss(py - hAt(-px, pz), -0.05, 0.85);
+      const lipAO = 1 - ss(lipBase - pz, -0.2, 0.95);
+      oc.lerp(dampR, clamp(groundAO * 0.38 + lipAO * 0.35, 0, 0.62));
+      rocks.v(px, py, pz, nx, ny, nz, oc);
+    }
+    for (const idx of oI) rocks.i.push(oBase + idx);
+  }
+
+  // 洞口两侧脚下圆润苔石（平滑 rockGeo 半埋入草坡，绝不使用多边形块状巨石）
+  const footSoft = [rockGeo(11, 2), rockGeo(23, 2), rockGeo(37, 2)];
+  const footRock = (u, y, v, sx, sy, sz) => rocks.add(
+    footSoft[Math.floor(R() * footSoft.length)],
+    M4(-u, y, v, sx, sy, sz, R() * 6.28, (R() - 0.5) * 0.2, (R() - 0.5) * 0.2),
+    rockColor(0x9a8c7a, 0.42)
+  );
+  for (const [eu, ev, sx, sy, sz] of [
+    [-3.7, CAVE.v0 - 2.0, 1.35, 0.78, 1.15],
+    [-5.2, CAVE.v0 - 3.4, 1.45, 0.76, 1.25],
+    [-6.8, CAVE.v0 - 4.2, 1.55, 0.80, 1.30],
+    [3.8, CAVE.v0 - 1.9, 1.30, 0.74, 1.10],
+    [5.1, CAVE.v0 - 3.3, 1.40, 0.75, 1.20],
+    [6.6, CAVE.v0 - 4.0, 1.45, 0.78, 1.25],
+  ]) {
+    footRock(eu, hAt(eu, ev) - 0.24, ev, sx, sy, sz);
+  }
+
+  // 洞口岩眉与两侧不规则垂落的深绿灌木丛（自然打破洞口上方边缘）
+  {
+    const browBushes = [
+      [-3.1, CAVE.floor + 4.15, CAVE.v0 - 1.55, 1.45, 0.92, 1.25, 0.78, 0.88, 0.78],
+      [-2.2, CAVE.floor + 3.85, CAVE.v0 - 1.75, 1.15, 0.72, 1.05, 0.74, 0.86, 0.76],
+      [1.4, CAVE.floor + 4.25, CAVE.v0 - 1.55, 1.20, 0.74, 1.05, 0.80, 0.90, 0.78],
+      [-1.5, CAVE.floor + 4.65, CAVE.v0 - 1.65, 1.65, 0.86, 1.30, 0.86, 0.94, 0.82],
+      [0.4, CAVE.floor + 4.85, CAVE.v0 - 1.45, 1.55, 0.82, 1.25, 0.74, 0.86, 0.76],
+      [2.4, CAVE.floor + 4.45, CAVE.v0 - 1.35, 1.35, 0.88, 1.15, 0.82, 0.92, 0.80],
+      [-4.2, CAVE.floor + 2.65, CAVE.v0 - 2.15, 1.40, 0.92, 1.25, 0.76, 0.86, 0.76],
+      [4.1, CAVE.floor + 2.55, CAVE.v0 - 2.05, 1.35, 0.88, 1.20, 0.80, 0.90, 0.78],
+      [-4.8, CAVE.floor + 0.95, CAVE.v0 - 3.15, 1.25, 0.85, 1.15, 0.84, 0.92, 0.80],
+      [4.7, CAVE.floor + 0.88, CAVE.v0 - 3.05, 1.20, 0.82, 1.10, 0.78, 0.88, 0.76],
+    ];
+    const bMat = leafMaterial(wind, { amp: 0.035, key: 'caveBrowBush', cards: true, lake: 3, map: dabTexture() });
+    const qB = new THREE.Quaternion(), pB = new THREE.Vector3(), sB = new THREE.Vector3(), cB = new THREE.Color();
+    frame.add(instanced(meadowBushGeo(2, 607), bMat, browBushes, ([u, y, v, sx, sy, sz, cr, cg, cb], i, m, im) => {
+      qB.setFromAxisAngle(Y, i * 1.37 + 0.4);
+      m.compose(pB.set(-u, y, v), qB, sB.set(sx, sy, sz));
+      im.setColorAt(i, cB.setRGB(cr, cg, cb));
+    }, { cast: true }));
   }
 
   // ---------- 崖壁岩石与瀑布阶梯 ----------
@@ -254,7 +360,7 @@ export function createGrotto(ctx) {
   // 洞内地面圆润的踏脚石与碎石
   const stones = new Geo();
   const slabs = [slabGeo(1), slabGeo(2), slabGeo(3)];
-  for (let v = CAVE.v0 - 0.8, k = 0; v < CAVE.v1 + 1.5; v += 0.95, k++) {
+  for (let v = CAVE.v0 - 0.55, k = 0; v < CAVE.v1 + 1.5; v += 0.92, k++) {
     const u = Math.sin(k * 1.7) * 0.5;
     const s = 0.38 + R() * 0.14;
     stones.add(slabs[k % 3], M4(-u, hAt(u, v) + 0.005, v, s * 1.25, 0.06, s, R() * 6.28), rockColor(0xa89a88, 0.1));
@@ -1001,7 +1107,7 @@ export function createGrotto(ctx) {
     vines.card(vo, va, vb, s, s, vcol, vn, sway, 2);
     vines.s[base + 2] = vines.s[base + 3] = 0;
   };
-  for (const v of [CAVE.v1 + 0.15, CAVE.v0 - 0.15]) for (let i = 0; i < 44; i++) {
+  for (const v of [CAVE.v1 + 0.15]) for (let i = 0; i < 44; i++) {
     const a = 0.18 + R() * 0.64;
     const [u, y] = archPt(clamp(v, CAVE.v0, CAVE.v1), a, 0.05);
     const s = Math.abs(u) > 1.8 ? 0.7 + R() * 0.35 : 0.6 + R() * 0.4;
@@ -1013,19 +1119,32 @@ export function createGrotto(ctx) {
     const [u, y] = archPt(CAVE.v1, a, 0.0);
     puff(vines, R, -u, y + 0.05, CAVE.v1 + 0.25, 0.35, 0.22, 0.3, palette(0x4a842c, 0x7cb03c, 0xb4d65a), { cards: 6, card: 0.4, core: false, sway: 0.4 });
   }
-  for (let i = 0; i < 26; i++) {
-    const v = lerp(CAVE.v0 - 0.1, CAVE.v1 + 0.1, R());
+  for (let i = 0; i < 22; i++) {
+    const v = lerp(CAVE.v0 + 1.5, CAVE.v1 + 0.1, R());
     const a = 0.1 + R() * 0.8;
     const [u, y] = archPt(v, a, -0.02);
     const room = y - (CAVE.floor + 2.6);
     const len = Math.abs(u) > 1.7 ? 0.8 + R() * 1.5 : Math.max(0.2, Math.min(room, 0.3 + R() * 0.7));
     vine(u, y, v, Math.min(len, y - CAVE.floor - 0.1));
   }
-  for (const v of [CAVE.v0 - 0.3, CAVE.v1 + 0.3]) for (let i = 0; i < 16; i++) {
+  for (const v of [CAVE.v1 + 0.3]) for (let i = 0; i < 16; i++) {
     const a = 0.12 + R() * 0.76;
     const [u, y] = archPt(clamp(v, CAVE.v0, CAVE.v1), a, 0.15);
     const len = Math.abs(u) > 1.8 ? 1.0 + R() * 1.6 : 0.3 + R() * 0.6;
     vine(u, y, v, Math.min(len, y - CAVE.floor - 0.1));
+  }
+  // 洞口外侧岩缝里不规则探出的零星蕨叶（打破直线排列）
+  for (const [fu, fy, fv, len, dx] of [
+    [-2.4, CAVE.floor + 3.4, CAVE.v0 - 1.35, 0.95, 0.55],
+    [-2.1, CAVE.floor + 3.55, CAVE.v0 - 1.45, 0.72, 0.15],
+    [-0.4, CAVE.floor + 4.15, CAVE.v0 - 1.55, 0.88, -0.25],
+    [1.9, CAVE.floor + 3.65, CAVE.v0 - 1.25, 0.92, -0.55],
+    [2.6, CAVE.floor + 2.85, CAVE.v0 - 1.45, 0.78, -0.70],
+  ]) {
+    vo.set(-fu, fy, fv);
+    vd.set(dx, -0.15, -0.9).normalize();
+    vcol.setHex(0x3a6424).lerp(C(0x6e9638), R() * 0.7);
+    frond(vines, vo, vd, len, 0.48, 0.24, 1.15, vcol, 0.65);
   }
   // 洞口两侧垂下的棕榈叶
   for (const sg of [-1, 1]) for (let i = 0; i < 4; i++) {

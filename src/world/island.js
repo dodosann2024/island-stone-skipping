@@ -48,7 +48,8 @@ function addPalmSway(palm, uniform) {
     o.material = o.material.clone();
     o.material.userData = {};
     paintMaterial(o.material, 'palm');
-    o.material.customProgramCacheKey = () => 'palm-v8';
+    o.castShadow = true; o.receiveShadow = true;
+    o.material.customProgramCacheKey = () => 'palm-v30b';
     o.material.onBeforeCompile = (sh) => {
       paintShader(sh, 'palm');
       sh.uniforms.uWind = uniform;
@@ -259,7 +260,7 @@ export async function createIsland(scene) {
 
   // 椰子树：以树干根部为锚点
   const wind = { value: 0 };
-  const palms = [[9.6, 5.6, 0.95, 0.5], [9.3, -3.0, 0.9, 2.1], [-8.2, 4.8, 1.02, -0.8], [-7.4, -0.4, 0.9, 1.5], [3.6, -5.4, 0.95, -2.2], [-6.4, -5.6, 0.86, 0.9]];
+  const palms = [[9.6, 5.6, 0.95, 0.5], [9.3, -3.0, 0.9, 2.1], [-8.2, 4.8, 1.02, -0.8], [-7.4, -0.4, 0.9, 1.5], [4.2, -7.2, 0.9, -2.4], [-6.4, -5.6, 0.86, 0.9]];
   styleObject(gltfs.coconut_palm.scene);
   const palmHolders = [];
   for (const [x, z, s, yaw] of palms) {
