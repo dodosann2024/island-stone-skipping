@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Geo, M4, rockGeo, cragGeo, rockColor, leafMaterial, solidMaterial, instanced } from './natureKit.js';
 import { pineGeo, oakGeo, birchGeo, bushGeo, fernGeo } from './trees.js';
-import { canopyTreeGeo, meadowBushGeo, dabTexture } from './lakeCanopy.js';
+import { canopyTreeGeo, worldTreeGeo, meadowBushGeo, dabTexture } from './lakeCanopy.js';
 import { shoreRockGeo, cliffRockGeo } from './lakeKit.js';
 import { rng, fbm2, noise2, ss, clamp, lerp, HILLTOP, MEADOW, GROTTO, CAVE, lakeD, shoreOpen, trailInfo, WORLD_BOUNDS, onDock, lakeA } from './expansionLayout.js';
 import { paintU, PAINT_LIGHT, GOUACHE_GLSL, matte, matteShader } from './painterly.js';
@@ -20,7 +20,7 @@ function grassTuft(seed = 7) {
   for (let b = 0; b < 7; b++) {
     const a = R() * 6.28, r = Math.sqrt(R()) * 0.18;
     const ox = Math.cos(a) * r, oz = Math.sin(a) * r;
-    const h = 0.15 + Math.pow(R(), 1.25) * 0.34, w = 0.014 + R() * 0.009, lean = 0.12 + R() * 0.18;
+    const h = 0.18 + Math.pow(R(), 1.18) * 0.40, w = 0.015 + R() * 0.009, lean = 0.14 + R() * 0.20;
     const dir = a + (R() - 0.5) * 1.4, dx = Math.cos(dir), dz = Math.sin(dir);
     const dry = R() < 0.14, tone = 0.86 + R() * 0.24;
     const base = G.p.length / 3, seg = 3;
@@ -46,24 +46,29 @@ function grassMaterial(wind) {
     sh.vertexShader = 'uniform float uWind; attribute float aSway; varying float vWave; varying vec2 vGW;\n' + sh.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       vec3 ip = (modelMatrix * instanceMatrix * vec4(0., 0., 0., 1.)).xyz;
-      vec2 wd = normalize(vec2(.8, .6));
+      vec2 wd = normalize(vec2(.76, .65));
+      vec2 perp = vec2(-wd.y, wd.x);
       float along = dot(ip.xz, wd);
-      float wave = sin(along * .55 - uWind * 1.6 + sin(ip.z * .3 + ip.x * .2) * 1.5) * .5 + .5;
-      float wave2 = sin(along * 1.3 - uWind * 2.4 + ip.x * .7) * .5 + .5;
-      float gust = .25 + wave * .75 + wave2 * .25;
+      float across = dot(ip.xz, perp);
+      // 清晰的流动风浪：主波阵面斜掠山坡 + 柔和弯折扰动 + 细碎阵风
+      float warp = sin(across * .24 + ip.x * .12) * 1.65 + cos(along * .15 - uWind * .45) * .65;
+      float w1 = sin(along * .42 - uWind * 2.15 + warp) * .5 + .5;
+      float w1s = smoothstep(.18, .88, w1);
+      float w2 = sin(along * 1.05 - uWind * 3.1 + across * .35) * .5 + .5;
+      float gust = .18 + w1s * .95 + w2 * .28;
       float k = aSway * aSway;
-      vec3 wv = vec3(wd.x, 0., wd.y) * gust * .2 * k;
-      wv.y = -gust * .05 * k;
-      wv.x += sin(uWind * 4. + ip.x * 3. + position.z * 9.) * .015 * k;
+      vec3 wv = vec3(wd.x, 0., wd.y) * gust * .32 * k;
+      wv.y = -gust * .095 * k;
+      wv.xz += perp * sin(uWind * 3.4 + ip.x * 2.1 + ip.z * 1.8) * .035 * k;
       mat3 fim = mat3(instanceMatrix);
       transformed += (transpose(fim) * wv) / max(dot(fim[0], fim[0]), 1e-4);
-      vWave = wave * aSway; vGW = ip.xz;`);
+      vWave = clamp((w1s * .82 + w2 * .24) * aSway, 0., 1.); vGW = ip.xz;`);
     sh.fragmentShader = 'uniform vec3 uPaintFill; uniform float uWind; varying float vWave; varying vec2 vGW;\n' + CLOUD_GLSL + sh.fragmentShader
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
-      .replace('#include <opaque_fragment>', 'outgoingLight *= mix(vec3(.95, .98, .95), vec3(1.14, 1.12, .98), vWave);\noutgoingLight = mix(outgoingLight, diffuseColor.rgb * 1.02, .05);\noutgoingLight *= mix(vec3(1.04, 1.03, .97), vec3(.8, .86, .9), cloudShadow(vGW, uWind));\n' + PAINT_LIGHT + GOUACHE_GLSL + '\n#include <opaque_fragment>');
+      .replace('#include <opaque_fragment>', 'outgoingLight *= mix(vec3(.84, .95, .89), vec3(1.24, 1.19, .93), vWave);\noutgoingLight = mix(outgoingLight, diffuseColor.rgb * 1.04, .06);\noutgoingLight *= mix(vec3(1.05, 1.04, .97), vec3(.82, .88, .92), cloudShadow(vGW, uWind));\n' + PAINT_LIGHT + GOUACHE_GLSL + '\n#include <opaque_fragment>');
     matteShader(sh);
   };
-  m.customProgramCacheKey = () => 'meadow-grass-v24';
+  m.customProgramCacheKey = () => 'meadow-grass-v32';
   return m;
 }
 
@@ -83,64 +88,44 @@ export function createMeadow(ctx) {
   const ground = (x, z) => terrain.at(x, z);
   const clearTrail = (x, z, pad) => { trailInfo(x, z, ti); return ti.d > ti.w + pad; };
 
-  // 树木布局
+  // 树木布局：整片山坡仅保留长椅后方的“世界树”，其余树木全部清除，让风浪草地铺满山坡
   const trees = { pine: [], oak: [], birch: [] };
   const placed = [];
-  const addTree = (kind, x, z, s) => {
-    let y = ground(x, z);
-    for (let i = 0; i < 6; i++) { const a = i * 1.047; y = Math.min(y, ground(x + Math.cos(a) * 0.4 * s, z + Math.sin(a) * 0.4 * s)); }
-    const t = { kind, x, y: y - 0.05, z, s, ry: R() * 6.28 };
-    trees[kind].push(t); placed.push(t);
-    return t;
-  };
-  const hero = addTree('oak', HILLTOP.x - 0.8, HILLTOP.z - 1.0, 1.12);
-  const fixed = [
-    // 林间与山丘：自然错落的阔叶乔木与迎风斜生树，告别灰白直杆树干与稀疏松树
-    ['pine', -13.0, -20.5, 0.96], ['pine', -11.8, -17.6, 0.86], ['pine', -2.6, -27.2, 1.02], ['pine', 0.4, -26.2, 0.92],
-    ['pine', 3.6, -23.8, 0.95], ['pine', 5.2, -21.4, 0.84],
-    // 外海西侧崖顶迎风乔木，丰富海岸天际线
-    ['pine', -10.8, -11.8, 0.82], ['pine', -9.4, -14.8, 0.78],
-    ['oak', 1.8, -21.6, 0.88], ['oak', -5.4, -18.2, 0.86],
-    ['birch', -1.8, -19.6, 0.90], ['birch', -0.4, -21.0, 0.82], ['birch', 3.8, -18.4, 0.88], ['birch', 4.8, -19.6, 0.78],
-    ['birch', -10.4, -15.8, 0.84], ['birch', -4.8, -26.0, 0.92], ['birch', 5.8, -16.8, 0.82],
-    // 05/06 路径向阳侧大树：晨光下在草甸与林间小径上投出清晰的斑驳树影
-    ['oak', -9.2, -8.6, 1.0], ['birch', -7.4, -12.8, 0.96],
-    // 12 鸟瞰左侧绿坡林团（消除左坡光秃绿地感，增加高低错落层次）
-    ['oak', -12.6, -13.6, 1.02], ['pine', -14.2, -15.2, 0.92], ['birch', -11.4, -17.8, 0.88],
-    ['oak', -13.8, -19.2, 0.98], ['pine', -9.8, -20.6, 0.90], ['birch', -12.4, -22.0, 0.84],
-  ];
-  for (const [k, x, z, s] of fixed) addTree(k, x, z, s);
-  const dabOak = canopyTreeGeo(0, 73);
-  const dabTall = canopyTreeGeo(1, 89);
-  const dabLean = canopyTreeGeo(4, 137);
+  const hx = HILLTOP.x - 1.1, hz = HILLTOP.z - 1.35;
+  let hy = ground(hx, hz);
+  for (let i = 0; i < 8; i++) { const a = i * 0.7854; hy = Math.min(hy, ground(hx + Math.cos(a) * 0.85, hz + Math.sin(a) * 0.85)); }
+  const hero = { kind: 'oak', x: hx, y: hy - 0.12, z: hz, s: 1.0, ry: 0.42 };
+  trees.oak.push(hero); placed.push(hero);
+
+  const wt = worldTreeGeo(2026);
   const kinds = {
-    oak: { trunk: dabOak.trunk, leaves: dabOak.leaves, r: 0.34, h: 5.4, scaleK: 1.32 },
-    birch: { trunk: dabTall.trunk, leaves: dabTall.leaves, r: 0.28, h: 5.0, scaleK: 1.24 },
-    pine: { trunk: dabLean.trunk, leaves: dabLean.leaves, r: 0.30, h: 5.1, scaleK: 1.26 },
+    oak: { trunk: wt.trunk, leaves: wt.leaves, r: wt.trunkR, h: wt.topY, scaleK: 1.0 },
   };
   const trunkMat = solidMaterial('bark', { strata: 0.65, bark: 1 });
-  const dabTreeMat = leafMaterial(wind, { amp: 0.06, key: 'moak', cards: true, lake: 3, map: dabTexture() });
+  const dabTreeMat = leafMaterial(wind, { amp: 0.07, key: 'worldtree', cards: true, lake: 3, map: dabTexture() });
   const q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0), col = new THREE.Color();
-  const treeTints = [
-    [0.74, 0.88, 0.78], [0.66, 0.84, 0.84], [0.92, 0.94, 0.76], [0.78, 0.90, 0.82], [1.00, 0.96, 0.80],
-  ];
-  for (const k of Object.keys(trees)) {
-    const G = kinds[k];
-    const set = (t, i, m) => {
-      q.setFromAxisAngle(Y, t.ry);
-      m.compose(p.set(t.x, t.y, t.z), q, sc.set(t.s * G.scaleK, t.s * G.scaleK * (0.94 + (i % 3) * 0.06), t.s * G.scaleK));
-    };
-    out.add(instanced(G.trunk, trunkMat, trees[k], set, { cast: true }));
-    out.add(instanced(G.leaves, dabTreeMat, trees[k], (t, i, m, im) => {
-      set(t, i, m);
-      const tt = treeTints[(i + (k === 'oak' ? 0 : k === 'birch' ? 2 : 3)) % treeTints.length];
-      im.setColorAt(i, col.setRGB(tt[0], tt[1], tt[2]));
-    }, { cast: true }));
-    for (const t of trees[k]) {
-      colliders.push({ type: 'circle', x: t.x, z: t.z, r: G.r * t.s + 0.05, tag: 'tree' });
-      occluders.push({ x: t.x, z: t.z, r: G.r * t.s + 0.15, y0: t.y - 1, y1: t.y + G.h * t.s * 0.5 });
-    }
-  }
+  const wtGroup = new THREE.Group(); wtGroup.name = 'worldTree';
+  wtGroup.position.set(hero.x, hero.y, hero.z);
+  wtGroup.rotation.y = hero.ry;
+  const wtTrunk = new THREE.Mesh(wt.trunk, trunkMat);
+  wtTrunk.castShadow = wtTrunk.receiveShadow = true;
+  const wtLeaves = new THREE.Mesh(wt.leaves, dabTreeMat);
+  wtLeaves.castShadow = wtLeaves.receiveShadow = true;
+  wtGroup.add(wtTrunk, wtLeaves);
+  out.add(wtGroup);
+  colliders.push({ type: 'circle', x: hero.x, z: hero.z, r: wt.trunkR + 0.08, tag: 'worldTree' });
+  occluders.push({ x: hero.x, z: hero.z, r: wt.trunkR + 0.15, y0: hero.y - 1, y1: hero.y + wt.topY * 0.6 });
+
+  // 转换世界树可站立枝干到世界坐标，供自由攀爬与枝头站立使用
+  const cy = Math.cos(hero.ry), sy = Math.sin(hero.ry);
+  const toW = (lx, ly, lz) => [hero.x + lx * cy + lz * sy, hero.y + ly, hero.z - lx * sy + lz * cy];
+  const worldTree = {
+    x: hero.x, y: hero.y, z: hero.z, trunkR: wt.trunkR, topY: hero.y + wt.topY,
+    branches: wt.branches.map((b) => {
+      const a = toW(b.ax, b.ay, b.az), e = toW(b.bx, b.by, b.bz);
+      return { ax: a[0], ay: a[1], az: a[2], bx: e[0], by: e[1], bz: e[2], r: b.r };
+    }),
+  };
 
   // 橡树下的木长凳
   const benchX = hero.x + 1.6, benchZ = hero.z + 1.3;
@@ -216,7 +201,7 @@ export function createMeadow(ctx) {
 
   // 手绘叶簇灌木（沿用湖区 Shadeland 叶簇做法，告别纸片/团块感）
   const bushes = [];
-  for (let tries = 0; tries < 1500 && bushes.length < 36; tries++) {
+  for (let tries = 0; tries < 400 && bushes.length < 6; tries++) {
     const x = MEADOW.x + (R() * 2 - 1) * (MEADOW.rx + 1.5), z = MEADOW.z + (R() * 2 - 1) * (MEADOW.rz + 1.5);
     if (meadowWeight(x, z) < 0.55 || !clearTrail(x, z, 0.95) || nearTree(x, z, 0.75) || ground(x, z) < 1.8) continue;
     if (rocks.some((r) => Math.hypot(r.x - x, r.z - z) < r.s * 1.1 + 0.7)) continue;
@@ -515,5 +500,5 @@ export function createMeadow(ctx) {
       im.count = n; im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true;
     }
   };
-  return { group: out, trees, hero, bench, rocks, cull, counts: { grass: grassCount, daisies: daisies.length, wild: wild.length, trees: placed.length } };
+  return { group: out, trees, hero, worldTree, bench, rocks, cull, counts: { grass: grassCount, daisies: daisies.length, wild: wild.length, trees: placed.length } };
 }
