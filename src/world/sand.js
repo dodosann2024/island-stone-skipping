@@ -16,7 +16,7 @@ function enhanceSand(m, seabed = false) {
       #include <project_vertex>
       vSandW = (modelMatrix * vec4(transformed, 1.)).xyz;
       vSandN = normalize(mat3(modelMatrix) * objectNormal);`);
-    sh.fragmentShader = 'varying vec3 vSandW; varying vec3 vSandN; uniform sampler2D uRockMap; uniform sampler2D uRockBump;\n' + SHORE_GLSL + PAINT_GLSL + `
+    sh.fragmentShader = 'uniform float uLakeLook; varying vec3 vSandW; varying vec3 vSandN; uniform sampler2D uRockMap; uniform sampler2D uRockBump;\n' + SHORE_GLSL + PAINT_GLSL + `
 vec3 triCore(sampler2D t, vec3 p, vec3 n, float sc){
   vec3 w = pow(abs(n), vec3(4.)); w /= max(w.x + w.y + w.z, 1e-4);
   return texture2D(t, p.zy * sc).rgb * w.x + texture2D(t, p.xz * sc).rgb * w.y + texture2D(t, p.xy * sc).rgb * w.z;

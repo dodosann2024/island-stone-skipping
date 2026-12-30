@@ -266,6 +266,51 @@ export function createGrotto(ctx) {
     }, { cast: true }));
   }
 
+  // 洞口地面：用不规则泥土石面盖住斜向接缝
+  {
+    const floorG = new Geo();
+    const NU = 28, NV = 22;
+    const vA = CAVE.v0 - 6.2, vB = CAVE.v0 + 3.2;
+    const idx = [];
+    const fc = new THREE.Color(), dirt = C(0xb59a74), dirtD = C(0x8d7658), stone = C(0xa89880);
+    for (let j = 0; j <= NV; j++) {
+      const tv = j / NV;
+      const v = lerp(vA, vB, tv);
+      for (let i = 0; i <= NU; i++) {
+        const tu = i / NU;
+        const edge = Math.sin(tu * Math.PI) * Math.sin(tv * Math.PI);
+        const u = lerp(-4.6, 4.6, tu) + (fbm2(tu * 4.2, tv * 3.1, 2) - 0.5) * 0.55 * (1 - edge);
+        const y = hAt(u, v) + 0.012 + edge * 0.028;
+        const n = fbm2(u * 1.3, v * 1.3, 2);
+        fc.copy(C(0x7f8a52)).lerp(C(0x9aa066), 0.35 + n * 0.4);
+        if (n > 0.68) fc.lerp(stone, 0.45);
+        floorG.v(-u, y, v, 0, 1, 0, fc);
+      }
+    }
+    for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) {
+      const p0 = j * (NU + 1) + i, p1 = p0 + NU + 1;
+      floorG.i.push(p0, p1, p0 + 1, p0 + 1, p1, p1 + 1);
+    }
+    const fm = new THREE.Mesh(floorG.build(), solidMaterial('caveFloorPatch', { strata: 0.35, rock: 0.15 }));
+    fm.receiveShadow = true;
+    frame.add(fm);
+  }
+
+  // 洞顶外缘：小块错落断裂岩，打破平整岩壁
+  {
+    const crown = [rockGeo(41, 1), rockGeo(53, 1), rockGeo(67, 1)];
+    const crownRocks = [
+      [-2.2, CAVE.floor + 5.05, CAVE.v0 - 1.7, 0.72, 0.38, 0.58],
+      [-0.4, CAVE.floor + 5.35, CAVE.v0 - 2.0, 0.85, 0.42, 0.64],
+      [1.5, CAVE.floor + 5.15, CAVE.v0 - 1.8, 0.7, 0.36, 0.55],
+      [3.1, CAVE.floor + 4.7, CAVE.v0 - 1.6, 0.62, 0.32, 0.5],
+      [-3.6, CAVE.floor + 4.45, CAVE.v0 - 1.9, 0.66, 0.34, 0.52],
+    ];
+    crownRocks.forEach(([u, y, v, sx, sy, sz], i) => {
+      rocks.add(crown[i % crown.length], M4(-u, y, v, sx, sy, sz, i * 0.9, 0.1 * (i % 2 ? 1 : -1), 0.08), rockColor(0x9c8a72, 0.45));
+    });
+  }
+
   // ---------- 崖壁岩石与瀑布阶梯 ----------
   const nearCave = (u, v, pad = 0) => Math.abs(u) < CAVE.half + 1.6 + pad && v < CAVE.v1 + 4;
   const nearFalls = (u, v, w = 3.6) => { const [fu, fv] = FALLS.q(u, v); return Math.abs(fu) < w && fv > -3 && fv < 14; };
@@ -1107,7 +1152,7 @@ export function createGrotto(ctx) {
     vines.card(vo, va, vb, s, s, vcol, vn, sway, 2);
     vines.s[base + 2] = vines.s[base + 3] = 0;
   };
-  for (const v of [CAVE.v1 + 0.15]) for (let i = 0; i < 44; i++) {
+  for (const v of []) for (let i = 0; i < 44; i++) {
     const a = 0.18 + R() * 0.64;
     const [u, y] = archPt(clamp(v, CAVE.v0, CAVE.v1), a, 0.05);
     const s = Math.abs(u) > 1.8 ? 0.7 + R() * 0.35 : 0.6 + R() * 0.4;
@@ -1119,7 +1164,7 @@ export function createGrotto(ctx) {
     const [u, y] = archPt(CAVE.v1, a, 0.0);
     puff(vines, R, -u, y + 0.05, CAVE.v1 + 0.25, 0.35, 0.22, 0.3, palette(0x4a842c, 0x7cb03c, 0xb4d65a), { cards: 6, card: 0.4, core: false, sway: 0.4 });
   }
-  for (let i = 0; i < 22; i++) {
+  for (let i = 0; i < 0; i++) {
     const v = lerp(CAVE.v0 + 1.5, CAVE.v1 + 0.1, R());
     const a = 0.1 + R() * 0.8;
     const [u, y] = archPt(v, a, -0.02);
@@ -1127,7 +1172,7 @@ export function createGrotto(ctx) {
     const len = Math.abs(u) > 1.7 ? 0.8 + R() * 1.5 : Math.max(0.2, Math.min(room, 0.3 + R() * 0.7));
     vine(u, y, v, Math.min(len, y - CAVE.floor - 0.1));
   }
-  for (const v of [CAVE.v1 + 0.3]) for (let i = 0; i < 16; i++) {
+  for (const v of []) for (let i = 0; i < 16; i++) {
     const a = 0.12 + R() * 0.76;
     const [u, y] = archPt(clamp(v, CAVE.v0, CAVE.v1), a, 0.15);
     const len = Math.abs(u) > 1.8 ? 1.0 + R() * 1.6 : 0.3 + R() * 0.6;
@@ -1147,7 +1192,7 @@ export function createGrotto(ctx) {
     frond(vines, vo, vd, len, 0.48, 0.24, 1.15, vcol, 0.65);
   }
   // 洞口两侧垂下的棕榈叶
-  for (const sg of [-1, 1]) for (let i = 0; i < 4; i++) {
+  for (const sg of []) for (let i = 0; i < 4; i++) {
     const [u, y] = archPt(CAVE.v1, sg < 0 ? 0.22 + R() * 0.1 : 0.68 + R() * 0.1, 0.1);
     vo.set(-u, y, CAVE.v1 + 0.2 + R() * 0.3);
     vd.set(sg * 0.8, 0, (R() - 0.5) * 0.8).normalize();
@@ -1417,7 +1462,10 @@ export function createGrotto(ctx) {
     [-2.4, CAVE.v0 - 0.2, 1.3, CAVE.height + 1.1], [0.0, CAVE.v0 - 0.1, 1.45, CAVE.height + 1.35],
     [2.5, CAVE.v0 - 0.2, 1.3, CAVE.height + 1.05], [4.1, CAVE.v0 - 2.0, 1.4, 0], [5.4, CAVE.v0 - 2.9, 1.45, 0],
   ];
-  const entryBushPts = entryBushes.map(([eu, ev, es, dy]) => [eu, (dy > 2 ? CAVE.floor + dy : Math.max(hAt(eu, ev), CAVE.floor) + dy) - 0.15, ev, es]);
+  const entryBushPts = entryBushes.map(([eu, ev, es, dy]) => [eu, (dy > 2 ? CAVE.floor + dy : Math.max(hAt(eu, ev), CAVE.floor) + dy) - 0.15, ev, es]).filter(([u, , v]) => {
+    const [x, z] = G.w(u, v);
+    return Math.hypot(x - 2.5, z + 14.5) > 3.6;
+  });
   const entryBushM = leafMaterial(wind, { amp: 0.04, key: 'ebush', cards: true, lake: 2, map: dabTexture() });
   for (let bk = 0; bk < 2; bk++) {
     const sub = entryBushPts.filter((_, i) => i % 2 === bk);

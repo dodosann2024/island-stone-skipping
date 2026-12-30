@@ -6,20 +6,20 @@ import { GROTTO, lakeD } from './expansionLayout.js';
 
 export const TIME_PRESETS = {
   morning: {
-    label: '清晨', sun: [-0.62, 0.38, 0.72], sunColor: 0xffe0b8, sunI: 2.75,
-    hemiSky: 0xc8e2fc, hemiGround: 0x8a7860, hemiI: 0.98,
+    label: '清晨', sun: [-0.62, 0.38, 0.72], sunColor: 0xffe0b8, sunI: 2.5,
+    hemiSky: 0xcfe4fa, hemiGround: 0xa89274, hemiI: 1.28,
     top: 0x3f8fd2, horizon: 0xeedfcf, cloud: 0xfff4e4, cloudShade: 0xa9b8d8,
     shallow: 0x62d6c4, mid: 0x26aec0, deep: 0x1f68a8, exposure: 1.02, fill: [0.028, 0.042, 0.062],
   },
   noon: {
-    label: '正午', sun: [-0.35, 0.8, 0.5], sunColor: 0xfff3dc, sunI: 2.8,
-    hemiSky: 0xc2e2ff, hemiGround: 0x8e7c64, hemiI: 1.02,
+    label: '正午', sun: [-0.35, 0.8, 0.5], sunColor: 0xfff3dc, sunI: 2.55,
+    hemiSky: 0xc8e6ff, hemiGround: 0xae9a78, hemiI: 1.32,
     top: 0x3b8fd8, horizon: 0xd6ecf4, cloud: 0xffffff, cloudShade: 0xaec4e4,
     shallow: 0x6ae4d2, mid: 0x26bccb, deep: 0x1f6cb0, exposure: 1.02, fill: [0.03, 0.05, 0.065],
   },
   dusk: {
-    label: '黄昏', sun: [-0.98, 0.12, -0.18], sunColor: 0xffa060, sunI: 2.85,
-    hemiSky: 0xe4a8b0, hemiGround: 0x684e58, hemiI: 0.84,
+    label: '黄昏', sun: [-0.98, 0.12, -0.18], sunColor: 0xffa060, sunI: 2.65,
+    hemiSky: 0xe8b0b4, hemiGround: 0x806068, hemiI: 1.08,
     top: 0x3e4c8e, horizon: 0xf6a474, cloud: 0xffb890, cloudShade: 0x8a6a9a,
     shallow: 0x6e8e9c, mid: 0x4a6a92, deep: 0x2c3e70, exposure: 1.05, dusk: 1, fill: [0.05, 0.035, 0.05],
   },
@@ -32,6 +32,7 @@ float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
 float fbm(vec2 p){ float s=0., a=.5; for(int i=0;i<5;i++){ s+=a*noise(p); p=p*2.03+17.1; a*=.5; } return s; }
 `;
 
+let currentTime = null;
 export function createOcean(scene, renderer) {
   const U = {
     uTime: { value: 0 },
@@ -358,7 +359,7 @@ export function createOcean(scene, renderer) {
   sun.shadow.bias = -0.00035;
   sun.shadow.normalBias = 0.032;
   sun.shadow.radius = 2.0;
-  sun.shadow.intensity = 1.0;
+  sun.shadow.intensity = 0.78;
   scene.add(sun, sun.target);
   const hemi = new THREE.HemisphereLight(0xffffff, 0x888888, 1.2);
   scene.add(hemi);
@@ -389,7 +390,8 @@ export function createOcean(scene, renderer) {
     sun.color.set(t.sunColor); sun.intensity = t.sunI;
     hemi.color.set(t.hemiSky); hemi.groundColor.set(t.hemiGround); hemi.intensity = t.hemiI;
     scene.fog.color.set(t.horizon);
-    bounce.color.set(t.hemiSky); bounce.intensity = t.dusk ? 0.16 : 0.20;
+    bounce.color.set(t.hemiSky); bounce.intensity = t.dusk ? 0.22 : 0.28;
+    currentTime = t;
     bounce.position.set(-t.sun[0] * 20, 12, -t.sun[2] * 20);
     renderer.toneMappingExposure = t.exposure;
   }
@@ -403,7 +405,18 @@ export function createOcean(scene, renderer) {
     const [lu, lv] = GROTTO.l(camera.position.x, camera.position.z);
     const lakeAway = THREE.MathUtils.smoothstep(Math.hypot(camera.position.x + 4, Math.min(0, camera.position.z + 6)), 30, 45);
     const lk = (1 - THREE.MathUtils.smoothstep(lakeD(lu, lv), 45, 80)) * Math.max(lakeAway, THREE.MathUtils.smoothstep(lv, -24, -12));
-    scene.fog.near = 42 + 78 * lk; scene.fog.far = 220 + 380 * lk;
+    // 大湖区域恢复 v29 的光照、雾与调色；岛上使用更通透的阴影填充
+    const lakeLook = THREE.MathUtils.smoothstep(lk, 0.35, 0.8);
+    paintU.uLakeLook.value = lakeLook;
+    const t = currentTime;
+    const v29sun = t.dusk ? 2.5 : (t.sunI > 2.52 && !t.dusk ? 2.4 : 2.35);
+    const v29hemi = t.dusk ? 1.2 : (t.label === '正午' ? 1.45 : 1.4);
+    sun.intensity = THREE.MathUtils.lerp(t.sunI, t.dusk ? 2.5 : t.label === '正午' ? 2.4 : 2.35, lakeLook);
+    hemi.intensity = THREE.MathUtils.lerp(t.hemiI, v29hemi, lakeLook);
+    sun.shadow.intensity = THREE.MathUtils.lerp(0.78, 0.9, lakeLook);
+    bounce.intensity = THREE.MathUtils.lerp(t.dusk ? 0.22 : 0.28, t.dusk ? 0.25 : 0.3, lakeLook);
+    scene.fog.near = THREE.MathUtils.lerp(42, 50, lakeLook) + THREE.MathUtils.lerp(78, 70, lakeLook) * lk;
+    scene.fog.far = THREE.MathUtils.lerp(220, 260, lakeLook) + THREE.MathUtils.lerp(380, 340, lakeLook) * lk;
     // 56m 阴影范围覆盖整座主岛与草甸林区，并按纹素对齐避免闪烁
     const texel = (2 * SH) / sm;
     const fx = focus.x, fz = focus.z;

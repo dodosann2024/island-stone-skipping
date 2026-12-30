@@ -223,55 +223,33 @@ export function createDecor(island) {
     // 1. 篝火区：对侧浮木坐凳、劈柴堆、沙滩浮木与海边细石（不移动原有交互物体）
     const fx = island.campfire.x, fz = island.campfire.z;
     const slx = fx + 1.48, slz = fz - 0.72, sly = gt(slx, slz);
-    // 不规则变径风化灰褐浮木（Geo.limb 扭曲枝干 + 树皮纹路，非光滑圆柱）
+    // 少量粗壮、浅灰褐的风化浮木
     const driftG = new Geo();
-    const dGrey = new THREE.Color(0x887f74), dDark = new THREE.Color(0x6c635a), dPale = new THREE.Color(0x9c9387);
-    const barkColor = (c, t, a) => { const f = 0.84 + 0.24 * Math.sin(t * 17 + a * 3) + 0.12 * Math.cos(a * 5 - t * 9); c.multiplyScalar(f); };
-    const knotR = (t, a) => 1 + 0.16 * Math.sin(t * 14 + 0.7) * Math.cos(a * 2) + 0.1 * Math.cos(a * 3 + t * 8);
-    // 篝火旁主浮木坐凳（粗根渐细、微弯分杈）
+    const dPale = new THREE.Color(0xc4b49a), dWarm = new THREE.Color(0xb5a48c);
+    const barkColor = (c, t, a) => { const f = 0.92 + 0.10 * Math.sin(t * 11 + a * 2.2) + 0.05 * Math.cos(a * 4 - t * 6); c.multiplyScalar(f); };
+    const knotR = (t, a) => 1 + 0.10 * Math.sin(t * 9 + 0.4) * Math.cos(a * 2) + 0.06 * Math.cos(a * 3 + t * 5);
     driftG.limb([
-      [slx - 0.62, sly + 0.06, slz - 0.42],
-      [slx - 0.22, sly + 0.14, slz - 0.14],
-      [slx + 0.22, sly + 0.12, slz + 0.18],
-      [slx + 0.58, sly + 0.08, slz + 0.44],
-      [slx + 0.84, sly + 0.02, slz + 0.62],
-    ], 0.15, 0.045, dGrey, 10, 7, barkColor, knotR);
+      [slx - 0.78, sly + 0.10, slz - 0.46],
+      [slx - 0.28, sly + 0.20, slz - 0.16],
+      [slx + 0.26, sly + 0.19, slz + 0.18],
+      [slx + 0.78, sly + 0.11, slz + 0.50],
+    ], 0.24, 0.16, dPale, 12, 8, barkColor, knotR);
     driftG.limb([
-      [slx + 0.18, sly + 0.11, slz + 0.15],
-      [slx + 0.46, sly + 0.09, slz - 0.06],
-      [slx + 0.74, sly + 0.03, slz - 0.16],
-    ], 0.068, 0.018, dPale, 8, 6, barkColor, knotR);
-    driftG.limb([
-      [slx - 0.34, sly + 0.11, slz - 0.22],
-      [slx - 0.56, sly + 0.06, slz - 0.02],
-      [slx - 0.72, sly + 0.01, slz + 0.12],
-    ], 0.055, 0.016, dDark, 7, 6, barkColor, knotR);
-    island.colliders.push({ type: 'circle', x: slx, z: slz, r: 0.38, tag: 'driftSeat' });
+      [slx + 0.30, sly + 0.16, slz + 0.16],
+      [slx + 0.62, sly + 0.12, slz - 0.10],
+      [slx + 0.92, sly + 0.06, slz - 0.28],
+    ], 0.13, 0.08, dWarm, 8, 7, barkColor, knotR);
+    island.colliders.push({ type: 'circle', x: slx, z: slz, r: 0.42, tag: 'driftSeat' });
 
-    // 沙滩散落的扭曲风化枯枝浮木
-    const branches = [
-      [[-6.9, 8.0], [-6.45, 8.28], [-6.02, 8.42], [-5.68, 8.62], 0.075, 0.018, dPale],
-      [[-2.55, 8.55], [-2.18, 8.66], [-1.76, 8.52], [-1.45, 8.40], 0.062, 0.015, dGrey],
-      [[-7.35, 6.2], [-7.12, 6.62], [-6.88, 6.95], [-6.70, 7.22], 0.068, 0.016, dDark],
-    ];
-    for (const [p1, p2, p3, p4, r0, r1, col] of branches) {
-      const pts = [p1, p2, p3, p4].map(([x, z], idx) => [x, gt(x, z) + (idx === 1 || idx === 2 ? 0.055 : 0.02), z]);
-      driftG.limb(pts, r0, r1, col, 8, 6, barkColor, knotR);
+    // 沙滩上两段粗短风化浮木
+    for (const [p1, p2, p3, r0, r1, col] of [
+      [[-6.7, 8.05], [-6.15, 8.32], [-5.55, 8.48], 0.16, 0.11, dPale],
+      [[-2.45, 8.62], [-1.95, 8.48], [-1.42, 8.30], 0.14, 0.09, dWarm],
+    ]) {
+      const pts = [p1, p2, p3].map(([x, z], idx) => [x, gt(x, z) + (idx === 1 ? 0.10 : 0.06), z]);
+      driftG.limb(pts, r0, r1, col, 8, 7, barkColor, knotR);
     }
 
-    // 篝火原木旁不规则劈柴小堆（灰褐深木色，非亮橙圆柱）
-    const wx = fx - 1.15, wz = fz + 0.85, wy = gt(wx, wz);
-    const sticks = [
-      [[-0.22, 0.04, -0.06], [0.24, 0.045, 0.05], 0.052, 0.036, dDark],
-      [[-0.20, 0.04, 0.08], [0.22, 0.042, 0.14], 0.048, 0.034, dGrey],
-      [[-0.18, 0.04, -0.14], [0.21, 0.04, -0.10], 0.045, 0.032, dPale],
-      [[-0.16, 0.105, -0.02], [0.20, 0.11, 0.08], 0.046, 0.030, dGrey],
-      [[-0.14, 0.105, -0.09], [0.19, 0.10, -0.03], 0.042, 0.028, dDark],
-    ];
-    for (const [a, b, r0, r1, col] of sticks) {
-      const mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5 + 0.01, (a[2] + b[2]) * 0.5];
-      driftG.limb([[wx + a[0], wy + a[1], wz + a[2]], [wx + mid[0], wy + mid[1], wz + mid[2]], [wx + b[0], wy + b[1], wz + b[2]]], r0, r1, col, 6, 6, barkColor, knotR);
-    }
     const driftMesh = new THREE.Mesh(driftG.build(), solidMaterial('driftBark', { strata: 0.9, bark: 1 }));
     driftMesh.castShadow = driftMesh.receiveShadow = true;
     dress.add(driftMesh);

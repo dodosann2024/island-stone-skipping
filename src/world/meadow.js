@@ -104,7 +104,7 @@ export function createMeadow(ctx) {
     ['birch', -1.8, -19.6, 0.90], ['birch', -0.4, -21.0, 0.82], ['birch', 3.8, -18.4, 0.88], ['birch', 4.8, -19.6, 0.78],
     ['birch', -10.4, -15.8, 0.84], ['birch', -4.8, -26.0, 0.92], ['birch', 5.8, -16.8, 0.82],
     // 05/06 路径向阳侧大树：晨光下在草甸与林间小径上投出清晰的斑驳树影
-    ['oak', -4.2, -10.8, 1.05], ['birch', -7.4, -12.8, 0.96],
+    ['oak', -9.2, -8.6, 1.0], ['birch', -7.4, -12.8, 0.96],
     // 12 鸟瞰左侧绿坡林团（消除左坡光秃绿地感，增加高低错落层次）
     ['oak', -12.6, -13.6, 1.02], ['pine', -14.2, -15.2, 0.92], ['birch', -11.4, -17.8, 0.88],
     ['oak', -13.8, -19.2, 0.98], ['pine', -9.8, -20.6, 0.90], ['birch', -12.4, -22.0, 0.84],
@@ -221,6 +221,9 @@ export function createMeadow(ctx) {
     if (meadowWeight(x, z) < 0.55 || !clearTrail(x, z, 0.95) || nearTree(x, z, 0.75) || ground(x, z) < 1.8) continue;
     if (rocks.some((r) => Math.hypot(r.x - x, r.z - z) < r.s * 1.1 + 0.7)) continue;
     if (bushes.some((b) => Math.hypot(b.x - x, b.z - z) < 1.35) || hitsCollider(colliders, x, z, 0.75)) continue;
+    // 05 机位前景与小径旁留空，避免近处灌木糊成一团
+    if (Math.hypot(x - 2.5, z + 14.5) < 4.2 || Math.hypot(x - 1.2, z + 16.6) < 2.6) continue;
+    if (!clearTrail(x, z, 1.35)) continue;
     bushes.push({ x, y: ground(x, z) - 0.1, z, s: 0.85 + R() * 0.8, ry: R() * 6.28, k: bushes.length % 4 });
   }
   // 外海西侧山坡与岬角点缀抗风灌木，让外侧绿坡不再光秃

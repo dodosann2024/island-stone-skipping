@@ -390,19 +390,19 @@ export function leafMaterial(wind, { amp = 0.06, key = 'leaf', height = 0, side 
             float shadowK = smoothstep(.12, .78, sh2);
             float upK = Nw.y * .5 + .5;
             // 底部与背光面明显压暗，形成立体冠层体积感
-            float v = (clamp(side * .55 + .45, 0., 1.) * mix(.42, 1.0, shadowK) * .72 + upK * .28) * mix(.38, 1.02, smoothstep(.10, .75, open));
+            float v = (clamp(side * .5 + .5, 0., 1.) * mix(.68, 1.0, shadowK) * .78 + upK * .22) * mix(.62, 1.04, smoothstep(.10, .75, open));
             float dr = lf, dg = fract(lf * 7.31 + hs * 3.1);
             float vv = clamp(v + (dr - .5) * .22 + (hs - .5) * .08, 0., 1.);
-            vec3 cDeep = vec3(.11, .23, .20);
-            vec3 cShade = vec3(.18, .35, .25);
-            vec3 cMid = vec3(.25, .44, .21);
-            vec3 cLit = vec3(.48, .58, .28);
+            vec3 cDeep = vec3(.20, .34, .26);
+            vec3 cShade = vec3(.30, .46, .30);
+            vec3 cMid = vec3(.40, .56, .30);
+            vec3 cLit = vec3(.62, .72, .38);
             vec3 fc = mix(cDeep, cShade, smoothstep(.14, .34, vv));
             fc = mix(fc, cMid, smoothstep(.36, .58, vv));
             fc = mix(fc, cLit, smoothstep(.62, .84, vv));
             // 背光与底面补冷蓝青色阴影
             float cool = (1. - smoothstep(.15, .62, vv)) * (1. - upK * .55);
-            fc = mix(fc, vec3(.11, .24, .27), cool * .48);
+            fc = mix(fc, vec3(.22, .38, .36), cool * .32);
             fc *= vInstC * (.92 + .16 * dr);
             // 轻微受主光颜色影响（黄昏偏暖）
             vec3 lcN2 = LC / max(max(max(LC.r, LC.g), LC.b), 1e-3);
@@ -848,7 +848,7 @@ export const lakeRockPaint = (k, P = 'vSW', Nn = 'vSN', moss = 0.6) => `
 export const LAKE_HAZE = `
 {
   float hd = length(vViewPosition);
-  float hz = smoothstep(22., 60., hd) * .06 + smoothstep(60., 300., hd) * .2;
+  float hz = smoothstep(22., 60., hd) * .10 + smoothstep(55., 220., hd) * .42;
   outgoingLight = mix(outgoingLight, mix(vec3(.62, .72, .76), vec3(.7, .5, .45), uCaveDusk), hz);
 }`;
 

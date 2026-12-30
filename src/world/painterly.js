@@ -4,6 +4,7 @@ import * as THREE from 'three';
 export const paintU = {
   uPaintFill: { value: new THREE.Color(0.05, 0.07, 0.09) },
   uPaintWarm: { value: new THREE.Color(1, 0.95, 0.86) },
+  uLakeLook: { value: 0 },
 };
 
 export const PAINT_GLSL = /* glsl */`
@@ -35,15 +36,22 @@ export const GOUACHE_GLSL = /* glsl */`
   float gl0 = dot(outgoingLight, vec3(.299, .587, .114));
   float ga0 = max(dot(diffuseColor.rgb, vec3(.299, .587, .114)), .02);
   float gk = gl0 / ga0;
-  float gLit = smoothstep(.22, .92, gk);
-  // 柔和的分段明暗与冷暖分离（暗部偏冷紫蓝、亮部偏暖金）
-  float gBand = .42 * smoothstep(.16, .42, gk) + .58 * smoothstep(.54, .86, gk);
-  float gNew = mix(gk, mix(.21, max(gk, .95), gBand), .26 * smoothstep(.06, .26, gk));
-  outgoingLight *= clamp(gNew / max(gk, .05), .74, 1.30);
-  outgoingLight *= mix(vec3(.78, .85, 1.18), vec3(1.08, 1.02, .90), gLit);
-  // 柔和天光边缘轮廓与地面暖反射，消除模型感
+  float lkLook = uLakeLook;
+  // 岛上：保留冷暖分离，但抬高暗部，保持通透治愈
+  float gLitA = smoothstep(.22, .92, gk);
+  float gBandA = .42 * smoothstep(.16, .42, gk) + .58 * smoothstep(.54, .86, gk);
+  float gNewA = mix(gk, mix(.34, max(gk, .95), gBandA), .22 * smoothstep(.06, .26, gk));
+  vec3 outA = outgoingLight * clamp(gNewA / max(gk, .05), .82, 1.26);
+  outA *= mix(vec3(.86, .90, 1.12), vec3(1.06, 1.02, .92), gLitA);
   float gRim = pow(1. - clamp(abs(dot(normalize(normal), normalize(geometryViewDir))), 0., 1.), 2.8);
-  outgoingLight += diffuseColor.rgb * mix(vec3(.07, .09, .14), vec3(.14, .12, .08), gLit) * gRim * (.45 + .55 * gLit);
+  outA += diffuseColor.rgb * mix(vec3(.05, .07, .11), vec3(.12, .10, .07), gLitA) * gRim * (.45 + .55 * gLitA);
+  // 大湖：恢复 v29 的柔和分段明暗
+  float gLitB = smoothstep(.25, .95, gk);
+  float gBandB = .45 * smoothstep(.2, .42, gk) + .55 * smoothstep(.55, .85, gk);
+  float gNewB = mix(gk, mix(.35, max(gk, .9), gBandB), .2 * smoothstep(.1, .3, gk));
+  vec3 outB = outgoingLight * clamp(gNewB / max(gk, .05), .8, 1.25);
+  outB *= mix(vec3(.9, .92, 1.12), vec3(1.05, 1.01, .93), gLitB);
+  outgoingLight = mix(outA, outB, lkLook);
 }
 `;
 export function matte(m) {
@@ -51,7 +59,7 @@ export function matte(m) {
   return m;
 }
 export function matteShader(sh) {
-  sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_end>', MATTE_GLSL);
+  sh.fragmentShader = 'uniform float uLakeLook;\n' + sh.fragmentShader.replace('#include <lights_fragment_end>', MATTE_GLSL);
 }
 
 export const PAINT_LIGHT = /* glsl */`
