@@ -27,10 +27,13 @@ export class Geo {
     if (g.index) for (let k = 0; k < g.index.count; k++) this.i.push(base + g.index.getX(k));
     else for (let k = 0; k < P.count; k++) this.i.push(base + k);
   }
-  // 渐细的弯曲枝干
-  limb(pts, r0, r1, col, seg = 8, rad = 7, colorFn, rFn = null) {
+  // 渐细的弯曲枝干（支持沿枝干轴向连续 UV，用于手绘树皮防拉伸）
+  limb(pts, r0, r1, col, seg = 8, rad = 7, colorFn, rFn = null, uvScale = 0) {
     const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)));
     const fr = curve.computeFrenetFrames(seg, false);
+    const len = curve.getLength();
+    const circRep = uvScale ? Math.max(1, Math.round(Math.max(r0, 0.25) * 2.4 * uvScale)) : 1;
+    if (uvScale) this.hasUv = true;
     const base = this.p.length / 3, c = new THREE.Color(), P = new THREE.Vector3(), N = new THREE.Vector3();
     for (let s = 0; s <= seg; s++) {
       const t = s / seg; curve.getPointAt(t, P);
@@ -43,6 +46,10 @@ export class Geo {
         c.copy(col);
         if (colorFn) colorFn(c, t, a, x, y, z);
         this.v(x, y, z, N.x, N.y, N.z, c);
+        if (uvScale) {
+          this.uv[this.uv.length - 2] = (k / rad) * circRep;
+          this.uv[this.uv.length - 1] = t * len * 0.42 * uvScale;
+        }
         if (s < seg && k < rad) { const i0 = base + s * (rad + 1) + k, i1 = i0 + rad + 1; this.i.push(i0, i0 + 1, i1, i0 + 1, i1 + 1, i1); }
       }
     }
@@ -317,7 +324,21 @@ export function leafMaterial(wind, { amp = 0.06, key = 'leaf', height = 0, side 
           vColor.xyz *= mix(vec3(1.), instanceColor.xyz, step(.99, color.r) * step(.99, color.g));
         #endif`);
     sh.fragmentShader = 'uniform vec4 uClimbFade;\nuniform vec3 uPaintFill; uniform sampler2D uBrush; varying vec3 vLW; varying vec3 vInstC;\n' + sh.fragmentShader
-      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= .88 + .24 * texture2D(uBrush, vLW.xz * 1.3 + vLW.y * .9).r;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        if (uClimbFade.w > 0.02) {
+          vec3 _ab = uClimbFade.xyz - cameraPosition;
+          float _len = length(_ab);
+          if (_len > 0.2) {
+            vec3 _ap = vLW - cameraPosition;
+            float _t = clamp(dot(_ap, _ab) / (_len * _len), 0.0, 1.0);
+            float _d = length(_ap - _ab * _t);
+            if ((_t > 0.0 && _t < 0.96 && _d < 2.05) || length(_ap) < 2.35) {
+              float _k = (1.0 - smoothstep(0.55, 2.25, min(_d, length(_ap)))) * uClimbFade.w;
+              if (_k > 0.16) discard;
+            }
+          }
+        }
+        diffuseColor.rgb *= .88 + .24 * texture2D(uBrush, vLW.xz * 1.3 + vLW.y * .9).r;`)
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
       .replace('#include <opaque_fragment>', PAINT_LIGHT + GOUACHE_GLSL + '\n#include <opaque_fragment>');
     matteShader(sh);
@@ -861,15 +882,16 @@ export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, ba
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, paintU);
     if (useR) Object.assign(sh.uniforms, caveUniforms());
-    sh.vertexShader = 'varying vec3 vSW; varying vec3 vSN; varying vec3 vSL; varying float vSY;\n' + sh.vertexShader.replace('#include <project_vertex>', `
+    sh.vertexShader = 'varying vec3 vSW; varying vec3 vSN; varying vec3 vSL; varying float vSY; varying vec2 vSUv;\n' + sh.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
       #ifdef USE_INSTANCING
         mat4 sm = modelMatrix * instanceMatrix;
       #else
         mat4 sm = modelMatrix;
       #endif
-      vSW = (sm * vec4(transformed, 1.)).xyz; vSN = normalize(mat3(sm) * objectNormal); vSL = transformed + vec3(0., sm[3].x * 1.7 + sm[3].z * 2.3, 0.); vSY = transformed.y;`);
-    sh.fragmentShader = 'varying vec3 vSW; varying vec3 vSN; varying vec3 vSL; varying float vSY;\n' + PAINT_GLSL + (useR ? ROCK_GLSL : '') + sh.fragmentShader
+      vSW = (sm * vec4(transformed, 1.)).xyz; vSN = normalize(mat3(sm) * objectNormal); vSL = transformed + vec3(0., sm[3].x * 1.7 + sm[3].z * 2.3, 0.); vSY = transformed.y;
+      ${bark === 2 ? 'vSUv = uv;' : 'vSUv = vec2(0.);'}`);
+    sh.fragmentShader = 'varying vec3 vSW; varying vec3 vSN; varying vec3 vSL; varying float vSY; varying vec2 vSUv;\n' + PAINT_GLSL + (useR ? ROCK_GLSL : '') + sh.fragmentShader
       .replace('#include <color_fragment>', `
         #include <color_fragment>
         float rockH = 0.;
@@ -879,15 +901,27 @@ export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, ba
           c *= mix(vec3(1.), uPaintWarm, .3);
           ${moss ? `float mn = pNoise(vSW * 1.5) ; c = mix(c, vec3(.2, .32, .08), smoothstep(.5, .9, normalize(vSN).y) * smoothstep(.4, .7, mn) * ${moss.toFixed(2)});` : ''}
           ${rock ? `vec4 rs = ${lake === 2 ? 'shoreRockShade(vSW, normalize(vSN), diffuseColor.rgb)' : (lake ? 'lakeRock' : 'rockShade') + '(vSW, normalize(vSN), diffuseColor.rgb, ' + rock.toFixed(2) + ')'}; c = rs.rgb; rockH = rs.a;` : ''}
-          ${bark ? `vec3 bw = triW(normalize(vSN));
-            float gr = triS(uBark, vSW, bw, ${bark > 1 ? '1.75' : '.9'}).r;
-            vec3 ridge = c * vec3(${bark > 1 ? '1.18, 1.08, .94' : '1.35, 1.15, .9'}), groove = c * vec3(${bark > 1 ? '.62, .56, .52' : '.42, .38, .45'});
+          ${bark === 2 ? `// 世界树沿枝干 UV 轴向手绘树皮：均匀尺度、柔和暖棕木纹，无黑色长条纹与浅色斑块
+            vec2 buv = vec2(vSUv.x * 3.2, vSUv.y * 1.15);
+            float warpB = (rN(vec2(buv.x * 0.6, buv.y * 0.8)) - 0.5) * 0.52;
+            float b1 = rN(vec2((buv.x + warpB) * 2.8, buv.y * 0.55));
+            float b2 = rN(vec2((buv.x - warpB * 0.5) * 5.8 + 4.1, buv.y * 1.25));
+            float b3 = rN(vec2(buv.x * 11.5 + 1.7, buv.y * 3.0));
+            float gr = clamp(b1 * 0.52 + b2 * 0.34 + b3 * 0.14, 0.0, 1.0);
+            vec3 groove = c * vec3(0.64, 0.56, 0.50);
+            vec3 ridge  = c * vec3(1.28, 1.16, 1.01);
+            c = mix(groove, ridge, smoothstep(0.26, 0.74, gr));
+            float rootM = (1. - smoothstep(0.0, 0.85, vSY + (rN(vSW.xz * 2.5) - .5) * .4)) * smoothstep(0.25, 0.7, normalize(vSN).y);
+            c = mix(c, vec3(.22, .31, .12), rootM * .42);
+            rockH = gr;` : (bark ? `vec3 bw = triW(normalize(vSN));
+            float gr = triS(uBark, vSW, bw, .9).r;
+            vec3 ridge = c * vec3(1.35, 1.15, .9), groove = c * vec3(.42, .38, .45);
             c = mix(groove, ridge, smoothstep(.25, .8, gr));
             float lich = smoothstep(.7, .78, rN(vSW.xz * 3. + vSW.y * 2.));
             c = mix(c, vec3(.3, .32, .2), lich * .2);
             float rootM = (1. - smoothstep(.0, .7, vSY + (rN(vSW.xz * 4.) - .5) * .5)) * smoothstep(.3, .6, gr + .1);
             c = mix(c, vec3(.13, .22, .05), rootM * .7);
-            rockH = gr;` : ''}
+            rockH = gr;` : '')}
           ${birch ? `vec2 bq = vec2(vSL.x + vSL.z * .7, vSL.y);
             float warp = rN(bq * vec2(3., 2.)) * .5;
             float ry = bq.y * 5.5 + warp;
@@ -908,7 +942,7 @@ export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, ba
           diffuseColor.rgb = c;
         }`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + 'roughnessFactor = 1.;')
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + (rock || bark ? ROCK_BUMP : ''))
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + (rock || bark === 1 ? ROCK_BUMP : ''))
       .replace('#include <opaque_fragment>', PAINT_LIGHT + GOUACHE_GLSL
         + (cave ? '\noutgoingLight += (diffuseColor.rgb * .8 + .1) * mix(uCaveSun, vec3(.7, 1., .9), .35) * caveCaustic(vSW) * .45 * (1. - uCaveDusk * .6);' : '')
         + (dapple ? '\noutgoingLight = caveFloorLight(vSW, diffuseColor.rgb, outgoingLight);' : '')
@@ -916,7 +950,7 @@ export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, ba
         + '\n#include <opaque_fragment>');
     matteShader(sh);
   };
-  m.customProgramCacheKey = () => 'solid-v14-' + key;
+  m.customProgramCacheKey = () => 'solid-v16-' + key;
   return m;
 }
 

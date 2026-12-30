@@ -349,6 +349,32 @@ async function boot() {
     const fov = baseFov + 8 * chaseK;
     if (!orbit.fixed && Math.abs(camera.fov - fov) > 0.01 && (chaseK > 0 || game.fovChase)) { camera.fov = fov; camera.updateProjectionMatrix(); }
     game.fovChase = chaseK > 0;
+    // 攀爬树干/岩壁及翻上、站立树枝时，自动将镜头平滑摆向开阔外侧（无需手动转视角，角色全程清晰可见）
+    if (game.space === 'island' && !orbit.fixed && !orbit.dragging && !skip.busy && !furniture.active && !game.camTween) {
+      let wantYaw = null, wantPitch = null, rate = 4.2;
+      if (boy.climbing) {
+        wantYaw = Math.atan2(boy.climbNx, boy.climbNz) + (boy.climbKind === 'tree' ? 0.36 : 0.30);
+        wantPitch = boy.climbKind === 'tree' ? 0.22 : 0.26;
+        rate = 4.8;
+      } else if (boy.mantleT > 0 || boy.onBranch) {
+        let nearT = null, nearD = 8.5;
+        for (const t of island.climbTrees) {
+          const td = Math.hypot(boy.position.x - t.x, boy.position.z - t.z);
+          if (td < nearD) { nearD = td; nearT = t; }
+        }
+        if (nearT) {
+          const ox = boy.position.x - nearT.x, oz = boy.position.z - nearT.z;
+          wantYaw = Math.atan2(ox, oz) + 0.42;
+          wantPitch = -0.02;
+          rate = 6.0;
+        }
+      }
+      if (wantYaw !== null && dt > 0) {
+        const dy = Math.atan2(Math.sin(wantYaw - orbit.yaw), Math.cos(wantYaw - orbit.yaw));
+        orbit.yaw += dy * (1 - Math.exp(-dt * rate));
+        if (wantPitch !== null) orbit.pitch += (wantPitch - orbit.pitch) * (1 - Math.exp(-dt * rate));
+      }
+    }
     orbit.follow(focus, dt, false, !furniture.active && !skip.busy ? boy.velocity : null);
     const shadowFocus = (orbit.fixed && (orbit.fixed.target || orbit.fixed.look)) || boy.position;
   ocean.update(game.time, camera, shadowFocus);

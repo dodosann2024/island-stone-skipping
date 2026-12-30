@@ -173,99 +173,118 @@ export function farTreeGeo(kind, seed) {
 }
 
 
-// 山顶世界树：粗壮外扩树干、9条盘根、清晰可见的展伸主枝与高耸层叠不规则树冠
+// 山顶世界树：粗壮外扩树干、9条盘根、自然融合的展伸主枝、沿枝轴向 UV 手绘树皮与高耸层叠吉卜力风树冠
 export function worldTreeGeo(seed = 2026) {
-  const R = rng(seed), H = 11.4;
+  const R = rng(seed), H = 13.6;
   const spec = {
-    trunk: 0.11, fork: 0.44, lean: 0.04, flat: 0.56,
+    trunk: 0.11, fork: 0.42, lean: 0.03, flat: 0.78,
     masses: [
-      // 高耸不规则顶冠（错落双峰，打破平顶蘑菇感）
-      [0.06, 1.08, -0.04, 0.34, 0.28],
-      [-0.22, 0.98, 0.14, 0.30, 0.24],
-      [0.28, 0.95, 0.10, 0.29, 0.23],
-      // 中层宽广舒展树冠（层次错落，留出透气缝隙）
-      [0.56, 0.78, 0.26, 0.33, 0.20],
-      [-0.58, 0.74, 0.22, 0.34, 0.20],
-      [0.16, 0.76, -0.56, 0.33, 0.21],
-      [-0.36, 0.82, -0.44, 0.30, 0.20],
-      [0.48, 0.68, -0.34, 0.29, 0.18],
-      [-0.14, 0.72, 0.56, 0.30, 0.18],
-      // 外延低层侧冠（形成多层次远景轮廓，下方露出粗壮主枝）
-      [0.72, 0.58, 0.04, 0.25, 0.15],
-      [-0.70, 0.56, -0.10, 0.26, 0.15],
-      [0.06, 0.60, 0.68, 0.24, 0.15],
-      [-0.34, 0.58, 0.48, 0.24, 0.15],
-      [0.34, 0.88, -0.22, 0.26, 0.20],
-      [-0.10, 0.86, -0.26, 0.27, 0.21],
+      // 1. 高耸不规则顶冠（错落饱满穹顶，彻底告别扁平伞盖）
+      [0.04, 1.06, -0.05, 0.30, 0.28],
+      [-0.18, 0.99, 0.10, 0.27, 0.24],
+      [0.22, 0.97, 0.08, 0.26, 0.23],
+      [-0.04, 0.94, -0.24, 0.26, 0.23],
+      // 2. 上中层饱满云团树冠（层叠起伏、留出透气光影缝隙）
+      [0.44, 0.80, 0.20, 0.29, 0.22],
+      [-0.46, 0.78, 0.18, 0.30, 0.22],
+      [0.14, 0.82, -0.44, 0.29, 0.23],
+      [-0.30, 0.84, -0.34, 0.28, 0.22],
+      [0.38, 0.72, -0.28, 0.26, 0.20],
+      [-0.10, 0.74, 0.42, 0.26, 0.20],
+      // 3. 外展中低层侧冠（东南侧适度抬高以保证树前长椅与观景枝视野通透）
+      [0.60, 0.62, -0.02, 0.24, 0.17],
+      [-0.58, 0.58, -0.08, 0.25, 0.18],
+      [-0.36, 0.56, 0.38, 0.23, 0.17],
+      [0.12, 0.64, -0.56, 0.24, 0.17],
+      [-0.46, 0.66, -0.38, 0.24, 0.18],
+      // 4. 侧翼灵动小叶团（丰富远景轮廓层次）
+      [-0.68, 0.50, 0.14, 0.17, 0.13],
+      [0.54, 0.76, 0.32, 0.19, 0.15],
     ],
   };
   const T = new Geo(), L = new Geo();
-  const M = crown(L, spec, H, R, 0.62, 40, 0.24, false);
-  const wood = new THREE.Color(0x6e533e);
-  const bark = (c, t, a, x, y) => c.multiplyScalar(0.80 + 0.26 * (0.5 + 0.5 * Math.sin(a * 7 + y * 1.3 + seed)));
-  const w = 1.24;
-  const fork = [0.16, H * 0.36, 0.08];
-  const midT = [-0.06, H * 0.58, -0.04];
-  const top = [0.06, H * 0.86, -0.02];
+  const M = crown(L, spec, H, R, 0.64, 34, 0.24, false);
+  const wood = new THREE.Color(0x8a694d);
+  // 温和的轴向木色渐变：分杈内侧与根部略深，阳面略暖，无生硬条纹
+  const bark = (c, t, a, x, y) => {
+    const shade = 0.88 + 0.14 * (0.5 + 0.5 * Math.sin(a * 3 + y * 0.6 + seed));
+    const crotch = 0.90 + 0.10 * Math.min(1, t * 2.5);
+    c.multiplyScalar(shade * crotch);
+  };
+  const w = 1.22;
+  const fork = [0.12, H * 0.32, 0.06];
+  const midT = [-0.04, H * 0.56, -0.03];
+  const top = [0.04, H * 0.86, -0.02];
 
-  // 粗壮微扭主干 + 基部强烈外扩板根（杜绝细杆感）
+  // 粗壮微扭主干 + 基部强烈外扩板根 + 分杈处自然膨大过渡
   T.limb(
-    [[0, -1.4, 0], [0.08, H * 0.14, 0.04], fork, midT, top],
-    w, w * 0.24, wood, 14, 14, bark,
+    [[0, -1.4, 0], [0.06, H * 0.12, 0.03], fork, midT, top],
+    w, w * 0.22, wood, 16, 16, bark,
     (t, a) => {
-      const flare = Math.max(0, 1 - t * 2.7) ** 2 * (0.88 + 0.36 * Math.sin(a * 7 + seed));
-      const swell = Math.exp(-((t - 0.36) ** 2) / 0.015) * 0.16;
+      const flare = Math.max(0, 1 - t * 2.8) ** 2 * (0.86 + 0.32 * Math.sin(a * 7 + seed));
+      const swell = Math.exp(-((t - 0.34) ** 2) / 0.018) * 0.18 + Math.exp(-((t - 0.56) ** 2) / 0.02) * 0.12;
       return 1 + flare + swell;
-    }
+    },
+    1.0
   );
 
-  // 9 条粗壮外展抓地盘根，从树干基部蜿蜒扎入草坡
+  // 9 条粗壮外展抓地盘根，从树干基部平滑膨大并蜿蜒扎入草坡
   for (let i = 0; i < 9; i++) {
-    const a = (i / 9) * Math.PI * 2 + (R() - 0.5) * 0.28;
-    const r1 = w * (1.45 + R() * 0.35);
-    const r2 = w * (3.1 + R() * 1.2);
+    const a = (i / 9) * Math.PI * 2 + (R() - 0.5) * 0.26;
+    const r1 = w * (1.42 + R() * 0.32);
+    const r2 = w * (3.0 + R() * 1.1);
     const ca = Math.cos(a), sa = Math.sin(a);
-    const bend = (R() - 0.5) * 0.45;
+    const bend = (R() - 0.5) * 0.42;
     const cb = Math.cos(a + bend), sb = Math.sin(a + bend);
     T.limb(
       [
-        [ca * w * 0.45, 1.35, sa * w * 0.45],
-        [ca * r1, 0.42, sa * r1],
-        [cb * (r1 + r2) * 0.56, -0.10, sb * (r1 + r2) * 0.56],
-        [cb * r2, -0.82, sb * r2],
+        [ca * w * 0.28, 1.55, sa * w * 0.28],
+        [ca * r1, 0.46, sa * r1],
+        [cb * (r1 + r2) * 0.56, -0.08, sb * (r1 + r2) * 0.56],
+        [cb * r2, -0.85, sb * r2],
       ],
-      w * 0.46, w * 0.09, wood, 8, 8, bark
+      w * 0.48, w * 0.09, wood, 10, 9, bark,
+      (t) => 1 + Math.max(0, 1 - t * 2.6) ** 2 * 0.45,
+      1.0
     );
   }
 
-  // 清晰外露的粗壮主枝与二级分杈（从树干 3.6m~6.5m 处有力舒展，托起层叠树冠）
+  // 有机融合的粗壮主枝：从主干内部沿切向弧线顺滑生出，带宽大基部膨大颈圈，彻底消除套管相交感
   const branches = [];
   for (let k = 1; k < M.length; k++) {
     const m = M[k];
-    const isLow = k >= 3 && k <= 12;
-    const fT = isLow ? 0.05 + 0.18 * (k % 3) : 0.42 + 0.20 * (k % 3);
-    const from = [lerp(fork[0], top[0], fT) * 0.45, lerp(fork[1], top[1], fT), lerp(fork[2], top[2], fT) * 0.45];
+    const isLow = k >= 4 && k <= 14;
+    const fT = isLow ? 0.06 + 0.20 * (k % 3) : 0.46 + 0.18 * (k % 3);
+    const from = [lerp(fork[0], top[0], fT) * 0.35, lerp(fork[1], top[1], fT) - 0.45, lerp(fork[2], top[2], fT) * 0.35];
     const e = m.c.toArray();
-    const p1 = [lerp(from[0], e[0], 0.36), lerp(from[1], e[1], 0.28) + 0.14, lerp(from[2], e[2], 0.36)];
-    const p2 = [lerp(from[0], e[0], 0.72), lerp(from[1], e[1], 0.66) + 0.20, lerp(from[2], e[2], 0.72)];
-    const th = w * clamp(isLow ? 0.38 : 0.28, 0.22, 0.42);
-    // 枝干基部自然膨大融入主干，消除生硬套管相交感
-    T.limb([from, p1, p2, e], th, th * 0.14, wood, 10, 9, bark, (t) => 1 + Math.max(0, 1 - t * 3.2) ** 2 * 0.45);
-    if (k >= 3 && k <= 11) {
-      // 枝干顶面精确对齐：枝心 y + 枝条局部半径 * 0.82，确保双脚稳稳踩在粗树枝上绝不悬空
+    // 首段沿主干斜上平滑过渡，避免 90° 硬插
+    const p1 = [lerp(from[0], e[0], 0.26), lerp(from[1], e[1], 0.32) + 0.38, lerp(from[2], e[2], 0.26)];
+    const p2 = [lerp(from[0], e[0], 0.66), lerp(from[1], e[1], 0.66) + 0.26, lerp(from[2], e[2], 0.66)];
+    const th = w * clamp(isLow ? 0.36 : 0.25, 0.20, 0.40);
+    T.limb(
+      [from, p1, p2, e], th, th * 0.13, wood, 12, 10, bark,
+      (t, a) => 1 + Math.max(0, 1 - t * 2.3) ** 2.2 * (0.68 + 0.16 * Math.sin(a * 3)),
+      1.0
+    );
+    if (k >= 4 && k <= 13) {
       const rFrom = th * 0.85, rP1 = th * 0.62, rP2 = th * 0.42;
       branches.push({ ax: from[0], ay: from[1] + rFrom, az: from[2], bx: p1[0], by: p1[1] + rP1, bz: p1[2], r: Math.max(0.62, th * 1.35), thick: th });
       branches.push({ ax: p1[0], ay: p1[1] + rP1, az: p1[2], bx: p2[0], by: p2[1] + rP2, bz: p2[2], r: Math.max(0.58, th * 1.15), thick: th * 0.72 });
     }
   }
-  // 一条向东南低伸出的自然收尖观景主枝（基部融入主干、末端优雅收细上翘并带一簇嫩叶，无断桩感）
-  const hb0 = [0.05, 3.55, 0.04], hb1 = [1.85, 4.02, 1.32], hb2 = [3.25, 4.16, 2.28], hb3 = [4.35, 4.62, 3.02];
-  T.limb([hb0, hb1, hb2, hb3], w * 0.34, w * 0.045, wood, 12, 9, bark, (t) => 1 + Math.max(0, 1 - t * 3.5) ** 2 * 0.48);
-  // 枝尖小簇枝叶（不遮挡中段站立视野）
-  crown(L, { flat: 0.62, masses: [[hb3[0] / H, hb3[1] / H, hb3[2] / H, 0.12, 0.08]] }, H, R, 0.55, 16, 0.18, false);
-  branches.unshift(
-    { ax: hb0[0], ay: hb0[1] + w * 0.29, az: hb0[2], bx: hb1[0], by: hb1[1] + w * 0.22, bz: hb1[2], r: 0.72, thick: w * 0.28, exposed: true },
-    { ax: hb1[0], ay: hb1[1] + w * 0.22, az: hb1[2], bx: hb2[0], by: hb2[1] + w * 0.14, bz: hb2[2], r: 0.68, thick: w * 0.18, exposed: true }
+  // 向东南低伸出的自然收尖观景主枝（宽大基部平滑融入主干、末端优雅收细上翘并带嫩叶）
+  const hb0 = [-0.22, 2.80, -0.14], hb1 = [1.35, 3.85, 0.96], hb2 = [3.10, 4.18, 2.18], hb3 = [4.42, 4.72, 3.06];
+  T.limb(
+    [hb0, hb1, hb2, hb3], w * 0.42, w * 0.042, wood, 16, 12, bark,
+    (t, a) => 1 + Math.max(0, 1 - t * 2.2) ** 2.2 * (0.78 + 0.12 * Math.cos(a * 2)),
+    1.0
   );
-  return { trunk: T.build(), leaves: L.build(), trunkR: w * 1.05, topY: H * 0.80, branches };
+  crown(L, { flat: 0.72, masses: [[hb3[0] / H, hb3[1] / H, hb3[2] / H, 0.11, 0.08]] }, H, R, 0.54, 18, 0.18, false);
+  branches.unshift(
+    { ax: hb0[0], ay: hb0[1] + w * 0.30, az: hb0[2], bx: hb1[0], by: hb1[1] + w * 0.24, bz: hb1[2], r: 0.74, thick: w * 0.28, exposed: true },
+    { ax: hb1[0], ay: hb1[1] + w * 0.24, az: hb1[2], bx: hb2[0], by: hb2[1] + w * 0.15, bz: hb2[2], r: 0.70, thick: w * 0.18, exposed: true }
+  );
+  const trunkGeo = T.build();
+  trunkGeo.computeVertexNormals();
+  return { trunk: trunkGeo, leaves: L.build(), trunkR: w * 1.05, topY: H * 0.80, branches };
 }

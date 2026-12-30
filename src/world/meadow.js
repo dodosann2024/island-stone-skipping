@@ -101,7 +101,7 @@ export function createMeadow(ctx) {
   const kinds = {
     oak: { trunk: wt.trunk, leaves: wt.leaves, r: wt.trunkR, h: wt.topY, scaleK: 1.0 },
   };
-  const trunkMat = solidMaterial('bark', { strata: 0.65, bark: 1 });
+  const trunkMat = solidMaterial('worldBark', { strata: 0.18, bark: 2 });
   const dabTreeMat = leafMaterial(wind, { amp: 0.07, key: 'worldtree', cards: true, lake: 3, map: dabTexture() });
   const q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0), col = new THREE.Color();
   const wtGroup = new THREE.Group(); wtGroup.name = 'worldTree';
@@ -261,14 +261,13 @@ export function createMeadow(ctx) {
         for (let j = 0; j <= NY; j++) {
           const ty = j / NY;
           let y = lerp(-1.45, hTop + 0.15, ty);
-          const ridge = (fbm2(z * 0.18 + 5.3, y * 0.24, 3) - 0.5) * 1.9;
-          const phase = y * 1.05 + fbm2(z * 0.18, xSea * 0.18, 2) * 1.3;
-          const shelf = Math.sin(phase * 3.14159) * 0.34 + Math.sin(phase * 6.283) * 0.12;
-          const buttress = Math.sin(z * 0.72 + fbm2(z * 0.28, y * 0.28, 2) * 2.4) * 0.52;
-          const chip = (noise2(z * 1.6, y * 1.8) - 0.5) * 0.22;
-          const profile = Math.pow(ty, 0.84);
+          const ridge = (fbm2(z * 0.14 + 5.3, y * 0.18, 2) - 0.5) * 1.35;
+          const phase = y * 0.72 + fbm2(z * 0.14, xSea * 0.14, 2) * 0.9;
+          const shelf = Math.sin(phase * 3.14159) * 0.18;
+          const buttress = Math.sin(z * 0.45 + fbm2(z * 0.2, y * 0.2, 2) * 1.6) * 0.32;
+          const profile = Math.pow(ty, 0.86);
           let x = lerp(xSea + xSide * 0.85, xTop, profile);
-          const bulge = (1.05 + ridge * 0.72 + shelf * 0.58 + buttress * 0.72 + chip) * endFade * ss(ty, 0.04, 0.18) * (1 - ss(ty, 0.86, 1.0));
+          const bulge = (0.98 + ridge * 0.56 + shelf * 0.45 + buttress * 0.52) * endFade * ss(ty, 0.04, 0.18) * (1 - ss(ty, 0.86, 1.0));
           x += xSide * Math.max(0.25, bulge);
           const gh = ground(x, z);
           if (ty > 0.84) y = lerp(y, gh - 0.18, ss(ty, 0.84, 1.0));
@@ -281,6 +280,22 @@ export function createMeadow(ctx) {
             else I.push(p0, p1, p0 + 1, p0 + 1, p1, p1 + 1);
           }
         }
+      }
+      // 两轮拉普拉斯网格平滑，彻底消除三角折面与生硬棱角
+      const stride = NY + 1;
+      for (let pass = 0; pass < 2; pass++) {
+        const P2 = P.slice();
+        for (let i = 1; i < NZ; i++) {
+          for (let j = 1; j < NY; j++) {
+            const idx = (i * stride + j) * 3;
+            const iL = ((i - 1) * stride + j) * 3, iR = ((i + 1) * stride + j) * 3;
+            const iD = (i * stride + j - 1) * 3, iU = (i * stride + j + 1) * 3;
+            for (let c = 0; c < 3; c++) {
+              P2[idx + c] = P[idx + c] * 0.44 + (P[iL + c] + P[iR + c] + P[iD + c] + P[iU + c]) * 0.14;
+            }
+          }
+        }
+        for (let k = 0; k < P.length; k++) P[k] = P2[k];
       }
       const bg = new THREE.BufferGeometry();
       bg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
@@ -313,7 +328,7 @@ export function createMeadow(ctx) {
 
     const westLedges = buildCoastalStrip(-23.5, -1.0, -1, -19.5, -6.8, 72, 26);
     const eastLedges = buildCoastalStrip(-10.8, -4.8, 1, 6.8, 14.5, 22, 16);
-    const cliffMat = solidMaterial('outerCoastCliff', { strata: 0.45, moss: 0.45, rock: 0.25 });
+    const cliffMat = solidMaterial('outerCoastCliff', { strata: 0.32, moss: 0.42, rock: 0 });
     const cliffMesh = new THREE.Mesh(cliffG.build(), cliffMat);
     cliffMesh.castShadow = cliffMesh.receiveShadow = true;
     out.add(cliffMesh);
@@ -411,11 +426,11 @@ export function createMeadow(ctx) {
 
   // 茂密的风吹长草，分块以便视锥剔除
   const chunks = new Map();
-  const step = 0.155;
-  for (let z = WORLD_BOUNDS.z0; z < -4; z += step) for (let x = WORLD_BOUNDS.x0; x < WORLD_BOUNDS.x1; x += step) {
+  const step = 0.196;
+  for (let z = WORLD_BOUNDS.z0; z < -3; z += step) for (let x = WORLD_BOUNDS.x0 - 16; x < WORLD_BOUNDS.x1; x += step) {
     const px = x + R() * step, pz = z + R() * step;
     const y = ground(px, pz);
-    if (y < 1.0 || !terrain.isNew(px, pz)) continue;
+    if (y < 0.65 || !terrain.isNew(px, pz)) continue;
     const [u, v] = GROTTO.l(px, pz);
     const ld = lakeD(u, v);
     const inL = ld < 2.2;
@@ -427,8 +442,8 @@ export function createMeadow(ctx) {
     const edge = ti.d - ti.w + (fbm2(px * 0.9, pz * 0.9, 2) - 0.5) * 1.1 + (noise2(px * 3, pz * 3) - 0.5) * 0.3;
     if (edge < -0.55) continue;
     if (edge < -0.1 && R() < 0.55) continue;
-    const hillLeft = ss(-pz, 3.5, 9.5) * (1 - ss(px, 8, 16)) * ss(y, 1.0, 2.0);
-    const outerSlope = ss(y, 1.0, 2.0) * ss(ld, 2.2, 5.0) * 0.85;
+    const hillLeft = ss(-pz, 3.0, 8.5) * (1 - ss(px, 8, 16)) * ss(y, 0.65, 1.6);
+    const outerSlope = ss(y, 0.65, 1.6) * ss(ld, 2.2, 4.8) * 0.90;
     const w = inL ? 0.6 : Math.max(meadowWeight(px, pz), 0.88 * hillLeft, outerSlope);
     if (R() > w) continue;
     const bd = Math.hypot(px - benchX, pz - benchZ);
@@ -446,7 +461,7 @@ export function createMeadow(ctx) {
       const clump = fbm2(x * 0.42 + 2.1, z * 0.42 - 1.3, 2);
       const s = (0.62 + R() * 0.58) * k * (0.65 + clump * 0.72);
       q.setFromAxisAngle(Y, R() * 6.28);
-      m.compose(p.set(x, y, z), q, sc.set(s * 1.48, s * (0.42 + clump * 0.72), s * 1.48));
+      m.compose(p.set(x, y, z), q, sc.set(s * 1.66, s * (0.46 + clump * 0.76), s * 1.66));
       const n = fbm2(x * 0.18 + 4, z * 0.18, 2);
       const n2 = fbm2(x * 0.65 + 9, z * 0.65, 2);
       im.setColorAt(i, col.setRGB(0.76 + n * 0.36 + n2 * 0.08, 0.84 + n * 0.20, 0.74 + (1 - n) * 0.18));

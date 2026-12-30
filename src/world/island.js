@@ -457,8 +457,8 @@ export async function createIsland(scene) {
       const sd = Math.max(0, (terrain.isNew(x, z) ? beach.shore : beach.coreShore).at(x, z));
       // 缓坡海床：离岸 0~4.5m 从脚踝平滑过渡到齐腰淌水，再进入深水游泳
       const raw = SCALE.sea - h;
-      // 宽阔平缓的近岸浅水区：离岸 0~9.5m 从脚踝(0.12m)→膝盖(0.36m)→大腿(0.68m)→齐腰(0.95m)平缓过渡，更远处再转入深水游泳
-      const shelf = sd < 9.5 ? (0.08 + Math.pow(sd / 9.5, 1.15) * 0.94) : (1.02 + (sd - 9.5) * 0.22);
+      // 宽阔平缓的近岸浅水区：离岸 0~14.5m 保持直立淌水（脚踝0.10m→小腿0.24m→膝盖0.40m→大腿0.64m→齐腰0.94m），确保玩家可连续直立淌水 6~8 秒再自然过渡到深水游泳
+      const shelf = sd < 14.5 ? (0.06 + Math.pow(sd / 14.5, 1.25) * 0.90) : (0.96 + (sd - 14.5) * 0.20);
       const depth = Math.min(raw, shelf);
       return { inWater: true, waterY: SCALE.sea, depth, isLake: false };
     }
@@ -579,14 +579,14 @@ export async function createIsland(scene) {
         }
       }
     }
-    // 2. 检测陡峭山坡/悬崖/大岩块
+    // 2. 检测真正陡峭的岩壁/悬崖/大岩块（平缓可行走草坡、路径与沙滩绝不误触发自动攀爬）
     const step = 0.48;
     const ax = x + fx * step, az = z + fz * step;
-    if (!inOuterBounds(ax, az) || solidBuilding(ax, az)) return null;
+    if (!inOuterBounds(ax, az) || solidBuilding(ax, az) || onPath(ax, az) || onStairs(ax, az) || isSand(ax, az)) return null;
     const h0 = Math.max(terrain.at(x, z), rockTop(x, z));
     const h1 = Math.max(terrain.at(ax, az), rockTop(ax, az));
     const slope = (h1 - h0) / step;
-    if (slope > 0.68 || h1 > y + 0.34) {
+    if (slope > 0.98 && (h1 - h0) > 0.45) {
       const e = 0.25;
       const gx = Math.max(terrain.at(ax + e, az), rockTop(ax + e, az)) - Math.max(terrain.at(ax - e, az), rockTop(ax - e, az));
       const gz = Math.max(terrain.at(ax, az + e), rockTop(ax, az + e)) - Math.max(terrain.at(ax, az - e), rockTop(ax, az - e));
@@ -726,13 +726,13 @@ export async function createIsland(scene) {
     return true;
   }
 
-  const inLighthouse = (p) => { const ly = p.y - lighthouse.holder.position.y; return ly > -1 && ly < 8.3 && Math.hypot(p.x - lighthouse.x, p.z - lighthouse.z) < (ly < 2 ? 1.9 : ly > 5.4 && ly < 6.6 ? 1.9 : 1.2); };
+  const inLighthouse = (p) => { const ly = p.y - lighthouse.holder.position.y; return ly > -1 && ly < 9.2 && Math.hypot(p.x - lighthouse.x, p.z - lighthouse.z) < (ly < 2.2 ? 2.15 : ly > 5.0 && ly < 7.8 ? 2.15 : 1.45); };
   const inCabin = (p) => {
     const cy = p.y - cabin.holder.position.y;
-    if (cy <= -1 || cy >= 4.8 * K) return false;
+    if (cy <= -1 || cy >= 5.3 * K) return false;
     const dx = p.x - cabin.x, dz = p.z - cabin.z, co = Math.cos(cabin.yaw), si = Math.sin(cabin.yaw);
-    const lx = (dx * co - dz * si) / K, lz = (dx * si + dz * co) / K, roof = cy / K > 2.2;
-    return Math.abs(lx) < (roof ? 2.2 : 1.95) && lz > (roof ? -2.9 : -2.55) && lz < (roof ? 2.45 : 1.25);
+    const lx = (dx * co - dz * si) / K, lz = (dx * si + dz * co) / K, roof = cy / K > 1.85;
+    return Math.abs(lx) < (roof ? 2.65 : 2.15) && lz > (roof ? -3.2 : -2.75) && lz < (roof ? 2.75 : 1.45);
   };
   // 椰子树干的实际弯曲中心线（模型局部坐标，每 0.5m 一档：x, z, 半径）
   const TRUNK = [[0.02, 0, 0.42], [0.01, -0.11, 0.33], [-0.02, -0.33, 0.27], [-0.07, -0.48, 0.24], [-0.13, -0.6, 0.22], [-0.19, -0.62, 0.2], [-0.26, -0.58, 0.19], [-0.4, -0.5, 0.3], [-0.3, -0.5, 0.4], [-0.2, -0.46, 0.4]];

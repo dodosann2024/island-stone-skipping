@@ -397,7 +397,7 @@ export class CharacterController {
     if (!this.swimming && !this.override && this.climbCooldown <= 0 && mag > 0.25 && world.climbTargetAt) {
       const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
       const ct = world.climbTargetAt(this.position.x, this.position.y, this.position.z, fx, fz);
-      if (ct && (this.blocked || this.air || ct.kind === 'tree' || (ct.slope && ct.slope > 0.85))) {
+      if (ct && (ct.kind === 'tree' || (ct.slope && ct.slope > 0.98))) {
         this.climbing = true;
         this.climbKind = ct.kind;
         this.climbTree = ct.tree || null;
@@ -572,8 +572,9 @@ export class CharacterController {
     const slopeStride = THREE.MathUtils.lerp(1, 0.72, THREE.MathUtils.smoothstep(this.slope, 0.22, 0.55));
     const stairStride = THREE.MathUtils.lerp(1, 0.62, this.onStair);
     A.strideK = Math.min(slopeStride, stairStride);
-    const dist = this.air ? 0 : moved;
-    const animSpeed = this.blocked && moved < 1e-4 ? 0 : this.speed;
+    const isClimb = (this.climbing || this.mantleT > 0) && !this.override;
+    const dist = (this.air || isClimb) ? 0 : moved;
+    const animSpeed = (isClimb || (this.blocked && moved < 1e-4)) ? 0 : this.speed;
     const prev = A.update(dt, animSpeed, dist);
     this.gaitAmt = 1 - A.w.Idle;
     this.jog = A.w.Jog + A.w.Sprint;
@@ -609,24 +610,25 @@ export class CharacterController {
     }
     this.applyLook(dt);
 
-    // BotW 风格四肢交替攀爬动作
-    if ((this.climbing || this.mantleT > 0) && !this.override) {
+    // BotW 风格四肢交替攀爬动作（基于静止中立姿态叠加，双臂前伸高举贴壁、双膝外展屈蹬岩面）
+    if (isClimb) {
       const ph = this.climbPhase;
       const sA = Math.sin(ph), cA = Math.cos(ph);
-      // 身体紧贴崖壁/树干，抬头望向上方落手点
-      B.Hips.quaternion.premultiply(rigQuat([-0.14, 0, sA * 0.08], _q));
-      B.Spine.quaternion.multiply(rigQuat([0.16, -sA * 0.12, 0], _q));
-      B.Head.quaternion.multiply(rigQuat([-0.38, 0, 0], _q));
-      // 左手与右脚同步上探，右手与左脚蹬推交替
       const reachL = 0.5 + 0.5 * sA, reachR = 0.5 - 0.5 * sA;
-      B.LeftUpperArm.quaternion.multiply(rigQuat([-2.05 - 0.45 * reachL, -0.22, 0.12 + 0.08 * cA], _q));
-      B.LeftForearm.quaternion.multiply(rigQuat([-0.85 + 0.35 * reachL, 0, -0.22], _q));
-      B.RightUpperArm.quaternion.multiply(rigQuat([-2.05 - 0.45 * reachR, 0.22, -0.12 + 0.08 * cA], _q));
-      B.RightForearm.quaternion.multiply(rigQuat([-0.85 + 0.35 * reachR, 0, 0.22], _q));
-      B.LeftUpLeg.quaternion.multiply(rigQuat([-0.55 - 0.45 * reachR, 0, 0.24], _q));
-      B.LeftLeg.quaternion.multiply(rigQuat([0.85 + 0.35 * reachR, 0, 0], _q));
-      B.RightUpLeg.quaternion.multiply(rigQuat([-0.55 - 0.45 * reachL, 0, -0.24], _q));
-      B.RightLeg.quaternion.multiply(rigQuat([0.85 + 0.35 * reachL, 0, 0], _q));
+      // 躯干前倾贴近岩面/树干，抬头看上方抓点
+      B.Hips.quaternion.premultiply(rigQuat([0.14, sA * 0.08, sA * 0.06], _q));
+      B.Spine.quaternion.multiply(rigQuat([-0.08, -sA * 0.12, 0], _q));
+      B.Head.quaternion.multiply(rigQuat([-0.46, 0, 0], _q));
+      // 双臂前伸向上交替抓握岩壁/树皮
+      B.LeftUpperArm.quaternion.multiply(rigQuat([-1.85 - 0.62 * reachL, -0.18, 0.26 + 0.06 * cA], _q));
+      B.LeftForearm.quaternion.multiply(rigQuat([-0.78 + 0.32 * reachL, 0, -0.18], _q));
+      B.RightUpperArm.quaternion.multiply(rigQuat([-1.85 - 0.62 * reachR, 0.18, -0.26 - 0.06 * cA], _q));
+      B.RightForearm.quaternion.multiply(rigQuat([-0.78 + 0.32 * reachR, 0, 0.18], _q));
+      // 双腿交替屈膝外展蹬踏岩壁/树皮
+      B.LeftUpLeg.quaternion.multiply(rigQuat([-0.72 - 0.52 * reachR, 0.12, 0.30], _q));
+      B.LeftLeg.quaternion.multiply(rigQuat([1.02 + 0.36 * reachR, 0, 0], _q));
+      B.RightUpLeg.quaternion.multiply(rigQuat([-0.72 - 0.52 * reachL, -0.12, -0.30], _q));
+      B.RightLeg.quaternion.multiply(rigQuat([1.02 + 0.36 * reachL, 0, 0], _q));
     }
 
     // 淌水步态调整：随水深抬高膝盖、略微展开双臂保持平衡
@@ -945,6 +947,7 @@ export class OrbitCamera {
     this.target = new THREE.Vector3();
     this.fixed = null;
     this.clamp = null;
+    this.dragging = false;
     let drag = null;
     dom.addEventListener('pointerdown', (e) => {
       if (drag) return;
@@ -952,6 +955,7 @@ export class OrbitCamera {
       // 触屏只在右半屏拖动旋转镜头，左半屏留给摇杆
       if (touch && e.clientX < innerWidth * 0.5) return;
       drag = { x: e.clientX, y: e.clientY, id: e.pointerId, k: touch ? 1.2 : 1 };
+      this.dragging = true;
       if (touch) { e.preventDefault(); try { dom.setPointerCapture(e.pointerId); } catch {} }
     });
     window.addEventListener('pointermove', (e) => {
@@ -960,7 +964,7 @@ export class OrbitCamera {
       this.pitch = THREE.MathUtils.clamp(this.pitch + (e.clientY - drag.y) * 0.005 * drag.k, -0.1, 1.35);
       drag.x = e.clientX; drag.y = e.clientY;
     });
-    const end = (e) => { if (drag && e.pointerId === drag.id) drag = null; };
+    const end = (e) => { if (drag && e.pointerId === drag.id) { drag = null; this.dragging = false; } };
     window.addEventListener('pointerup', end);
     window.addEventListener('pointercancel', end);
     dom.addEventListener('wheel', (e) => { e.preventDefault(); this.dist = THREE.MathUtils.clamp(this.dist * (1 + Math.sign(e.deltaY) * 0.1), 1.4, 14); }, { passive: false });
@@ -999,7 +1003,7 @@ export class OrbitCamera {
       };
       d = cast(dir);
       // 太贴近时绕开障碍：优先侧向绕过树干，其次抬高越过
-      const need = Math.min(1.8, this.dist);
+      const need = Math.min(2.6, this.dist * 0.72);
       let wy = 0, wp = 0;
       if (d < need) {
         let best = d;

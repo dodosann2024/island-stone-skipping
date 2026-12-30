@@ -5,7 +5,7 @@ const MAX = 96;
 const LIFE = 22;
 
 function printTexture() {
-  const W = 64, H = 128;
+  const W = 96, H = 192;
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const ctx = c.getContext('2d');
   const img = ctx.createImageData(W, H);
@@ -24,7 +24,7 @@ function printTexture() {
     return t * t * (3 - 2 * t);
   };
 
-  // 先生成平滑的浅凹深度场 depthField(u, v)，再数值求梯度 (gx, gy) 作为凹坑内壁法线
+  // 清晰可辨的左右脚印轮廓（宽圆前掌 + 自然脚尖收弧 + 明显内侧足弓收腰 + 圆润后跟），仍为真实沙面浅凹而非贴纸
   const depthF = new Float32Array(W * H);
   const rimF = new Float32Array(W * H);
 
@@ -32,22 +32,27 @@ function printTexture() {
     const v = (py / (H - 1)) * 2 - 1;
     for (let px = 0; px < W; px++) {
       const u = (px / (W - 1)) * 2 - 1;
-      const dBall = sdEllipse(u, v, 0.04, -0.34, 0.50, 0.40);
-      const dToe = sdEllipse(u, v, 0.06, -0.56, 0.36, 0.22);
-      const dHeel = sdEllipse(u, v, -0.02, 0.48, 0.37, 0.31);
-      const dMid = sdEllipse(u, v, -0.08, 0.08, 0.32, 0.36);
-      let sdf = smin(smin(dBall, dToe, 0.20), smin(dHeel, dMid, 0.24), 0.22);
-      const archCarve = -sdEllipse(u, v, 0.58, 0.12, 0.25, 0.24);
-      sdf = Math.max(sdf, archCarve * 0.65);
+      // 前掌（大脚趾侧略宽突出，小脚趾侧自然微收）
+      const dBall = sdEllipse(u, v, 0.04, -0.30, 0.44, 0.34);
+      const dBigToe = sdEllipse(u, v, 0.22, -0.62, 0.22, 0.19);
+      const dMidToe = sdEllipse(u, v, -0.04, -0.63, 0.23, 0.17);
+      const dSmallToe = sdEllipse(u, v, -0.25, -0.54, 0.15, 0.14);
+      const dFore = smin(smin(dBall, dBigToe, 0.14), smin(dMidToe, dSmallToe, 0.14), 0.14);
+      // 外侧足桥与圆润后跟
+      const dOuterBridge = sdEllipse(u, v, -0.18, 0.14, 0.24, 0.34);
+      const dHeel = sdEllipse(u, v, -0.04, 0.56, 0.34, 0.28);
+      let sdf = smin(dFore, smin(dOuterBridge, dHeel, 0.16), 0.14);
+      // 清晰的内侧足弓凹腰，让脚印在正常游玩距离一眼可辨为左右脚形
+      const archCarve = -sdEllipse(u, v, 0.48, 0.16, 0.32, 0.28);
+      sdf = Math.max(sdf, archCarve * 0.85);
 
-      // 宽柔和边缘的碗状浅凹（无任何条纹！）
-      const bowl = ss(-0.06, 0.28, -sdf);
-      const heelDeep = Math.exp(-((v - 0.46) * (v - 0.46)) / 0.14) * 0.24;
-      const ballDeep = Math.exp(-((v + 0.36) * (v + 0.36)) / 0.16) * 0.22;
-      const archShallow = 1 - Math.exp(-((v - 0.08) * (v - 0.08)) / 0.09) * 0.22;
-      const depth = Math.min(1, bowl * (0.64 + heelDeep + ballDeep) * archShallow);
-      // 外缘极柔和的挤起小沙埂
-      const rim = Math.exp(-((sdf - 0.08) * (sdf - 0.08)) / 0.016) * (1 - bowl * 0.85);
+      // 清晰但柔和的浅凹边缘（告别模糊椭圆污渍）
+      const bowl = ss(-0.02, 0.11, -sdf);
+      const heelDeep = Math.exp(-((v - 0.56) * (v - 0.56)) / 0.09) * 0.28;
+      const ballDeep = Math.exp(-((v + 0.34) * (v + 0.34)) / 0.11) * 0.26;
+      const archShallow = 1 - Math.exp(-((v - 0.16) * (v - 0.16)) / 0.05) * 0.32;
+      const depth = Math.min(1, bowl * (0.68 + heelDeep + ballDeep) * archShallow);
+      const rim = Math.exp(-((sdf - 0.055) * (sdf - 0.055)) / 0.008) * (1 - bowl * 0.9);
       const idx = py * W + px;
       depthF[idx] = depth;
       rimF[idx] = rim;
@@ -61,14 +66,13 @@ function printTexture() {
       const r = depthF[py * W + Math.min(W - 1, px + 1)];
       const t = depthF[Math.max(0, py - 1) * W + px];
       const b = depthF[Math.min(H - 1, py + 1) * W + px];
-      // 浅凹内壁坡度（指向凹坑内部加深方向）
-      const gx = Math.max(-1, Math.min(1, (r - l) * 3.8));
-      const gy = Math.max(-1, Math.min(1, (b - t) * 3.8));
+      const gx = Math.max(-1, Math.min(1, (r - l) * 4.5));
+      const gy = Math.max(-1, Math.min(1, (b - t) * 4.5));
       const p4 = idx * 4;
-      d[p4]     = Math.round(depthF[idx] * 255);          // R: 凹坑深度
-      d[p4 + 1] = Math.round((gx * 0.5 + 0.5) * 255);     // G: 凹坑 X 坡度
-      d[p4 + 2] = Math.round((gy * 0.5 + 0.5) * 255);     // B: 凹坑 Y 坡度
-      d[p4 + 3] = Math.round(rimF[idx] * 255);            // A: 外圈微隆沙埂
+      d[p4]     = Math.round(depthF[idx] * 255);
+      d[p4 + 1] = Math.round((gx * 0.5 + 0.5) * 255);
+      d[p4 + 2] = Math.round((gy * 0.5 + 0.5) * 255);
+      d[p4 + 3] = Math.round(rimF[idx] * 255);
     }
   }
   ctx.putImageData(img, 0, 0);
@@ -80,7 +84,7 @@ function printTexture() {
 }
 
 export function createFootprints(island) {
-  const geo = new THREE.PlaneGeometry(0.22, 0.39);
+  const geo = new THREE.PlaneGeometry(0.25, 0.44);
   geo.rotateX(-Math.PI / 2);
 
   const aLife = new Float32Array(MAX);
@@ -95,8 +99,8 @@ export function createFootprints(island) {
 
   const uniforms = {
     uMap:     { value: printTexture() },
-    uShadowC: { value: new THREE.Color(0x6b5336) }, // 柔和浅凹阴影色（低对比，贴合干沙）
-    uLitC:    { value: new THREE.Color(0xfff5e2) }, // 受光侧暖沙高光色
+    uShadowC: { value: new THREE.Color(0x563f24) }, // 柔和浅凹阴影色（低对比，贴合干沙）
+    uLitC:    { value: new THREE.Color(0xfff9ea) }, // 受光侧暖沙高光色
     uWetC:    { value: new THREE.Color(0x4b3924) }, // 湿沙浅凹阴影色
     uHardC:   { value: new THREE.Color(0x4b4338) }, // 硬地/木栈桥湿脚印水渍色
     uSunXZ:   { value: new THREE.Vector2(0.75, 0.66) },
@@ -163,7 +167,7 @@ export function createFootprints(island) {
         vec3 col = mix(baseShadow, uLitC, litMix);
 
         // 极柔和的透明度：沙地为浅凹感，湿沙略明显
-        float dentAlpha = depth * (0.62 + shadowSide * 0.32 + litSide * 0.14 + wet * 0.18);
+        float dentAlpha = depth * (0.76 + shadowSide * 0.34 + litSide * 0.16 + wet * 0.18);
         float rimAlpha  = rim * (0.38 + litSide * 0.22) * (1.0 - wet * 0.25);
         float a = (dentAlpha + rimAlpha) * vLife;
 
