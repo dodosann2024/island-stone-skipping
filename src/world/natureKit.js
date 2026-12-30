@@ -898,12 +898,24 @@ export const LAKE_HAZE = `
   outgoingLight = mix(outgoingLight, mix(vec3(.62, .72, .76), vec3(.7, .5, .45), uCaveDusk), hz);
 }`;
 
+let _worldBark = null;
+function worldBarkTexture() {
+  if (_worldBark) return _worldBark;
+  const t = new THREE.TextureLoader().load('./textures/world_bark.webp');
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  _worldBark = t;
+  return t;
+}
+
 // 岩石/树皮材质
 export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, bark = 0, birch = 0, cave = 0, dapple = 0, lake = 0 } = {}) {
   const m = matte(new THREE.MeshStandardMaterial({ vertexColors: true }));
   const useR = true;
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, paintU);
+    if (bark === 2) sh.uniforms.uWorldBark = { value: worldBarkTexture() };
     if (useR) Object.assign(sh.uniforms, caveUniforms());
     sh.vertexShader = 'varying vec3 vSW; varying vec3 vSN; varying vec3 vSL; varying float vSY; varying vec2 vSUv;\n' + sh.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
@@ -914,7 +926,7 @@ export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, ba
       #endif
       vSW = (sm * vec4(transformed, 1.)).xyz; vSN = normalize(mat3(sm) * objectNormal); vSL = transformed + vec3(0., sm[3].x * 1.7 + sm[3].z * 2.3, 0.); vSY = transformed.y;
       ${bark === 2 ? 'vSUv = uv;' : 'vSUv = vec2(0.);'}`);
-    sh.fragmentShader = 'varying vec3 vSW; varying vec3 vSN; varying vec3 vSL; varying float vSY; varying vec2 vSUv;\n' + PAINT_GLSL + (useR ? ROCK_GLSL : '') + sh.fragmentShader
+    sh.fragmentShader = 'varying vec3 vSW; varying vec3 vSN; varying vec3 vSL; varying float vSY; varying vec2 vSUv;\n' + (bark === 2 ? 'uniform sampler2D uWorldBark;\n' : '') + PAINT_GLSL + (useR ? ROCK_GLSL : '') + sh.fragmentShader
       .replace('#include <color_fragment>', `
         #include <color_fragment>
         float rockH = 0.;
@@ -924,48 +936,7 @@ export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, ba
           c *= mix(vec3(1.), uPaintWarm, .3);
           ${moss ? `float mn = pNoise(vSW * 1.5) ; c = mix(c, vec3(.2, .32, .08), smoothstep(.5, .9, normalize(vSN).y) * smoothstep(.4, .7, mn) * ${moss.toFixed(2)});` : ''}
           ${rock ? `vec4 rs = ${lake === 2 ? 'shoreRockShade(vSW, normalize(vSN), diffuseColor.rgb)' : (rock === 2 ? 'coastalRockShade' : (lake ? 'lakeRock' : 'rockShade')) + '(vSW, normalize(vSN), diffuseColor.rgb, ' + (rock === 2 ? '0.45' : rock.toFixed(2)) + ')'}; c = rs.rgb; rockH = rs.a;` : ''}
-          ${bark === 2 ? `// 世界树手绘树皮：长短宽窄不一、边缘起伏的竖向断裂树皮脊片
-            vec2 buv = vSUv;
-            float qx = buv.x + (rN(vec2(buv.x * 1.2, buv.y * 0.55)) - 0.5) * 0.34 + (rN(vec2(buv.x * 3.0 + 2.0, buv.y * 1.4)) - 0.5) * 0.08;
-            float qy = buv.y + (rN(vec2(buv.x * 1.6 + 5.0, buv.y * 0.7)) - 0.5) * 0.55;
-            float hgt = 0.0;
-            float toneA = 0.0;
-            float wsum = 0.0;
-            for (int L = 0; L < 2; L++) {
-              float fl = float(L);
-              float xs = qx * (L == 0 ? 6.5 : 9.5) + fl * 2.3;
-              float col = floor(xs);
-              float fx = fract(xs);
-              float segLen = (L == 0 ? 0.55 : 0.42) + 0.55 * rH(vec2(col, fl * 7.0 + 2.0));
-              float ys = qy / segLen + rH(vec2(col, fl * 2.0 + 4.0)) * 3.7;
-              float seg = floor(ys);
-              float fy = fract(ys);
-              float h1 = rH(vec2(col * 1.3 + fl * 11.0, seg));
-              float present = smoothstep(0.10, 0.26, h1);
-              // 脊片形状：中间宽、两端收窄成圆头，边缘随噪声起伏
-              float cc = 0.5 + (rH(vec2(col, seg + fl * 3.0)) - 0.5) * 0.22;
-              float hw = 0.30 + 0.16 * rH(vec2(col + 3.0, seg * 1.7 + fl));
-              float ey = (fy - 0.5) * 2.0;
-              float endShape = sqrt(max(0.0, 1.0 - ey * ey * 0.92));
-              float wob = (rN(vec2(col * 2.0 + fy * 2.5, seg + fl)) - 0.5) * 0.35;
-              float dx = abs(fx - cc + wob * 0.3) / max(hw * (0.45 + 0.55 * endShape), 0.02);
-              float flake = (1.0 - smoothstep(0.62, 1.02, dx)) * present;
-              float dome = sqrt(max(0.0, 1.0 - min(dx, 1.0) * min(dx, 1.0))) * (0.6 + 0.4 * endShape);
-              float wgt = L == 0 ? 1.0 : 0.6;
-              hgt = max(hgt, flake * (0.5 + 0.5 * dome) * wgt);
-              toneA += h1 * flake * wgt; wsum += flake * wgt;
-            }
-            float fiber = rN(vec2(qx * 22.0, qy * 3.0));
-            float brush = rN(vec2(qx * 6.0 + 2.0, qy * 1.8 + 6.0));
-            float gr = clamp(hgt * (0.88 + 0.12 * fiber) + (fiber - 0.5) * 0.07, 0.0, 1.0);
-            float tone = wsum > 0.001 ? toneA / wsum : 0.5;
-            vec3 creviceC = c * vec3(0.70, 0.57, 0.45);
-            vec3 midC     = c * mix(vec3(1.02, 0.87, 0.70), vec3(1.16, 0.99, 0.79), tone);
-            vec3 ridgeC   = c * vec3(1.32, 1.14, 0.89);
-            c = mix(creviceC, midC, smoothstep(0.05, 0.55, gr));
-            c = mix(c, ridgeC, smoothstep(0.55, 0.95, gr) * (0.6 + 0.4 * fiber));
-            c *= 0.94 + 0.12 * brush;
-            rockH = gr;` : (bark ? `vec3 bw = triW(normalize(vSN));
+          ${bark === 2 ? `// 世界树树皮：手绘树皮贴图（沿枝干轴向 UV，环向整数重复，无拉伸无接缝）\n            vec3 bt = texture2D(uWorldBark, vSUv).rgb;\n            float bl = dot(bt, vec3(.3, .55, .15));\n            float vl = dot(c, vec3(.3, .55, .15));\n            c = bt * mix(1.0, vl / .19, 0.55) * 1.02;\n            rockH = bl;` : (bark ? `vec3 bw = triW(normalize(vSN));
             float gr = triS(uBark, vSW, bw, .9).r;
             vec3 ridge = c * vec3(1.35, 1.15, .9), groove = c * vec3(.42, .38, .45);
             c = mix(groove, ridge, smoothstep(.25, .8, gr));
@@ -994,7 +965,7 @@ export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, ba
           diffuseColor.rgb = c;
         }`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + 'roughnessFactor = 1.;')
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + (bark === 2 ? '{ vec3 _dx = dFdx(vSW), _dy = dFdy(vSW); float _hx = dFdx(rockH), _hy = dFdy(rockH); vec3 _g = normalize(cross(_dy, normal) * _hx + cross(normal, _dx) * _hy + 1e-6); normal = normalize(normal - _g * .34); }' : (rock || bark === 1 ? ROCK_BUMP : '')))
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + (bark === 2 ? '{ vec3 _dx = dFdx(vSW), _dy = dFdy(vSW); float _hx = dFdx(rockH), _hy = dFdy(rockH); vec3 _g = normalize(cross(_dy, normal) * _hx + cross(normal, _dx) * _hy + 1e-6); normal = normalize(normal - _g * .10); }' : (rock || bark === 1 ? ROCK_BUMP : '')))
       .replace('#include <opaque_fragment>', PAINT_LIGHT + GOUACHE_GLSL
         + (cave ? '\noutgoingLight += (diffuseColor.rgb * .8 + .1) * mix(uCaveSun, vec3(.7, 1., .9), .35) * caveCaustic(vSW) * .45 * (1. - uCaveDusk * .6);' : '')
         + (dapple ? '\noutgoingLight = caveFloorLight(vSW, diffuseColor.rgb, outgoingLight);' : '')
@@ -1002,7 +973,7 @@ export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, ba
         + '\n#include <opaque_fragment>');
     matteShader(sh);
   };
-  m.customProgramCacheKey = () => 'solid-v34-' + key;
+  m.customProgramCacheKey = () => 'solid-v34b-' + key;
   return m;
 }
 
