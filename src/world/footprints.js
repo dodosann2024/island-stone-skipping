@@ -38,10 +38,22 @@ function printTexture() {
       const dHeel = sdEllipse(u, v, -0.02, 0.60, 0.58, 0.34);
       const sdf = smin(smin(dToe, dBall, 0.16), smin(dWaist, dHeel, 0.16), 0.16);
       const bowl = ss(0.0, 0.16, -sdf);
-      const heelDeep = Math.exp(-((v - 0.58) * (v - 0.58)) / 0.10) * 0.18;
-      const ballDeep = Math.exp(-((v + 0.36) * (v + 0.36)) / 0.14) * 0.14;
-      const depth = Math.min(1, bowl * (0.80 + heelDeep + ballDeep));
-      const rim = Math.exp(-((sdf - 0.06) * (sdf - 0.06)) / 0.012) * (1 - bowl) * 0.35;
+      // 后跟与前掌压得更深，足弓略浅
+      const heelDeep = Math.exp(-((v - 0.58) * (v - 0.58)) / 0.075) * 0.30;
+      const ballDeep = Math.exp(-((v + 0.36) * (v + 0.36)) / 0.09) * 0.24;
+      const arch = Math.exp(-((v - 0.14) * (v - 0.14)) / 0.035) * 0.16;
+      // 鞋底横纹：前掌与后跟各有几道浅浅的防滑沟，中间留出平滑足弓
+      const wob = Math.sin(u * 3.1 + v * 1.3) * 0.06 + u * u * 0.05;
+      const band = 0.5 + 0.5 * Math.cos((v + wob) * Math.PI * 2.0 * 5.2);
+      const grooveLine = Math.pow(band, 2.0);
+      const treadZone = ss(-0.78, -0.62, v) * (1 - ss(-0.12, 0.02, v)) + ss(0.34, 0.46, v) * (1 - ss(0.78, 0.90, v));
+      const lugEdge = 1 - ss(0.50, 0.66, Math.abs(u));
+      const groove = grooveLine * treadZone * lugEdge;
+      // 前掌中线一道纵向浅沟
+      const midGroove = 0.0;
+      const inner = Math.max(groove, midGroove);
+      const depth = Math.min(1, bowl * (0.70 + heelDeep + ballDeep - arch + inner * 0.15));
+      const rim = Math.exp(-((sdf - 0.055) * (sdf - 0.055)) / 0.010) * (1 - bowl) * 0.55;
       const idx = py * W + px;
       depthF[idx] = depth;
       rimF[idx] = rim;
@@ -177,14 +189,23 @@ export function createFootprints(island) {
 
         vec3 baseShadow = mix(uShadowC, uWetC, wet);
         // 底部更深一点，边缘过渡柔和；沙埂只轻微提亮
-        float bowlShade = clamp(depth * (0.70 + shadowSide * 0.30), 0.0, 1.0);
-        float litMix = clamp(litSide * 0.30 + rim * 0.25, 0.0, 1.0);
-        vec3 col = mix(baseShadow, baseShadow * 0.80, bowlShade);
-        col = mix(col, uLitC, litMix * 0.45);
+        // 凹坑内部：后跟/前掌更深更暗，鞋底沟纹随深度显出，保留实心浅凹
+        float bowlShade = clamp((depth - 0.30) * 1.25, 0.0, 1.0);
+        bowlShade = clamp(bowlShade * (0.78 + shadowSide * 0.40), 0.0, 1.0);
+        vec3 col = mix(baseShadow * 1.10, baseShadow * 0.58, bowlShade);
+        col = mix(col, uLitC, litSide * 0.22 * depth);
+        // 外圈沙埂：朝太阳一侧的堆沙受光提亮，背光一侧只留很淡的边
+        vec2 outLoc = normalize(vec2(uv.x - 0.5, (uv.y - 0.5) * 0.55) + 1e-4);
+        if (vMeta.x > 0.5) outLoc.x = -outLoc.x;
+        vec2 outW = right * outLoc.x - fwd * outLoc.y;
+        float rimSun = dot(outW, normalize(uSunXZ));
+        float rimLit = smoothstep(-0.35, 0.75, rimSun);
+        col = mix(col, uLitC, rim * (0.10 + 0.42 * rimLit));
+        col = mix(col, baseShadow * 0.85, rim * (1.0 - rimLit) * 0.25);
 
         // 实心浅凹：碗底整体着色，rim 很弱避免描边
-        float dentAlpha = depth * (1.05 + shadowSide * 0.20 + wet * 0.22);
-        float rimAlpha  = rim * (0.10 + litSide * 0.08) * (1.0 - wet * 0.2);
+        float dentAlpha = depth * (1.22 + shadowSide * 0.20 + wet * 0.22);
+        float rimAlpha  = rim * (0.08 + rimLit * 0.26) * (1.0 - wet * 0.2);
         float a = (dentAlpha + rimAlpha) * vLife;
         a = pow(clamp(a, 0.0, 1.0), 0.82);
 
