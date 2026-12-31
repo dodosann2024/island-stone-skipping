@@ -101,6 +101,7 @@ export function createHorizon(parent) {
     uLit: { value: new THREE.Color() }, uShade: { value: new THREE.Color() }, uRim: { value: new THREE.Color() },
     uHaze: { value: new THREE.Color() }, uLand: { value: new THREE.Color() }, uDusk: { value: 0 },
     uSun: { value: new THREE.Vector3(0, 1, 0) }, map: { value: cloudAtlas() },
+    uNoon: { value: 0 },
   };
 
   // 积云群：绕岛一周的手绘云牌
@@ -144,18 +145,34 @@ export function createHorizon(parent) {
     uniforms: U, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false,
     vertexShader: `attribute vec3 aC; varying vec2 vUv; varying vec3 vW; varying vec3 vC;
       void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; vC = (modelMatrix * vec4(aC, 1.)).xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
-    fragmentShader: `uniform sampler2D map; uniform vec3 uLit, uShade, uRim, uHaze, uSun; uniform float uDusk;
+    fragmentShader: `uniform sampler2D map; uniform vec3 uLit, uShade, uRim, uHaze, uSun; uniform float uDusk, uNoon;
       varying vec2 vUv; varying vec3 vW; varying vec3 vC;
       void main(){
         vec4 t = texture2D(map, vUv);
         float a = smoothstep(.0, 1., t.a);
+        // 正午：边缘略微软化，仍沿用原来的轮廓
+        float soft = pow(smoothstep(.0, 1., t.a), 1.45);
+        a = mix(a, soft, uNoon * .7);
         if (a < .01) discard;
         float l = smoothstep(.2, .9, t.r);
         vec3 c = mix(uShade, uLit, l);
+        // 正午暗部略偏冷蓝紫，主要落在云的下部和背光处
+        float low = 1. - smoothstep(vC.y - 18., vC.y + 26., vW.y);
+        float shadeAmt = (1. - l) * (.45 + .55 * low);
+        float variety = fract(sin(dot(vC.xz, vec2(12.9898, 78.233))) * 43758.5453);
+        vec3 cool = mix(uShade, vec3(.40, .44, .76), .58);
+        c = mix(c, cool, uNoon * shadeAmt * (.52 + variety * .16));
         vec3 d = normalize(vW - cameraPosition);
-        float s = max(dot(d, normalize(uSun)), 0.);
+        vec3 sun = normalize(uSun);
+        float s = max(dot(d, sun), 0.);
         float edge = 1. - smoothstep(.2, .95, t.a);
         c += uRim * (edge * .08 + t.g * .18) * (.25 + 1.1 * pow(s, 4.));
+        // 正午朝阳一侧加一层柔和的暖白亮边
+        vec3 tang = normalize(vec3(vC.z, 0., -vC.x) + 1e-4);
+        float side = clamp(dot(tang, sun) * 1.4, -1., 1.);
+        float facing = mix(1. - smoothstep(.2, .8, fract(vUv.x)), smoothstep(.2, .8, fract(vUv.x)), side * .5 + .5);
+        vec3 warm = vec3(1.0, .97, .90);
+        c += warm * (t.g * .36 + edge * .16) * facing * (.40 + .60 * pow(s, 2.)) * uNoon;
         c = mix(c, uHaze, (1. - smoothstep(0., 52.5, vW.y)) * .35);
         c = mix(c, uRim, uDusk * pow(s, 6.) * .35);
         gl_FragColor = vec4(c, a * .96);
@@ -228,7 +245,8 @@ export function createHorizon(parent) {
     const dusk = key === 'dusk';
     U.uDusk.value = dusk ? 1 : 0;
     U.uSun.value.set(...p.sun).normalize();
-    U.uHaze.value.set(p.horizon);
+    U.uHaze.value.set(key === 'noon' && p.skyHorizon ? p.skyHorizon : p.horizon);
+    U.uNoon.value = key === 'noon' ? 1 : 0;
     if (dusk) {
       U.uLit.value.setRGB(1.35, 0.58, 0.36); U.uShade.value.setRGB(0.3, 0.2, 0.4); U.uRim.value.setRGB(1.3, 0.7, 0.35);
       U.uLand.value.setRGB(0.3, 0.2, 0.36);

@@ -15,6 +15,8 @@ export const TIME_PRESETS = {
     label: '正午', sun: [-0.35, 0.8, 0.5], sunColor: 0xfff3dc, sunI: 2.55,
     hemiSky: 0xc8e6ff, hemiGround: 0xae9a78, hemiI: 1.32,
     top: 0x3b8fd8, horizon: 0xd6ecf4, cloud: 0xffffff, cloudShade: 0xaec4e4,
+    // 正午天空只略微加深，地平线雾带略收窄；保持柔和，并与原来的云、海面雾色一致
+    skyTop: 0x3486cf, skyMid: 0x5a9ed4, skyHorizon: 0xd0e8f3,
     shallow: 0x6ae4d2, mid: 0x26bccb, deep: 0x1f6cb0, exposure: 1.02, fill: [0.03, 0.05, 0.065],
   },
   dusk: {
@@ -47,6 +49,8 @@ export function createOcean(scene, renderer) {
     uMid: { value: new THREE.Color() },
     uCloudShade: { value: new THREE.Color() },
     uDeep: { value: new THREE.Color() },
+    uNoon: { value: 0 },
+    uSkyMid: { value: new THREE.Color() },
     ...shoreU,
     ...rippleU,
   };
@@ -57,12 +61,18 @@ export function createOcean(scene, renderer) {
       uniforms: U, side: THREE.BackSide, depthWrite: false, fog: false,
       vertexShader: `varying vec3 vDir; void main(){ vDir = position; vec4 p = modelViewMatrix*vec4(position,1.); gl_Position = projectionMatrix*p; }`,
       fragmentShader: `
-        uniform float uTime, uDusk; uniform vec3 uSun, uSunColor, uTop, uHorizon, uCloud, uCloudShade; varying vec3 vDir;
+        uniform float uTime, uDusk, uNoon; uniform vec3 uSun, uSunColor, uTop, uSkyMid, uHorizon, uCloud, uCloudShade; varying vec3 vDir;
         ${NOISE}
         void main(){
           vec3 d = normalize(vDir);
           float h = clamp(d.y, 0., 1.);
           vec3 c = mix(uHorizon, uTop, pow(smoothstep(0., .38, h), .6));
+          if (uNoon > .5) {
+            // 正午：低处较快离开地平线雾色，再柔和过渡到略深的高空蓝
+            vec3 nc = mix(uHorizon, uSkyMid, pow(smoothstep(.0, .16, h), .8));
+            nc = mix(nc, uTop, smoothstep(.12, .62, h));
+            c = nc;
+          }
           float s = max(dot(d, normalize(uSun)), 0.);
           c += uSunColor * (pow(s, 12.)*.12 + pow(s, 90.)*.3) * (1. - uDusk*.7);
           c += vec3(1., .38, .1) * uDusk * (pow(s, 6.)*.16 + pow(s, 60.)*.22 + pow(s, 600.)*.5) * (1. - h*.6);
@@ -90,7 +100,8 @@ export function createOcean(scene, renderer) {
             float ci = smoothstep(.55, .85, noise(vec2(uv.x * .6, uv.y * 2.4) + 11.)) * smoothstep(.1, .4, d.y);
             c = mix(c, uCloud, ci * .18 * (1. - cl));
           }
-          c = mix(c, uHorizon, (1. - smoothstep(0., .06, abs(d.y))) * .6);
+          c = mix(c, uHorizon, (1. - smoothstep(0., .06, abs(d.y))) * .6 * (1. - uNoon));
+          c = mix(c, uHorizon, (1. - smoothstep(0., .045, abs(d.y))) * .5 * uNoon);
           gl_FragColor = vec4(c, 1.);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -376,8 +387,11 @@ export function createOcean(scene, renderer) {
     U.uDusk.value = t.dusk || 0;
     U.uSun.value.set(...t.sun).normalize();
     U.uSunColor.value.set(t.sunColor);
-    U.uTop.value.set(t.top);
-    U.uHorizon.value.set(t.horizon);
+    const noon = key === 'noon';
+    U.uNoon.value = noon ? 1 : 0;
+    U.uTop.value.set(noon && t.skyTop ? t.skyTop : t.top);
+    U.uSkyMid.value.set(noon && t.skyMid ? t.skyMid : t.top);
+    U.uHorizon.value.set(noon && t.skyHorizon ? t.skyHorizon : t.horizon);
     U.uCloud.value.set(t.cloud);
     U.uShallow.value.set(t.shallow);
     U.uMid.value.set(t.mid);
@@ -386,11 +400,11 @@ export function createOcean(scene, renderer) {
     U.uDeep.value.set(t.deep);
     shoreU.uShoreSun.value.copy(U.uSun.value);
     shoreU.uShoreSunC.value.set(t.sunColor);
-    shoreU.uShoreSky.value.set(t.horizon);
+    shoreU.uShoreSky.value.set(noon && t.skyHorizon ? t.skyHorizon : t.horizon);
     shoreU.uShoreDusk.value = t.dusk || 0;
     sun.color.set(t.sunColor); sun.intensity = t.sunI;
     hemi.color.set(t.hemiSky); hemi.groundColor.set(t.hemiGround); hemi.intensity = t.hemiI;
-    scene.fog.color.set(t.horizon);
+    scene.fog.color.set(noon && t.skyHorizon ? t.skyHorizon : t.horizon);
     bounce.color.set(t.hemiSky); bounce.intensity = t.dusk ? 0.22 : 0.28;
     currentTime = t;
     bounce.position.set(-t.sun[0] * 20, 12, -t.sun[2] * 20);
