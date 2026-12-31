@@ -156,12 +156,23 @@ export function createHorizon(parent) {
         if (a < .01) discard;
         float l = smoothstep(.2, .9, t.r);
         vec3 c = mix(uShade, uLit, l);
-        // 正午暗部略偏冷蓝紫，主要落在云的下部和背光处
-        float low = 1. - smoothstep(vC.y - 18., vC.y + 26., vW.y);
-        float shadeAmt = (1. - l) * (.45 + .55 * low);
-        float variety = fract(sin(dot(vC.xz, vec2(12.9898, 78.233))) * 43758.5453);
-        vec3 cool = mix(uShade, vec3(.40, .44, .76), .58);
-        c = mix(c, cool, uNoon * shadeAmt * (.52 + variety * .16));
+        // 正午：拉开原来云内部的冷暖明暗，轮廓仍由原来的透明度决定
+        float paint = smoothstep(.22, .86, t.r);
+        float lowP = 1. - smoothstep(vC.y - 10., vC.y + 28., vW.y);
+        // 沿原来云牌的上下方向补一层手绘明暗：上部偏暖，下部偏冷
+        float up = smoothstep(-26., 30., vW.y - vC.y);
+        paint = clamp(mix(paint, up, .38), 0., 1.);
+        vec3 coolP = vec3(.50, .54, .84);
+        vec3 midP = vec3(.96, .90, .86);
+        vec3 warmP = vec3(1.36, 1.08, .66);
+        vec3 painted = mix(coolP, midP, smoothstep(.04, .46, paint));
+        painted = mix(painted, warmP, smoothstep(.40, .90, paint));
+        // 云底再压一层蓝紫，避免被地平线雾洗成一片白
+        float belly = lowP * (1. - smoothstep(.15, .78, paint));
+        painted = mix(painted, vec3(.40, .46, .80), max(belly, (1. - up) * (1. - paint) * .85) * .78);
+        float brush = (t.r - .55) * .22;
+        painted += vec3(brush * .9, brush * .7, brush * .35);
+        c = mix(c, painted, uNoon);
         vec3 d = normalize(vW - cameraPosition);
         vec3 sun = normalize(uSun);
         float s = max(dot(d, sun), 0.);
@@ -173,7 +184,7 @@ export function createHorizon(parent) {
         float facing = mix(1. - smoothstep(.2, .8, fract(vUv.x)), smoothstep(.2, .8, fract(vUv.x)), side * .5 + .5);
         vec3 warm = vec3(1.0, .97, .90);
         c += warm * (t.g * .36 + edge * .16) * facing * (.40 + .60 * pow(s, 2.)) * uNoon;
-        c = mix(c, uHaze, (1. - smoothstep(0., 52.5, vW.y)) * .35);
+        c = mix(c, uHaze, (1. - smoothstep(0., 52.5, vW.y)) * mix(.35, .22, uNoon));
         c = mix(c, uRim, uDusk * pow(s, 6.) * .35);
         gl_FragColor = vec4(c, a * .96);
         #include <tonemapping_fragment>
