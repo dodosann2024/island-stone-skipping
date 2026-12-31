@@ -967,7 +967,7 @@ export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, ba
             float bl = dot(bt, vec3(.3, .55, .15));
             float vl = dot(c, vec3(.3, .55, .15));
             if (bl > 0.05) {
-              c = bt * mix(1.0, vl / max(vl, 0.19), 0.55) * 1.02;
+              c = bt * mix(1.0, vl / .19, 0.55) * 1.02;
               rockH = bl;
             } else {
               float gr = pNoise(vSW * vec3(2.2, 0.55, 2.2)) * 0.55 + pNoise(vSW * 5.5) * 0.45;
