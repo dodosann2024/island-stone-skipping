@@ -647,13 +647,19 @@ export async function createIsland(scene) {
     _occludeMeshes = getClimbWallMeshes().slice();
     return _occludeMeshes;
   }
-  function visibleFloorAt(x, y, z) {
-    _ro.set(x, Math.max(y + 3.0, 18), z);
+  function cliffTopAt(x, y, z) {
+    const baseY = Math.max(getTerrainHeight(x, z), rockTop(x, z));
+    _ro.set(x, y + 1.85, z);
     _rd.set(0, -1, 0);
     _rc.set(_ro, _rd);
-    _rc.near = 0.05; _rc.far = 36;
-    const hits = _rc.intersectObjects(getClimbMeshes(), false);
-    return hits.length ? hits[0].point.y : Math.max(getTerrainHeight(x, z), rockTop(x, z));
+    _rc.near = 0.05; _rc.far = 3.2;
+    const hits = _rc.intersectObjects(getClimbWallMeshes(), false);
+    for (const h of hits) {
+      if (!h.face) continue;
+      _rn.copy(h.face.normal).transformDirection(h.object.matrixWorld).normalize();
+      if (_rn.y > 0.55) return Math.max(baseY, h.point.y);
+    }
+    return baseY;
   }
   // 从胸口高度沿 (dx,dz) 找可见陡峭岩面；返回 {dist, point, normal} 或 null
   function steepWallAhead(x, y, z, dx, dz, maxDist = 1.35, yOff = 0.9) {
@@ -692,7 +698,7 @@ export async function createIsland(scene) {
     return _rc.intersectObjects(getOccludeMeshes(), false).length > 0;
   }
   function cliffRaycast(x, y, z, nx, nz) {
-    const visY = visibleFloorAt(x, y, z);
+    const visY = Math.max(getTerrainHeight(x, z), rockTop(x, z));
     // 身前没有可见陡峭岩壁：告知角色逻辑脱离或翻上
     const wall = steepWallAhead(x, y, z, -nx, -nz, 1.85);
     if (!wall) return { wall: false, point: new THREE.Vector3(x, Math.max(y, visY), z), normal: new THREE.Vector3(nx, 0.15, nz).normalize(), floorY: visY };
@@ -914,5 +920,5 @@ export async function createIsland(scene) {
     nav.climber = false;
   }
   const surfaceAt = (x, z) => (onPier(x, z) || onDock(x, z) || layerAt(x, z) ? getTerrainHeight(x, z) : terrain.at(x, z));
-  return { group, base, bushSpots, waterAt, inOuterBounds, climbTrees, branchSurfaceAt, climbTargetAt, surfaceClimbHeight, cliffRaycast, steepWallAhead, solidBuilding, terrain, expansion, coreTerrain, ext, colorAt, worldBounds: WORLD_BOUNDS, beach, props, palms, palmHolders, isSand, pier, pierRect, pierPosts, deckY, cabinDoor, cabinLocal, campfire, log, bench, lounger, sideTable, lamp, occludes, getTerrainHeight, baseHeight, surfaceAt, pushOut, intrusion, rockField, canWalk, canAir, onLanded, onGround, slideAround, dry, nav, colliders, surfaces, layerAt, solid, gallery, wind, fire, onPier, seaDirection, update };
+  return { group, base, bushSpots, waterAt, inOuterBounds, climbTrees, branchSurfaceAt, climbTargetAt, surfaceClimbHeight, cliffTopAt, cliffRaycast, steepWallAhead, solidBuilding, terrain, expansion, coreTerrain, ext, colorAt, worldBounds: WORLD_BOUNDS, beach, props, palms, palmHolders, isSand, pier, pierRect, pierPosts, deckY, cabinDoor, cabinLocal, campfire, log, bench, lounger, sideTable, lamp, occludes, getTerrainHeight, baseHeight, surfaceAt, pushOut, intrusion, rockField, canWalk, canAir, onLanded, onGround, slideAround, dry, nav, colliders, surfaces, layerAt, solid, gallery, wind, fire, onPier, seaDirection, update };
 }

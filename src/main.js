@@ -353,9 +353,9 @@ async function boot() {
     if (game.space === 'island' && !orbit.fixed && !orbit.dragging && !skip.busy && !furniture.active && !game.camTween) {
       let wantYaw = null, wantPitch = null, rate = 4.2;
       if (boy.climbing) {
-        wantYaw = Math.atan2(boy.climbNx, boy.climbNz) + (boy.climbKind === 'tree' ? 0.24 : 0.30);
-        wantPitch = boy.climbKind === 'tree' ? 0.16 : 0.24;
-        rate = 4.8;
+        wantYaw = Math.atan2(boy.climbNx, boy.climbNz) + (boy.climbKind === 'tree' ? 0.24 : 0.22);
+        wantPitch = boy.climbKind === 'tree' ? 0.16 : 0.22;
+        rate = boy.climbKind === 'cliff' ? 8.5 : 4.8;
       } else if (boy.mantleT > 0 || boy.onBranch) {
         let nearT = null, nearD = 8.5;
         for (const t of island.climbTrees) {
@@ -375,6 +375,10 @@ async function boot() {
         orbit.yaw += dy * (1 - Math.exp(-dt * rate));
         if (wantPitch !== null) orbit.pitch += (wantPitch - orbit.pitch) * (1 - Math.exp(-dt * rate));
       }
+    }
+    if (boy.climbing && boy.climbKind === 'cliff') {
+      focus.x += boy.climbNx * 0.22;
+      focus.z += boy.climbNz * 0.22;
     }
     orbit.follow(focus, dt, false, !furniture.active && !skip.busy ? boy.velocity : null);
     const shadowFocus = (orbit.fixed && (orbit.fixed.target || orbit.fixed.look)) || boy.position;

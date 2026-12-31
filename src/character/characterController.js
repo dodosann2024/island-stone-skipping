@@ -281,20 +281,21 @@ export class CharacterController {
         const hit = world.cliffRaycast ? world.cliffRaycast(this.position.x, this.position.y, this.position.z, this.climbNx, this.climbNz) : null;
         if (hit && hit.wall === false) {
           this.climbWallMiss = (this.climbWallMiss || 0) + 1;
-          if (this.climbWallMiss < 8) {
+          if (this.climbWallMiss < 12) {
             this.position.y += upDot * cSpd * dt * 0.35;
             if (this.position.y < groundY + 0.02) this.position.y = groundY + 0.02;
           } else {
-            const topX = this.position.x - this.climbNx * 0.7, topZ = this.position.z - this.climbNz * 0.7;
-            const topY = hFn(topX, topZ);
-            if (upDot > 0.1 && topY > this.position.y - 0.15 && topY < this.position.y + 1.7 && topY > groundY - 0.05) {
+            const topX = this.position.x - this.climbNx * 0.75, topZ = this.position.z - this.climbNz * 0.75;
+            const topY = world.cliffTopAt ? world.cliffTopAt(topX, this.position.y, topZ) : hFn(topX, topZ);
+            if (upDot > 0.1 && topY >= this.position.y - 0.12 && topY < this.position.y + 1.65) {
               this.climbing = false; this.climbKind = null; this.climbCooldown = 0.4; this.climbWallMiss = 0;
               this.mantleFrom.copy(this.position);
               this.mantleTo.set(topX, topY, topZ);
               this.mantleT = 0.28;
             } else {
-              this.climbing = false; this.climbKind = null; this.climbCooldown = 0.3; this.climbWallMiss = 0;
-              this.air = true; this.vy = Math.min(this.vy || 0, 0);
+              this.climbing = false; this.climbKind = null; this.climbCooldown = 0.35; this.climbWallMiss = 0;
+              this.air = this.position.y > groundY + 0.15;
+              this.vy = Math.min(this.vy || 0, 0);
             }
             this.root.position.copy(this.position);
             this.animate(dt, 0, 0, world);
@@ -306,8 +307,8 @@ export class CharacterController {
         if (hit && hit.wall !== false) {
           const steep = Math.abs(hit.normal.y) < 0.62;
           if (steep || hit.normal.y < 0.78) {
-            const outX = hit.point.x + hit.normal.x * 0.34;
-            const outZ = hit.point.z + hit.normal.z * 0.34;
+            const outX = hit.point.x + hit.normal.x * 0.44;
+            const outZ = hit.point.z + hit.normal.z * 0.44;
             this.position.x = damp(this.position.x, outX, 18, dt);
             this.position.z = damp(this.position.z, outZ, 18, dt);
           }
@@ -333,14 +334,14 @@ export class CharacterController {
         this.yaw = Math.atan2(-this.climbNx, -this.climbNz);
         this.climbPhase += Math.hypot(upDot, sideDot) * cSpd * dt * 3.2;
 
-        // 爬到缓坡顶或前方可站平台时翻上
-        const aheadX = this.position.x - this.climbNx * 0.65;
-        const aheadZ = this.position.z - this.climbNz * 0.65;
-        const aheadY = hFn(aheadX, aheadZ);
+        // 爬到岩壁顶端且前方有真实可站岩顶时翻上（不往下掉）
+        const aheadX = this.position.x - this.climbNx * 0.72;
+        const aheadZ = this.position.z - this.climbNz * 0.72;
+        const aheadY = world.cliffTopAt ? world.cliffTopAt(aheadX, this.position.y, aheadZ) : hFn(aheadX, aheadZ);
         const stillWall = world.steepWallAhead
-          ? world.steepWallAhead(this.position.x, this.position.y, this.position.z, -this.climbNx, -this.climbNz, 1.1)
+          ? world.steepWallAhead(this.position.x, this.position.y, this.position.z, -this.climbNx, -this.climbNz, 1.2, 1.15)
           : (hit && hit.wall);
-        if (upDot > 0.15 && !stillWall && aheadY > this.position.y - 0.2 && aheadY < this.position.y + 1.5) {
+        if (upDot > 0.15 && !stillWall && aheadY >= this.position.y - 0.12 && aheadY < this.position.y + 1.6) {
           this.climbing = false; this.climbKind = null; this.climbCooldown = 0.4;
           this.mantleFrom.copy(this.position);
           this.mantleTo.set(aheadX, aheadY, aheadZ);
@@ -648,11 +649,11 @@ export class CharacterController {
       B.Hips.quaternion.premultiply(rigQuat([0.14, sA * 0.08, sA * 0.06], _q));
       B.Spine.quaternion.multiply(rigQuat([-0.08, -sA * 0.12, 0], _q));
       B.Head.quaternion.multiply(rigQuat([-0.46, 0, 0], _q));
-      // 双臂前伸向上交替抓握岩壁/树皮
-      B.LeftUpperArm.quaternion.multiply(rigQuat([-1.85 - 0.62 * reachL, -0.18, 0.26 + 0.06 * cA], _q));
-      B.LeftForearm.quaternion.multiply(rigQuat([-0.78 + 0.32 * reachL, 0, -0.18], _q));
-      B.RightUpperArm.quaternion.multiply(rigQuat([-1.85 - 0.62 * reachR, 0.18, -0.26 - 0.06 * cA], _q));
-      B.RightForearm.quaternion.multiply(rigQuat([-0.78 + 0.32 * reachR, 0, 0.18], _q));
+      // 双臂高举贴壁交替抓握岩壁/树皮（微外展防穿入岩面）
+      B.LeftUpperArm.quaternion.multiply(rigQuat([-1.62 - 0.56 * reachL, -0.22, 0.34 + 0.06 * cA], _q));
+      B.LeftForearm.quaternion.multiply(rigQuat([-0.68 + 0.28 * reachL, 0, -0.20], _q));
+      B.RightUpperArm.quaternion.multiply(rigQuat([-1.62 - 0.56 * reachR, 0.22, -0.34 - 0.06 * cA], _q));
+      B.RightForearm.quaternion.multiply(rigQuat([-0.68 + 0.28 * reachR, 0, 0.20], _q));
       // 双腿交替屈膝外展蹬踏岩壁/树皮
       B.LeftUpLeg.quaternion.multiply(rigQuat([-0.72 - 0.52 * reachR, 0.12, 0.30], _q));
       B.LeftLeg.quaternion.multiply(rigQuat([1.02 + 0.36 * reachR, 0, 0], _q));
