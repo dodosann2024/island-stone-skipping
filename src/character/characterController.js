@@ -202,6 +202,17 @@ export class CharacterController {
       const su = u * u * (3 - 2 * u);
       this.position.lerpVectors(this.mantleFrom, this.mantleTo, su);
       this.position.y += Math.sin(u * Math.PI) * 0.16;
+      // 翻顶结束：落在 mantleTo，立刻贴地，避免下一帧被当成悬空坠落
+      if (this.mantleT <= 0) {
+        this.position.copy(this.mantleTo);
+        this.air = false;
+        this.vy = 0;
+        this.airT = 0;
+        this.groundY = this.mantleTo.y;
+        this.takeoff = this.mantleTo.y;
+        this.speed = 0;
+        this.speedVel = 0;
+      }
       this.root.position.copy(this.position);
       this.root.rotation.set(0, this.yaw, 0);
       this.climbPhase += dt * 4;
@@ -467,6 +478,14 @@ export class CharacterController {
       }
     }
     let gy = world.getTerrainHeight(this.position.x, this.position.z);
+    // 岩壁网格顶面：翻上崖顶后仍用 cliffTopAt 支撑，避免 getTerrainHeight 偏低导致坠崖
+    if (world.cliffTopAt) {
+      const probeY = Math.max(this.position.y, gy);
+      const ct = world.cliffTopAt(this.position.x, probeY, this.position.z);
+      if (ct > gy + 0.05 && this.position.y >= ct - 0.7) gy = Math.max(gy, ct);
+    } else if (world.surfaceClimbHeight) {
+      gy = Math.max(gy, world.surfaceClimbHeight(this.position.x, this.position.z));
+    }
     const br = world.branchSurfaceAt ? world.branchSurfaceAt(this.position.x, this.position.y, this.position.z) : null;
     this.onBranch = !!br;
     if (br) gy = Math.max(gy, br.y);
