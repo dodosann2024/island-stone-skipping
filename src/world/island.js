@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SCALE } from '../config/scale.js';
 import { loadModel, styleObject } from './assets.js';
+import { preloadWorldBark } from './natureKit.js';
 import { Heightfield, SurfaceStack, CombinedField } from './heightfield.js';
 import { createExpansionTerrain, buildExpansionMesh } from './expansionTerrain.js';
 import { WORLD_BOUNDS, GROTTO, lakeD, onDock, DOCK } from './expansionLayout.js';
@@ -63,7 +64,11 @@ function addPalmSway(palm, uniform) {
 }
 
 export async function createIsland(scene) {
-  const gltfs = Object.fromEntries(await Promise.all(NAMES.map(async (n) => [n, await loadModel(n)])));
+  const [gltfPairs] = await Promise.all([
+    Promise.all(NAMES.map(async (n) => [n, await loadModel(n)])),
+    preloadWorldBark(),
+  ]);
+  const gltfs = Object.fromEntries(gltfPairs);
   const group = new THREE.Group();
   group.name = 'island';
   scene.add(group);

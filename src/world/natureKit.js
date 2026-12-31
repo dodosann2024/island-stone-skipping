@@ -899,9 +899,35 @@ export const LAKE_HAZE = `
 }`;
 
 let _worldBark = null;
+let _worldBarkPromise = null;
+function configureWorldBark(t) {
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  t.needsUpdate = true;
+  _worldBark = t;
+  return t;
+}
+/** 启动时预加载世界树手绘树皮，避免第一次看见大树时采样到空贴图变成纯黑树干 */
+export function preloadWorldBark() {
+  if (_worldBark) return Promise.resolve(_worldBark);
+  if (_worldBarkPromise) return _worldBarkPromise;
+  _worldBarkPromise = new THREE.TextureLoader()
+    .loadAsync('./textures/world_bark.webp')
+    .then(configureWorldBark)
+    .catch((err) => {
+      console.warn('world_bark preload failed', err);
+      _worldBarkPromise = null;
+      return null;
+    });
+  return _worldBarkPromise;
+}
 function worldBarkTexture() {
+  if (_worldBark && _worldBark.image && (_worldBark.image.width || _worldBark.image.naturalWidth)) return _worldBark;
+  // 未预加载时仍启动异步加载；空图阶段着色器会走非黑回退棱纹
+  if (!_worldBarkPromise) preloadWorldBark();
   if (_worldBark) return _worldBark;
-  const t = new THREE.TextureLoader().load('./textures/world_bark.webp');
+  const t = new THREE.TextureLoader().load('./textures/world_bark.webp', configureWorldBark);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
@@ -936,7 +962,18 @@ export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, ba
           c *= mix(vec3(1.), uPaintWarm, .3);
           ${moss ? `float mn = pNoise(vSW * 1.5) ; c = mix(c, vec3(.2, .32, .08), smoothstep(.5, .9, normalize(vSN).y) * smoothstep(.4, .7, mn) * ${moss.toFixed(2)});` : ''}
           ${rock ? `vec4 rs = ${lake === 2 ? 'shoreRockShade(vSW, normalize(vSN), diffuseColor.rgb)' : (rock === 2 ? 'coastalRockShade' : (lake ? 'lakeRock' : 'rockShade')) + '(vSW, normalize(vSN), diffuseColor.rgb, ' + (rock === 2 ? '0.45' : rock.toFixed(2)) + ')'}; c = rs.rgb; rockH = rs.a;` : ''}
-          ${bark === 2 ? `// 世界树树皮：手绘树皮贴图（沿枝干轴向 UV，环向整数重复，无拉伸无接缝）\n            vec3 bt = texture2D(uWorldBark, vSUv).rgb;\n            float bl = dot(bt, vec3(.3, .55, .15));\n            float vl = dot(c, vec3(.3, .55, .15));\n            c = bt * mix(1.0, vl / .19, 0.55) * 1.02;\n            rockH = bl;` : (bark ? `vec3 bw = triW(normalize(vSN));
+          ${bark === 2 ? `// 世界树树皮：手绘树皮贴图；贴图未就绪时回退到顶点色棱纹，避免纯黑树干
+            vec3 bt = texture2D(uWorldBark, vSUv).rgb;
+            float bl = dot(bt, vec3(.3, .55, .15));
+            float vl = dot(c, vec3(.3, .55, .15));
+            if (bl > 0.05) {
+              c = bt * mix(1.0, vl / max(vl, 0.19), 0.55) * 1.02;
+              rockH = bl;
+            } else {
+              float gr = pNoise(vSW * vec3(2.2, 0.55, 2.2)) * 0.55 + pNoise(vSW * 5.5) * 0.45;
+              c = mix(c * vec3(0.55, 0.48, 0.42), c * vec3(1.22, 1.08, 0.92), smoothstep(0.28, 0.72, gr));
+              rockH = gr;
+            }` : (bark ? `vec3 bw = triW(normalize(vSN));
             float gr = triS(uBark, vSW, bw, .9).r;
             vec3 ridge = c * vec3(1.35, 1.15, .9), groove = c * vec3(.42, .38, .45);
             c = mix(groove, ridge, smoothstep(.25, .8, gr));
@@ -973,7 +1010,7 @@ export function solidMaterial(key = 'rock', { strata = 1, moss = 0, rock = 0, ba
         + '\n#include <opaque_fragment>');
     matteShader(sh);
   };
-  m.customProgramCacheKey = () => 'solid-v34b-' + key;
+  m.customProgramCacheKey = () => 'solid-v34c-' + key;
   return m;
 }
 
