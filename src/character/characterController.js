@@ -99,6 +99,7 @@ export class CharacterController {
     this.climbNz = 1;
     this.climbPhase = 0;
     this.climbCooldown = 0;
+    this.climbWallMiss = 0;
     this.mantleT = 0;
     this.mantleFrom = new THREE.Vector3();
     this.mantleTo = new THREE.Vector3();
@@ -266,62 +267,87 @@ export class CharacterController {
           this.speed = 0; this.speedVel = 0;
         }
       } else {
-        // 悬崖/陡坡攀爬
+        // 悬崖攀爬：只贴合可见陡峭岩壁；竖直面上用树上爬同款的上下移动
         const tx = -nz, tz = nx;
-        const dx = (-nx * upDot * 0.95 + tx * sideDot * 1.15) * cSpd * dt;
-        const dz = (-nz * upDot * 0.95 + tz * sideDot * 1.15) * cSpd * dt;
+        const dx = (tx * sideDot * 1.15) * cSpd * dt;
+        const dz = (tz * sideDot * 1.15) * cSpd * dt;
         const nxPos = this.position.x + dx, nzPos = this.position.z + dz;
         if (world.inOuterBounds?.(nxPos, nzPos) && !world.solidBuilding?.(nxPos, nzPos)) {
           this.position.x = nxPos;
           this.position.z = nzPos;
         }
-        const surfY = world.surfaceClimbHeight ? world.surfaceClimbHeight(this.position.x, this.position.z) : world.getTerrainHeight(this.position.x, this.position.z);
-        // 优先用真实可见岩壁网格射线贴合外表面，杜绝角色半身陷入岩石
+        const hFn = world.surfaceClimbHeight || world.getTerrainHeight;
+        const groundY = hFn(this.position.x, this.position.z);
         const hit = world.cliffRaycast ? world.cliffRaycast(this.position.x, this.position.y, this.position.z, this.climbNx, this.climbNz) : null;
-        if (hit) {
-          if (hit.normal.y < 0.78) {
+        if (hit && hit.wall === false) {
+          this.climbWallMiss = (this.climbWallMiss || 0) + 1;
+          if (this.climbWallMiss < 8) {
+            this.position.y += upDot * cSpd * dt * 0.35;
+            if (this.position.y < groundY + 0.02) this.position.y = groundY + 0.02;
+          } else {
+            const topX = this.position.x - this.climbNx * 0.7, topZ = this.position.z - this.climbNz * 0.7;
+            const topY = hFn(topX, topZ);
+            if (upDot > 0.1 && topY > this.position.y - 0.15 && topY < this.position.y + 1.7 && topY > groundY - 0.05) {
+              this.climbing = false; this.climbKind = null; this.climbCooldown = 0.4; this.climbWallMiss = 0;
+              this.mantleFrom.copy(this.position);
+              this.mantleTo.set(topX, topY, topZ);
+              this.mantleT = 0.28;
+            } else {
+              this.climbing = false; this.climbKind = null; this.climbCooldown = 0.3; this.climbWallMiss = 0;
+              this.air = true; this.vy = Math.min(this.vy || 0, 0);
+            }
+            this.root.position.copy(this.position);
+            this.animate(dt, 0, 0, world);
+            return;
+          }
+        } else if (hit && hit.wall !== false) {
+          this.climbWallMiss = 0;
+        }
+        if (hit && hit.wall !== false) {
+          const steep = Math.abs(hit.normal.y) < 0.62;
+          if (steep || hit.normal.y < 0.78) {
             const outX = hit.point.x + hit.normal.x * 0.34;
             const outZ = hit.point.z + hit.normal.z * 0.34;
             this.position.x = damp(this.position.x, outX, 18, dt);
             this.position.z = damp(this.position.z, outZ, 18, dt);
           }
-          const wantY = Math.max(surfY, hit.floorY + 0.04);
-          this.position.y = damp(this.position.y, wantY, 18, dt);
+          if (steep) {
+            // 真·岩壁：像爬树一样上下移动，不贴着草坡高度场“走”
+            this.position.y += upDot * cSpd * dt;
+            const floorY = Math.max(groundY, hit.floorY) + 0.02;
+            if (this.position.y < floorY) this.position.y = floorY;
+          } else {
+            const wantY = Math.max(groundY, hit.floorY + 0.04);
+            this.position.y = damp(this.position.y, wantY, 18, dt);
+          }
           const hnl = Math.hypot(hit.normal.x, hit.normal.z);
           if (hnl > 0.2) {
-            this.climbNx = damp(this.climbNx, hit.normal.x / hnl, 10, dt);
-            this.climbNz = damp(this.climbNz, hit.normal.z / hnl, 10, dt);
+            this.climbNx = damp(this.climbNx, hit.normal.x / hnl, 12, dt);
+            this.climbNz = damp(this.climbNz, hit.normal.z / hnl, 12, dt);
           }
         } else {
-          this.position.y = damp(this.position.y, surfY + 0.04, 16, dt);
+          this.position.y = damp(this.position.y, groundY + 0.04, 16, dt);
         }
-        // 更新岩壁法线
-        const e = 0.3;
-        const hFn = world.surfaceClimbHeight || world.getTerrainHeight;
-        const gx = hFn(this.position.x + e, this.position.z) - hFn(this.position.x - e, this.position.z);
-        const gz = hFn(this.position.x, this.position.z + e) - hFn(this.position.x, this.position.z - e);
-        const gl = Math.hypot(gx, gz);
-        if (gl > 0.08) {
-          this.climbNx = damp(this.climbNx, -gx / gl, 10, dt);
-          this.climbNz = damp(this.climbNz, -gz / gl, 10, dt);
-          const nl = Math.hypot(this.climbNx, this.climbNz) || 1;
-          this.climbNx /= nl; this.climbNz /= nl;
-        }
+        const nl = Math.hypot(this.climbNx, this.climbNz) || 1;
+        this.climbNx /= nl; this.climbNz /= nl;
         this.yaw = Math.atan2(-this.climbNx, -this.climbNz);
         this.climbPhase += Math.hypot(upDot, sideDot) * cSpd * dt * 3.2;
 
-        // 检测是否已爬到缓坡/崖顶，自动翻越上平台
+        // 爬到缓坡顶或前方可站平台时翻上
         const aheadX = this.position.x - this.climbNx * 0.65;
         const aheadZ = this.position.z - this.climbNz * 0.65;
         const aheadY = hFn(aheadX, aheadZ);
-        const localSlope = gl / (2 * e);
-        if (upDot > 0.15 && localSlope < 0.52 && (aheadY - surfY) / 0.65 < 0.48) {
+        const stillWall = world.steepWallAhead
+          ? world.steepWallAhead(this.position.x, this.position.y, this.position.z, -this.climbNx, -this.climbNz, 1.1)
+          : (hit && hit.wall);
+        if (upDot > 0.15 && !stillWall && aheadY > this.position.y - 0.2 && aheadY < this.position.y + 1.5) {
           this.climbing = false; this.climbKind = null; this.climbCooldown = 0.4;
           this.mantleFrom.copy(this.position);
           this.mantleTo.set(aheadX, aheadY, aheadZ);
           this.mantleT = 0.28;
-        } else if (upDot < -0.25 && localSlope < 0.45) {
+        } else if (upDot < -0.3 && this.position.y <= groundY + 0.2) {
           this.climbing = false; this.climbKind = null; this.climbCooldown = 0.35;
+          this.position.y = groundY;
         }
       }
       this.speed = mag * cSpd;
